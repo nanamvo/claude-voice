@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.31",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.31.zip",
-  "notes": "설정 창 제목 줄을 어둡게, 로고 빛 실이 계속 천천히 흐름, 빛 실이 조용할 때 뭉치지 않게 가닥을 벌림, 설정에 노치 크기 슬라이더",
-  "sha256": "282c950fc1eb07b4ab6574887108ecbb5c3d9bc519252ed2dba1630a99110d33",
-  "size": 755380,
-  "sig": "+NTvTAJYSdQ8n+vmpjKG52UMaEySGDJD6Yw9kvWpmvi3EH6B+jpplFFdVjfQuTOdhGPl/+rdYvEwOuWhJbWAAg=="
+  "version": "2026.12.13.32",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.32.zip",
+  "notes": "작은 노치 기본 크기 1.35배(B안)",
+  "sha256": "d9ddd074a84121cf7aae44afe0b24a1b85a6af9d3fec2612b7cde7c1f15280e4",
+  "size": 755475,
+  "sig": "Pdba2OEn5CN8uqTKZJdtRysy/5nVRt/3vpnxMtpngQq9z+Bcow8Fg53YGosM2el5yikX+Nt/yH3rM5mB8o5NAw=="
 }
