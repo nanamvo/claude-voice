@@ -39,21 +39,25 @@ LOOKS = [
     ("simple", "단순하게 · 지난 버전의 작은 점과 막대"),
 ]
 
-ICE = (124, 196, 255)        # #7CC4FF (아하)
-ICE_DEEP = (58, 112, 255)
-VIOLET = (169, 154, 245)     # #A99AF5
-VIOLET_DEEP = (110, 76, 235)
-GOLD = (244, 198, 106)       # #F4C66A
-GOLD_DEEP = (255, 136, 44)
+# 상태 색: '색약 친화 색' 기준 (2026-12-13 지훈 요청: 듣는 중과 생각 중이 잘 구별되게).
+# 색상 축은 파랑 ↔ 금빛(노랑·주황)만 쓰고, 생각 중은 거의 흰 은빛이라 채도·밝기로도 갈림.
+# 빨강·초록·보라의 차이에는 기대지 않음. 상태마다 움직임도 다름 (_strands 참고).
+ICE = (82, 172, 255)         # 듣기: 맑은 파랑 (중간 밝기, 채도 높음)
+ICE_DEEP = (36, 102, 232)
+SILVER = (234, 236, 250)     # 생각: 은빛 흰색 (가장 밝고 채도 낮음)
+SILVER_DEEP = (150, 156, 196)
+GOLD = (255, 196, 84)        # 말하기: 금빛
+GOLD_DEEP = (238, 128, 18)
 WHITE = (236, 238, 245)
-AMBER = (255, 170, 66)       # #FFAA42 (오류는 구 대신 고정된 느낌표라 금빛과 헷갈리지 않음)
-AMBER_DEEP = (235, 110, 40)
+AMBER = (235, 100, 40)       # 오류: 다홍빛 주황 (금빛보다 어둡게) + 느낌표·멈춘 선 (모양으로도 구분)
+AMBER_DEEP = (190, 70, 30)
 IDLE = (120, 122, 130)
+VIOLET, VIOLET_DEEP = SILVER, SILVER_DEEP   # 예전 이름을 쓰는 곳을 위해 남김
 
 # 상태별 (밝은 색, 깊은 색)
 PALETTE = {
     "listening": (ICE, ICE_DEEP),
-    "thinking": (VIOLET, VIOLET_DEEP),
+    "thinking": (SILVER, SILVER_DEEP),
     "speaking": (GOLD, GOLD_DEEP),
     "alert": (WHITE, (150, 160, 190)),
     "error": (AMBER, AMBER_DEEP),
@@ -270,29 +274,33 @@ def _strands(img, cx, cy, R, state, lvl, t, hi, deep):
     """빛 실 (지훈 2026-12-13 기본 노치로 결정): 꼬이며 흐르는 세 가닥.
     주선 한 가닥만 굵고 밝게 빛나고, 나머지 두 가닥은 가늘고 흐리게 (GPT·제미나이 검토: 선 수를 줄이고 주선만 밝게).
     양 끝은 한 점으로 모이고 가운데가 소리만큼 부풂.
-    상태 구분: 듣기 = 파랑, 잔잔히 일렁이다 목소리만큼 커짐 / 생각 = 보라, 가닥이 촘촘히 꼬이고
-    밝은 빛 한 점이 왼쪽에서 오른쪽으로 계속 흘러감 / 말하기 = 금빛, 말소리만큼 크게 출렁임 / 오류 = 느낌표(따로 그림)."""
+    상태 구분 (색에만 기대지 않게 움직임도 다름): 듣기 = 파랑, 잔잔히 일렁이다 목소리만큼 커짐 /
+    생각 = 은빛, 천천히 흐르고 밝은 빛 한 점이 왼쪽에서 오른쪽으로 지나감 / 말하기 = 금빛, 양 끝까지 크게 퍼지는 물결 /
+    오류 = 주황 느낌표 + 멈춘 선 (still_line)."""
     main = Image.new("RGBA", img.size, (0, 0, 0, 0))
     thin = Image.new("RGBA", img.size, (0, 0, 0, 0))
     dm, dt = ImageDraw.Draw(main), ImageDraw.Draw(thin)
     span = img.width * 0.42             # 오른쪽 둥근 모서리에 닿지 않게
     think = state == "thinking"
-    if think:
-        amp, k, speed = R * 0.30, 6.0, 4.2          # 촘촘히 꼬임
-    else:
-        amp = R * (0.14 + 0.80 * lvl)               # 조용할 때도 살짝 일렁임 (멈춘 것처럼 안 보이게)
+    epow = 1.6                                       # 클수록 양 끝이 일찍 모임
+    if think:       # 생각: 천천히 흐르는 물결 + 흐르는 빛 한 점 (소리에 반응 안 함)
+        amp, k, speed = R * 0.22, 5.0, 1.1
+    elif state == "speaking":   # 말하기: 크게 퍼지는 물결 (양 끝까지 넓게)
+        amp, k, speed, epow = R * (0.20 + 0.95 * lvl), 3.4, 4.0, 0.9
+    else:           # 듣기: 조용할 땐 잔잔, 목소리만큼 일렁임
+        amp = R * (0.12 + 0.80 * lvl)
         k = 4.2
         speed = 2.0 + SPIN.get(state, 0.5) * 2.2
     lw_main, lw_thin = max(2, round(R / 9.3)), max(1, round(R / 14))
     n = 48
-    pulse = ((t * 0.9) % 1.4) * 2 - 1.2              # 생각 중 흐르는 빛의 위치 (-1.2..1.6)
+    pulse = ((t * 0.55) % 1.4) * 2 - 1.2             # 생각 중 흐르는 빛의 위치 (-1.2..1.6), 천천히
     for s_i in range(3):
         ph = s_i * math.tau / 3
         wob = 0.75 + 0.25 * math.sin(t * 1.7 + s_i)
         pts, cols = [], []
         for j in range(n + 1):
             u = j / n * 2 - 1
-            env = (1 - u * u) ** 1.6                 # 양 끝은 한 점으로 모임
+            env = (1 - u * u) ** epow                # 양 끝은 한 점으로 모임
             y = cy + math.sin(u * k + t * speed + ph) * amp * env * wob
             pts.append((cx + u * span, y))
             depth = (math.cos(u * k + t * speed + ph) + 1) / 2
@@ -307,6 +315,20 @@ def _strands(img, cx, cy, R, state, lvl, t, hi, deep):
                 dt.line([p0, p1], fill=_rgba(c, (0.18 + 0.32 * dep) * (0.4 + 0.6 * env) + 0.35 * gl), width=lw_thin)
     img.alpha_composite(thin)
     img.alpha_composite(_glow_pass(main, R / 14, 0.9))
+
+
+def still_line(size: float, col, ss: float = 2.0) -> Image.Image:
+    """오류일 때 선 물결 자리에 그리는 멈춘 가는 선 (움직임이 멈춘 것으로도 오류를 알 수 있게)."""
+    hi, deep = col if col else colors("error")
+    W, H = max(4, int(size * ss * 2.3)), max(4, int(size * ss * 1.3))
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    span, cy, cx = W * 0.42, H / 2, W / 2
+    pts = [(cx + (j / 30 * 2 - 1) * span, cy) for j in range(31)]
+    for j, (p0, p1) in enumerate(zip(pts, pts[1:])):
+        u = (j + 0.5) / 30 * 2 - 1
+        d.line([p0, p1], fill=_rgba(_mix(deep, hi, 0.6), 0.25 + 0.45 * (1 - u * u)), width=max(1, round(size * ss / 28)))
+    return img
 
 
 def _wave_speed(state: str) -> float:

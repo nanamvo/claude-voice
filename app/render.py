@@ -171,19 +171,20 @@ def _head(v: View) -> float:
 WHITE_SOFT = (236, 236, 240, 255)
 IDLE_DOT = (120, 120, 126, 255)
 BLUE = (96, 165, 250, 255)
-VIOLET = (167, 139, 250, 255)
+SILVER = (226, 230, 246, 255)     # 생각: 은빛 (색약 친화 색 — 파랑과 채도·밝기로 갈림)
+VIOLET = SILVER
 NOTCH_STYLES = {
     # 알림(카톡 등)=종 모양, 오류(마이크 문제 등)=호박색 느낌표. 호박색은 오류에만 씀 (아하 검토)
     "calm": {"listening": WHITE_SOFT, "thinking": CORAL, "speaking": CORAL, "alert": WHITE_SOFT, "error": AMBER,
              "idle": IDLE_DOT},
     "coral": {"listening": CORAL, "thinking": CORAL, "speaking": CORAL, "alert": CORAL, "error": AMBER, "idle": CORAL},
-    "color": {"listening": BLUE, "thinking": VIOLET, "speaking": CORAL, "alert": WHITE_SOFT, "error": AMBER,
+    "color": {"listening": BLUE, "thinking": SILVER, "speaking": CORAL, "alert": WHITE_SOFT, "error": AMBER,
               "idle": IDLE_DOT},
 }
 STYLE_NAMES = [
     ("calm", "차분하게 · 흰빛으로 듣고 코랄로 대답 (추천)"),
     ("coral", "코랄 그대로 · 깜빡임만 없앰"),
-    ("color", "상태별 색 · 파랑 듣기, 보라 생각, 코랄 대답"),
+    ("color", "상태별 색 · 파랑 듣기, 은빛 생각, 코랄 대답"),
 ]
 
 
@@ -330,9 +331,22 @@ def _fx(img: Image.Image, v: View, cx: float, cy: float, s: float, clip: bool = 
     import notch_fx
     st = v.state if v.state not in ("hidden", "hiding") else "idle"
     cols = _fx_cols(v)
+    if notch_fx.is_wave(v.look) and st == "error":
+        # 오류: 왼쪽 느낌표 + 오른쪽 멈춘 선 (색뿐 아니라 모양·움직임으로도 알 수 있게)
+        mark = notch_fx.draw(v.look, st, v.level, v.t, FX_SIZE, cols, v.born, s)
+        line = notch_fx.still_line(FX_SIZE, cols, s)
+        x2 = (right_x if right_x is not None else v.w - 9 - max(34.0, line.width / s / 2 - 6)) * s
+        layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        layer.alpha_composite(mark, (int(cx * s - mark.width / 2), int(cy * s - mark.height / 2)))
+        layer.alpha_composite(line, (int(x2 - line.width / 2), int(cy * s - line.height / 2)))
+        if clip:
+            from PIL import ImageChops
+            layer.putalpha(ImageChops.multiply(layer.getchannel("A"), img.getchannel("A")))
+        img.alpha_composite(layer)
+        return
     if notch_fx.is_wave(v.look) and st != "error":
-        # 왼쪽엔 상태 색 작은 빛, 오른쪽엔 빛 실 (예전 막대 자리)
-        notch_fx._paste_glow(img, cx * s, cy * s, notch_fx._mix(cols[0], (255, 255, 255), 0.3), 7 * s)
+        # 왼쪽엔 상태마다 모양이 다른 작은 표시, 오른쪽엔 빛 실 (예전 막대 자리)
+        _wave_badge(img, v, st, cols, cx, cy, s)
         em = notch_fx.draw(v.look, st, v.level, v.t, FX_SIZE, cols, v.born, s)
         half = em.width / s / 2
         x = (right_x if right_x is not None else v.w - 9 - max(34.0, half - 6)) * s
@@ -348,6 +362,26 @@ def _fx(img: Image.Image, v: View, cx: float, cy: float, s: float, clip: bool = 
         from PIL import ImageChops
         layer.putalpha(ImageChops.multiply(layer.getchannel("A"), mask))
     img.alpha_composite(layer)
+
+
+def _wave_badge(img: Image.Image, v: View, st: str, cols, cx: float, cy: float, s: float) -> None:
+    """선 물결 노치의 왼쪽 표시. 색만이 아니라 모양으로도 상태를 알 수 있게:
+    듣기 = 점, 생각 = 천천히 도는 작은 호(弧), 말하기 = 점 + 소리만큼 퍼지는 고리."""
+    import notch_fx
+    hi = tuple(int(c) for c in cols[0][:3])
+    notch_fx._paste_glow(img, cx * s, cy * s, notch_fx._mix(hi, (255, 255, 255), 0.3),
+                         (5.5 if st == "thinking" else 7) * s)
+    d = ImageDraw.Draw(img)
+    if st == "thinking":
+        r = 5.2 * s
+        rot = (v.t * 200) % 360
+        d.arc([cx * s - r, cy * s - r, cx * s + r, cy * s + r], rot, rot + 110,
+              fill=hi + (235,), width=max(2, int(1.6 * s)))
+    elif st == "speaking":
+        lv = max(0.0, min(1.0, v.level))
+        r = (5.0 + 3.2 * lv) * s
+        d.ellipse([cx * s - r, cy * s - r, cx * s + r, cy * s + r], outline=hi + (int(90 + 120 * lv),),
+                  width=max(1, int(1.1 * s)))
 
 
 def _fade(col, a: float):
