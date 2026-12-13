@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.24",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.24.zip",
-  "notes": "알림을 고른 목소리에 맞춤(설정에서 알림 목소리 고르기), 설정이 저장 뒤 되돌아가던 문제 수정, 선 물결 노치 모양 3가지 추가(겹물결·빛 리본·오로라)",
-  "sha256": "1fdef4988c24dfe7eef089cdf50419a7b9e4f68891e86e84b1c2306d2a46ffc8",
-  "size": 746830,
-  "sig": "rpEecjWkZOS0cz2W1qqkoblhaer/KOR4pEaUG7KdriX/2gNiWz7y820FBcbAnNeGEQyoy6rqC9DD0EnKeenEDw=="
+  "version": "2026.12.13.25",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.25.zip",
+  "notes": "알림도 고른 목소리(프라이데이)로 읽기가 기본 (설정에서 PC 안 목소리로 되돌리기 가능) · 원형 파형 노치 3가지 추가 (빛살 고리·일렁 고리·실타래)",
+  "sha256": "b836ff98f590d2d3eff1ba43dcae404f5f542438161fd95decb5975922312120",
+  "size": 749010,
+  "sig": "4k+k7aZKY9PtDse4q430LAUBrN9RruJBkdS13Gr4TqeXEwlmI107HoKzRKoImh4mXv8UQN4SMixzrolkM47EAw=="
 }
