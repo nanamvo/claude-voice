@@ -44,3 +44,21 @@ def test_alert_notch_unchanged_by_size():
     a = _v(state="alert", user_text="카카오톡", reply="엄마: 저녁 먹었니?", size=1.0)
     b = _v(state="alert", user_text="카카오톡", reply="엄마: 저녁 먹었니?", size=1.6)
     assert (a.w, a.h) == (b.w, b.h) and R._k(b) == 1.0
+
+
+def test_default_small_notch_size_is_b():
+    import json, pathlib
+    cfg = json.loads((pathlib.Path(__file__).parent.parent / "config" / "settings.default.json").read_text(encoding="utf-8"))
+    assert R.SIZE_DEFAULT == 1.35
+    assert cfg["notch_size"] == R.SIZE_DEFAULT
+
+
+def test_old_saved_size_follows_new_default(tmp_path, monkeypatch):
+    import json
+    import config
+    f = tmp_path / "settings.json"
+    f.write_text(json.dumps({"notch_size": 1.0}), encoding="utf-8")
+    monkeypatch.setattr(config, "settings_path", lambda: f)
+    assert config.load_settings()["notch_size"] == R.SIZE_DEFAULT
+    f.write_text(json.dumps({"notch_size": 1.6, "notch_size_chosen": True}), encoding="utf-8")
+    assert config.load_settings()["notch_size"] == 1.6

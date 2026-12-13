@@ -830,7 +830,7 @@ class SettingsWindow:
         sz = ttk.Frame(g)
         sz.grid(row=5, column=1, sticky="w", pady=self.px(4))
         try:
-            cur_size = float(self.s.get("notch_size", 1.0))
+            cur_size = float(self.s.get("notch_size", R.SIZE_DEFAULT))
         except (TypeError, ValueError):
             cur_size = 1.0
         self.v_size = tk.DoubleVar(value=max(R.SIZE_MIN, min(R.SIZE_MAX, cur_size)))
@@ -901,7 +901,7 @@ class SettingsWindow:
 
     def _size_changed(self):
         k = self._size_value()
-        self.l_size.configure(text=f"{k:.2f}배" + ("  (처음 크기)" if abs(k - 1.0) < 0.01 else ""))
+        self.l_size.configure(text=f"{k:.2f}배" + ("  (기본)" if abs(k - R.SIZE_DEFAULT) < 0.01 else ""))
         self._notch_preview_draw()
 
     def _notch_preview_draw(self):
@@ -1533,6 +1533,7 @@ class SettingsWindow:
         s["notch_look"] = self.v_look.get()
         if abs(self._size_value() - self._size_loaded) > 0.005:   # 직접 움직였을 때만 저장 (안 건드리면 기본값을 따름)
             s["notch_size"] = self._size_value()
+            s["notch_size_chosen"] = True
         if self.v_look.get() != self.s.get("notch_look", "strands"):
             s["notch_look_chosen"] = True      # 직접 고른 모양은 기본값이 바뀌어도 그대로 지킴
         s["tts_volume"] = round(float(self.v_vol.get()), 2)

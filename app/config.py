@@ -80,6 +80,9 @@ def load_settings() -> dict:
                 # 새 기본값(빛 실)을 따르게 함. 그 뒤 설정 창에서 직접 고르면 notch_look_chosen 이 붙어 그대로 지킴.
                 if "notch_look" in user and not user.get("notch_look_chosen"):
                     user.pop("notch_look")
+                # 작은 노치 크기도 설정 창에서 직접 움직인 표시가 없으면 새 기본값을 따름
+                if "notch_size" in user and not user.get("notch_size_chosen"):
+                    user.pop("notch_size")
                 settings.update(user)
             except (OSError, json.JSONDecodeError):
                 pass

@@ -298,7 +298,7 @@ class Overlay:
 
     def _notch_size(self) -> float:
         try:
-            k = float(self.settings.get("notch_size", 1.0))
+            k = float(self.settings.get("notch_size", R.SIZE_DEFAULT))
         except (TypeError, ValueError):
             k = 1.0
         return max(R.SIZE_MIN, min(R.SIZE_MAX, k))
