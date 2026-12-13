@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.10",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.10.zip",
-  "notes": "화면 보고 직접 조작, 한 번 해 본 순서 기억, 예약 허용 스위치",
-  "sha256": "0b6ddf8a29ec0669d2b3e2a06c7a3acc03e0862a9d4a1a625bd19707ae837fb0",
-  "size": 648257,
-  "sig": "bDXPC4wOJ15RWOQsXqGk1inI4tsUeOlVTdCvmOiheesa1XzAkcDW7/+TefUIzUXSq/rTTWJUmUbJ2+99W3IWDg=="
+  "version": "2026.12.13.11",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.11.zip",
+  "notes": "검색 대답이 늦어도 멈추지 않음(8초 안내, 30초면 브라우저로), 검색해서 알려주기, 사진 띄우기, 받아쓰기 바로잡기",
+  "sha256": "0d07a7678d9290c60daa2c0d4309023e1c457bea29903a243288c465b45cb22a",
+  "size": 660046,
+  "sig": "rPHarMGqoA060+kAxQZsCaWpJOhrw36XxjirpwTs+CSISYtHpPJVTOtu87I9WDMy4qajOYL8y+X9gaHHeZDBDg=="
 }
