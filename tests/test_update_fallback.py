@@ -134,7 +134,7 @@ def test_launcher_swaps_and_rolls_back(tmp_path, monkeypatch):
 
 def test_release_manifest_verifies_with_shipped_key():
     cfg = json.loads((ROOT / "config" / "update.json").read_text(encoding="utf-8"))
-    assert cfg["public_key"] and cfg["manifest_url"].startswith("https://github.com/")
+    assert cfg["public_key"] and cfg["manifest_url"].startswith("https://raw.githubusercontent.com/")
     assert updater.check_and_stage(dict(cfg, manifest_url="")) is None   # 주소가 비어 있으면 쉼
 
 

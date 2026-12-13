@@ -1,5 +1,5 @@
 {
-  "manifest_url": "https://github.com/nanamvo/claude-voice/releases/latest/download/manifest.json",
+  "manifest_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/manifest.json",
   "public_key": "wQsn/2CEx85hoxILgHjqnu8xgf1kE4M3grSRjdMhUhU=",
   "_설명": "manifest_url 은 우리가 올리는 업데이트 안내 파일 주소. 비어 있으면 자동 업데이트를 쉬어요. public_key 는 우리 서명만 믿게 하는 공개 키예요."
 }
