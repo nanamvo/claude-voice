@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.7",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.7.zip",
-  "notes": "더지랜드 같은 CurseForge 인스턴스의 Play 버튼을 대신 누르기",
-  "sha256": "b752c1a0364ffee9bbbeeda00217a4d41a36c601aced33be29639385e5fb0c92",
-  "size": 624526,
-  "sig": "I/A+VwIQWZZoXNghfs/Za7a0sGBfGvfxgN+Wk9mMz5AmO+2SuJXWT/2zdgvMeCsuNX57A7axR42/39zWgneLCw=="
+  "version": "2026.12.13.8",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.8.zip",
+  "notes": "받아쓰기 엔진 비교 기능: '클로드, 받아쓰기 비교해줘'로 스몰·터보·한국어 터보를 이 컴퓨터에서 직접 재고, 제일 나은 걸로 바꿀 수 있어요.",
+  "sha256": "50275342372a25cdfd85bd7022302b9ec7b3d9f539e5425e62d81387890a5403",
+  "size": 630083,
+  "sig": "Wqcy7zptXIykhHrJekN/kQzArXw1Wcsf5oAukdfPDT3rN4J7YDrYj78q7IadfumvBYeLg+opSPNoXUiWaVusAA=="
 }
