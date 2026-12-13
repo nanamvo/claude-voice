@@ -196,6 +196,15 @@ class SettingsWindow:
         self.v_autoupd = tk.BooleanVar(value=bool(self.s.get("auto_update", True)))
         ttk.Checkbutton(r, text="새 버전이 나오면 비서가 쉴 때 알아서 바꾸기", variable=self.v_autoupd).pack(anchor="w")
 
+        r = self._row(t, "화면 직접 조작", "명령으로 안 되는 일은 화면을 보면서 마우스·키보드로 직접 해요. "
+                      "결제·비밀번호·약관 동의는 언제나 지훈님이 직접 해요. 보내기·삭제는 말로 여쭤본 뒤에 해요.")
+        self.v_control = tk.BooleanVar(value=bool(self.s.get("computer_control", True)))
+        ttk.Checkbutton(r, text="화면 보고 직접 조작하기", variable=self.v_control).pack(anchor="w")
+        self.v_remember = tk.BooleanVar(value=bool(self.s.get("remember_actions", True)))
+        ttk.Checkbutton(r, text="한 번 해 본 순서는 기억했다가 바로 다시 하기", variable=self.v_remember).pack(anchor="w")
+        self.v_booking = tk.BooleanVar(value=bool(self.s.get("allow_booking", False)))
+        ttk.Checkbutton(r, text="예약 허용 (예약 확정 직전에 한 번 더 말로 여쭤봐요)", variable=self.v_booking).pack(anchor="w")
+
     # ---------- 대답 AI ----------
     def _tab_ai(self, nb):
         import fallback_ai as fb
@@ -533,6 +542,9 @@ class SettingsWindow:
         s["claude_web_search"] = bool(self.v_web.get())
         s["claude_fast"] = bool(self.v_fast.get())
         s["auto_update"] = bool(self.v_autoupd.get())
+        s["computer_control"] = bool(self.v_control.get())
+        s["remember_actions"] = bool(self.v_remember.get())
+        s["allow_booking"] = bool(self.v_booking.get())
         s["ai_order"] = ORDERS[max(0, self.cb_order.current())][0]
         s["claude_pro_enabled"] = bool(self.v_pro.get())
         s["claude_pro_model"] = self._combo_value(self.cb_pro_model, PRO_MODELS)

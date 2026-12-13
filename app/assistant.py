@@ -11,8 +11,10 @@ from datetime import datetime
 
 import actions
 import app_finder
+import computer_agent
 import kakao
 import learned as learned_store
+import recipes
 import stt_bench
 from audio import Listener, Segment
 from brain import Brain
@@ -29,7 +31,7 @@ log = logging.getLogger("assistant")
 
 BUILTIN_DESC = ("유튜브 켜기·검색, 게임/프로그램 켜기, 저장(Ctrl+S), 컴퓨터 끄기·재시작·절전·잠금, "
                 "알림·타이머, 볼륨 조절, 음악 다음 곡/일시정지, 캡처, 구글·네이버 검색, 시간·날짜 알려주기, "
-                "새 음성 명령 배우기")
+                "새 음성 명령 배우기, 화면을 보면서 마우스·키보드로 직접 조작하기(한 번 성공한 순서는 기억)")
 
 
 # Vosk(빠른 인식) 결과만으로 바로 실행해도 되는 명령. 검색어·알림 내용처럼 글자가 정확해야 하는
@@ -63,6 +65,8 @@ class Assistant:
         self.awake_until = 0.0
         self.pending: dict | None = None
         self.bench: stt_bench.Session | None = None
+        self.agent: computer_agent.Agent | None = None   # 화면 조작 중이면 여기 있음
+        self._agent_q: dict | None = None                  # 화면 조작 중 "진행할까요?" 대답 기다림
         self._last_activity = time.time()
         self.request_update_restart = None   # main.py 가 연결 (launcher 아래에서만)
         self._q: queue.Queue[Segment] = queue.Queue()
@@ -230,6 +234,9 @@ class Assistant:
             return
         if self.bench and not self.bench.running:
             self._bench_segment(seg)
+            return
+        if self.agent:
+            self._agent_segment(seg)
             return
         if not self.awake:
             w = find_wake(seg.text, self._wake_words(), self._threshold())
@@ -465,8 +472,25 @@ class Assistant:
                 self._say("했어요.")
         elif k == "learn":
             self._draft_learn(p["request"])
+        elif k == "computer":
+            r = recipes.match(text)
+            if r:
+                self._start_recipe(r, text)
+            else:
+                self._start_agent(p.get("goal") or text, text)
+        elif k == "booking_toggle":
+            self.settings["allow_booking"] = bool(p["on"])
+            save_settings(self.settings)
+            self._say("예약 허용을 켰어요. 예약 확정 직전에는 꼭 한 번 여쭤볼게요." if p["on"]
+                      else "예약 허용을 껐어요. 예약 직전에서 멈출게요.")
+        elif k == "recipe_forget":
+            self._forget_recipe(p)
         elif k == "chat":
-            self._chat(text, follow_up)
+            r = recipes.match(text) if self.settings.get("computer_control", True) else None
+            if r:
+                self._start_recipe(r, text)
+            else:
+                self._chat(text, follow_up)
         else:
             self._say("아직 할 줄 모르는 일이에요.")
 
@@ -642,6 +666,39 @@ class Assistant:
             self.pending = pd
             self._say("'보내 줘' 또는 '취소'로 말씀해 주세요.")
             return True
+        if typ == "screen_ai_ok":
+            if is_yes(text):
+                self.settings["control_gemini_ok"] = True
+                save_settings(self.settings)
+                self._start_agent(pd["goal"], pd["phrase"], recipe=pd.get("recipe"))
+                return True
+            if is_no(text):
+                self.settings["control_gemini_ok"] = False
+                save_settings(self.settings)
+                if [r for r in computer_agent.routes(self.settings) if r != "gemini"]:
+                    self._start_agent(pd["goal"], pd["phrase"], recipe=pd.get("recipe"))
+                else:
+                    self._say("알겠어요. 화면을 보낼 다른 AI 가 없어서 지금은 못 해요. "
+                              "설정의 대답 AI 탭에서 Claude Pro 를 켜면 그걸로 할게요.")
+                return True
+            return False
+        if typ == "agent_more":
+            if is_no(text) or _has_word(normalize(text), "그만", "취소", "됐어"):
+                self._say("알겠어요, 거기서 멈출게요.")
+                return True
+            hint = f"앞서 '{pd['q']}' 하고 물었더니 사용자가 '{text}' 라고 답했어요. 화면을 보고 이어서 해 주세요."
+            self._start_agent(pd["goal"], pd["phrase"], recipe=pd.get("recipe"), hint=hint,
+                              done_steps=pd.get("steps"))
+            return True
+        if typ == "recipe_forget_all":
+            if is_yes(text):
+                n = recipes.forget_all()
+                self._say(f"기억해 둔 순서 {n}개를 다 지웠어요.")
+                return True
+            if is_no(text):
+                self._say("그대로 둘게요.")
+                return True
+            return False
         if typ == "youtube_ask":
             if is_yes(text) or _has_word(normalize(text), "찾아", "검색"):
                 actions.youtube(pd["query"])
@@ -738,6 +795,8 @@ class Assistant:
             self._say(res.get("speech", ""))
         if act == "end":
             self._end_conversation()
+        elif act == "computer":
+            self._start_agent(text, text, announced=True)
         elif act == "propose_learn":
             self.pending = {"type": "propose_learn", "request": text}
 
@@ -890,6 +949,178 @@ class Assistant:
                 log.info("받아쓰기 모델을 %s(으)로 바꿈", size)
         threading.Thread(target=load, daemon=True, name="stt-switch").start()
 
+    # ------------------------------------------------------------ 화면 직접 조작
+    def _screen_routes(self) -> list[str]:
+        routes = computer_agent.routes(self.settings)
+        if self.settings.get("control_gemini_ok") is False:
+            routes = [r for r in routes if r != "gemini"]
+        return routes
+
+    def _start_agent(self, goal: str, phrase: str, recipe: dict | None = None, announced: bool = False,
+                     hint: str = "", done_steps: list | None = None) -> None:
+        if not self.settings.get("computer_control", True):
+            self._say("화면 직접 조작이 꺼져 있어요. 설정에서 켜 주시면 할 수 있어요.")
+            return
+        if self.agent:
+            self._say("지금 다른 화면 작업 중이에요. 끝나면 말씀해 주세요.")
+            return
+        routes = self._screen_routes()
+        if not routes:
+            self._say("화면을 볼 수 있는 AI 가 연결돼 있지 않아요. 설정의 대답 AI 탭에서 Gemini 키를 넣거나 Claude Pro 를 켜 주세요.")
+            return
+        if routes[0] == "gemini" and self.settings.get("control_gemini_ok") is None:
+            self.pending = {"type": "screen_ai_ok", "goal": goal, "phrase": phrase, "recipe": recipe}
+            self._say("화면 사진을 Gemini 에 보내서 보게 해야 해요. 무료 Gemini 는 보낸 내용을 제품 개선에 쓸 수 있어요. "
+                      "그래도 Gemini 로 할까요?")
+            return
+        skip = {"gemini"} if self.settings.get("control_gemini_ok") is False else set()
+
+        def model(settings, g, shot, history, fg, h):
+            return computer_agent.ask_model(settings, g, shot, history, fg, h, skip=skip)
+
+        agent = computer_agent.Agent(
+            goal, self.settings, say=self._say, confirm=self._agent_confirm, hint=hint, model=model,
+            on_step=lambda st: self.ui.show("thinking", user_text=goal,
+                                            reply="화면 작업 중: " + str(st.get("label") or st.get("type"))))
+        self.agent = agent
+        if not announced:
+            self._say("화면 보면서 해 볼게요.", keep_ui="thinking")
+        threading.Thread(target=self._run_agent, args=(agent, phrase, recipe, done_steps or []),
+                         daemon=True, name="computer-agent").start()
+
+    def _run_agent(self, agent, phrase: str, recipe: dict | None, done_steps: list) -> None:
+        try:
+            res = agent.run()
+        except Exception:  # noqa: BLE001
+            log.exception("화면 조작 실패")
+            res = computer_agent.Result(status="failed", message="화면 작업 중에 오류가 났어요.")
+        finally:
+            self.agent = None
+            self._agent_q = None
+        msg = res.message
+        if res.status == "done":
+            steps = done_steps + res.steps
+            if recipe and res.steps:
+                recipes.update(recipe, steps)
+                msg += " 기억해 둔 순서도 고쳐 뒀어요."
+            elif recipe:
+                recipes.mark_used(recipe)
+            elif steps and self.settings.get("remember_actions", True):
+                recipes.remember(phrase, steps, agent.goal)
+                msg += " 다음부터는 바로 할게요."
+        elif res.status == "ask":
+            self.pending = {"type": "agent_more", "goal": agent.goal, "phrase": phrase, "q": msg,
+                            "recipe": recipe, "steps": done_steps + res.steps}
+        log.info("화면 조작 끝: %s %s", res.status, res.message)
+        self._say(msg)
+        self._after_reply()
+
+    def _agent_confirm(self, question: str, wait: float = 30.0) -> bool:
+        """화면 조작 스레드에서 부름. 말로 묻고 '응'을 기다림. 대답이 없으면 안 함."""
+        q = {"event": threading.Event(), "answer": None}
+        self._agent_q = q
+        self._say(question, keep_ui="listening")
+        self._extend()
+        ok = q["event"].wait(wait)
+        self._agent_q = None
+        if not ok:
+            self._say("대답이 없어서 하지 않았어요.")
+            return False
+        return bool(q["answer"])
+
+    def _agent_segment(self, seg: Segment) -> None:
+        """화면 조작 중에 들린 말: 확인 대답이거나 '그만'."""
+        self._extend()
+        text = self._transcribe(seg)
+        w = find_wake(text, self._wake_words(), 0.7)
+        if w:
+            text = w[0] or text
+        n = normalize(text)
+        if not n:
+            return
+        log.info("화면 조작 중 들림: %r", text)
+        q = self._agent_q
+        if _has_word(n, "그만", "멈춰", "취소", "중지", "스톱", "스탑"):
+            if q:
+                q["answer"] = False
+                q["event"].set()
+            if self.agent:
+                self.agent.stop.set()
+            self._say("멈출게요.")
+            return
+        if q:
+            if is_yes(text) or _has_word(n, "진행", "해 줘", "해줘", "눌러"):
+                q["answer"] = True
+                q["event"].set()
+            elif is_no(text):
+                q["answer"] = False
+                q["event"].set()
+            else:
+                self._say("'응' 또는 '아니'로 말씀해 주세요.", keep_ui="listening")
+            return
+        self._say("화면 작업 중이에요. 그만하려면 '그만'이라고 해 주세요.", keep_ui="thinking")
+
+    def _start_recipe(self, r: dict, phrase: str) -> None:
+        if self.agent:
+            self._say("지금 다른 화면 작업 중이에요.")
+            return
+        stop = threading.Event()
+        holder = computer_agent.Agent(r.get("goal") or phrase, self.settings, say=self._say,
+                                      confirm=self._agent_confirm, model=lambda *a, **k: (None, ""))
+        holder.stop = stop
+        self.agent = holder   # 다시 하는 동안에도 '그만'을 받음
+        self.ui.show("thinking", user_text=phrase, reply="기억해 둔 순서로 하는 중")
+        threading.Thread(target=self._run_recipe, args=(r, phrase, stop), daemon=True,
+                         name="recipe").start()
+
+    def _run_recipe(self, r: dict, phrase: str, stop) -> None:
+        try:
+            ok, done, why = recipes.replay(r, self._agent_confirm, stop)
+        except Exception:  # noqa: BLE001
+            log.exception("기억한 순서 실패")
+            ok, done, why = False, [], "오류"
+        self.agent = None
+        self._agent_q = None
+        goal = r.get("goal") or phrase
+        if stop.is_set():
+            self._say("멈췄어요.")
+            return
+        if why in ("확인 안 받음",):
+            self._say("알겠어요, 거기서 멈췄어요.")
+            return
+        if why == "직접 하실 단계":
+            self._say("여기서부터는 지훈님이 직접 해 주셔야 해요.")
+            return
+        can_check = bool(self._screen_routes()) and self.settings.get("recipe_verify", True)
+        if ok and not can_check:
+            recipes.mark_used(r)
+            self._say("했어요.")
+            self._after_reply()
+            return
+        if ok:
+            hint = "기억해 둔 순서를 방금 그대로 다시 했어요. 화면을 보고 부탁이 이미 이뤄졌으면 바로 done 을 내고, 아니면 마저 해 주세요."
+        else:
+            hint = f"기억해 둔 순서로 하다가 멈췄어요({why}). 화면을 보고 이어서 해 주세요."
+            if not can_check:
+                self._say(f"기억해 둔 순서대로 못 했어요. {why}.")
+                return
+        self._start_agent(goal, phrase, recipe=r, announced=True, hint=hint, done_steps=done)
+
+    def _forget_recipe(self, p: dict) -> None:
+        if p.get("all"):
+            n = len(recipes.load())
+            if not n:
+                self._say("기억해 둔 순서가 없어요.")
+                return
+            self.pending = {"type": "recipe_forget_all"}
+            self._say(f"기억해 둔 순서 {n}개를 다 지울까요?")
+            return
+        r = recipes.forget(p.get("phrase"))
+        if not r:
+            self._say("그런 걸 기억해 둔 게 없어요.")
+        else:
+            self._say(f"'{r['phrase']}' 하던 순서를 잊었어요. 다음엔 화면을 보고 새로 할게요.")
+
     def is_idle(self, quiet_sec: float = 60) -> bool:
         """대화 중이 아니고, 말하는 중도 아니고, 한동안 아무 말도 없었는지."""
         if self.awake or self.pending or self.speaker.speaking.is_set() or not self._q.empty():
@@ -923,6 +1154,9 @@ class Assistant:
                 busy = self.speaker.speaking.is_set() or not self._q.empty()
                 talking = self.listener and (time.time() - self.listener.last_voice) < 2
                 if busy or talking:
+                    self._extend()
+                    continue
+                if self.agent:
                     self._extend()
                     continue
                 if self.bench and not self.bench.running:

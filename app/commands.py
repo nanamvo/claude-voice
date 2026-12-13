@@ -138,6 +138,27 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
     if _has(t, "받아쓰기", "음성 인식", "음성인식", "인식") and _has(t, "비교", "테스트", "시험", "재 봐", "재봐", "측정"):
         return Intent("stt_bench")
 
+    # 0-2) 예약 허용 스위치
+    if _has(t, "예약") and _has(t, "허용"):
+        if _has(t, "꺼", "끄", "막아", "하지 마", "하지마", "취소", "off", "오프"):
+            return Intent("booking_toggle", {"on": False})
+        return Intent("booking_toggle", {"on": True})
+
+    # 0-3) 기억한 화면 조작 잊기
+    if re.search(r"(잊어|잊어버려|잊어 버려|까먹어|기억\s*(지워|삭제|빼)|(기억한|기억해 둔)\s*(거|것)\s*(다\s*|전부\s*|모두\s*)?(지워|삭제))", t):
+        if _has(t, "기억") and _has(t, "다 ", "전부", "모두", "싹") or re.search(r"(기억한|기억해 둔)\s*(거|것)\s*다", t):
+            return Intent("recipe_forget", {"all": True})
+        rest = re.sub(r"(잊어\s*버려|잊어버려|잊어|까먹어|기억(에서)?\s*(지워|삭제|빼)\S*|(기억한|기억해 둔)\s*(거|것)?|지워\S*|삭제\S*)(\s*줘|\s*줄래)?", " ", t)
+        rest = re.sub(r"\b(그거|그것|이거|이것|방금\s*(한\s*)?(거|것)|아까\s*(한\s*)?(거|것)|방금|아까)(은|는|을|를|도)?\b", " ", rest)
+        rest = re.sub(r"(은|는|을|를|그건|건)\s*$", "", rest.strip()).strip()
+        rest = re.sub(r"\s*(거|것|방법|순서)$", "", rest).strip()
+        rest = re.sub(r"(하는|는)$", "", rest).strip()
+        return Intent("recipe_forget", {"phrase": rest or None})
+
+    # 0-4) 화면 보고 직접 하기
+    if re.search(r"(화면\s*(을\s*)?(보고|보면서)|마우스로|직접\s*(해|눌러|조작|클릭)|네가\s*직접|니가\s*직접|알아서\s*(눌러|클릭))", t):
+        return Intent("computer", {"goal": raw})
+
     # 1) 새 명령 배우기
     if (_has(t, "명령") and _has(t, "배워", "만들어", "추가", "등록", "가르쳐")) or \
             re.search(r"앞으로\s.*(라고|하면)\s", t):
