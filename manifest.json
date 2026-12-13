@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.14",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.14.zip",
-  "notes": "시작기가 비서 폴더 밖에서 켜지게 해서 업데이트가 막히지 않게 고침",
-  "sha256": "431a3eef5881e9c387ced0888d69068b71a9bdf8c435b4f53fdba158568af96b",
-  "size": 674901,
-  "sig": "uNua7aPCUvYAn5dYENDkcClV/ijoQRenPn3VgVR7JantMqZ96eXnXwAHTKHu4+F/oBndVVxtRaJ8LTax5NRbBg=="
+  "version": "2026.12.13.15",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.15.zip",
+  "notes": "설정 창 스크롤(마우스 휠), 아래 버튼 줄 항상 보이기",
+  "sha256": "1588f4c3e5c196be031f51649bf6c2085cd960fbabdd00007d28daf864e5b7ad",
+  "size": 676032,
+  "sig": "wksyecza91qWZEkDSfq/ugMe4AFn/lCKeVyOAsG+p/vZzK4r0LS75KY81iT72ciZkxV86vQg/yA17JAvhFUIDg=="
 }
