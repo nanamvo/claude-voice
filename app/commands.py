@@ -139,7 +139,8 @@ def is_live_question(t: str) -> bool:
         return False
     if re.search(r"(켜|열어|틀어|재생|보여 ?줘|찾아 ?줘|검색)", t) and not re.search(r"(알려|어때|얼마)", t):
         return False
-    return bool(re.search(_ASK, t)) or bool(re.search(r"(오늘|어제|내일|지금|요즘|최근|이번 ?주|올해)", t))
+    return bool(re.search(_ASK, t)) or bool(re.search(r"(오늘|어제|내일|지금|요즘|최근|이번 ?주|올해)", t)) or \
+        bool(re.search(r"(주가|시세|환율|날씨|뉴스)$", t))
 
 
 
@@ -311,6 +312,8 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
     one = _parse_one(text, learned)
     t = normalize(text)
     if one.kind in MULTI_OK and not re.search(r"(고|서|그리고)\s", t):
+        return one
+    if one.kind == "hotkey" and one.params.get("keys") == ["win", "printscreen"]:
         return one
     for left, right in split_compound(t):
         a, b = _parse_one(left, learned), _parse_one(right, learned)
@@ -487,6 +490,8 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
             return Intent("reminder_ask", {"request": raw})
 
     # 5) 저장
+    if _has(t, "캡처", "캡쳐", "스크린샷", "화면 찍어") and re.search(r"(저장|파일로)", t):
+        return Intent("hotkey", {"keys": ["win", "printscreen"], "say": "화면을 찍어서 사진 폴더의 스크린샷에 저장했어요."})
     if _has(t, "다른 이름으로 저장"):
         return Intent("hotkey", {"keys": ["ctrl", "shift", "s"], "say": "다른 이름으로 저장 창을 열었어요"})
     if re.search(r"(^|\s)(저장|세이브)(해|좀|하자|해줘|해 줘|부탁|$)", t) or t in ("저장", "저장해", "세이브"):
@@ -547,7 +552,7 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     if re.search(r"(노치|위에|위로|원래대로)\s*(로|으로|에)?\s*(붙여|돌아가|넣어|돌려)", t):
         return Intent("ui", {"action": "notch"})
     m = re.search(r"(맨 ?위로|맨 ?아래로|맨 ?밑으로|위로|아래로|밑으로)?\s*(스크롤|화면)\s*(좀)?\s*(맨 ?위로|맨 ?아래로|맨 ?밑으로|위로|아래로|밑으로)?\s*(내려|올려|가)", t)
-    if m and _has(t, "스크롤") or re.fullmatch(r"(좀 )?(더 )?(내려|올려)( ?줘| ?봐)?", t):
+    if m and _has(t, "스크롤") or re.fullmatch(r"(화면\s*)?(좀 )?(더 )?(아래로 |밑으로 |위로 )?(좀 )?(더 )?(내려|올려)( ?줘| ?봐)?", t):
         d = "up" if "올려" in t or "위" in t else "down"
         if "맨" in t:
             d = "top" if d == "up" else "bottom"
@@ -581,7 +586,7 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         play = bool(re.search(r"(틀어|재생|플레이|들려|보여|켜 ?줘|켜줘|켜)\s*(줘|줄래|봐|주세요)?\s*$", t))
         q = re.sub(r"(크롬|인터넷)\s*(에서|으로|로)?\s*", " ", t)
         q = re.sub(r"(유튜브|유투브|youtube)\s*(앱|어플)?\s*(에서|에|로|으로)?(?=\s|$)", " ", q)
-        q, _ = _strip_verbs(q.strip(), _OPEN_VERBS + ["검색해 줘", "검색해줘", "검색해", "검색", "찾아 줘",
+        q, _ = _strip_verbs(q.strip(), _OPEN_VERBS + ["틀어 봐", "틀어봐", "켜 봐", "켜봐", "검색해 줘", "검색해줘", "검색해", "검색", "찾아 줘",
                                                      "찾아줘", "찾아", "보여줘", "보고 싶어", "보자", "볼래",
                                                      "틀어 줄래", "틀어줄래", "줄래"])
         q = re.sub(r"\s*(검색|영상|동영상)$", "", q.strip())
@@ -622,6 +627,10 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         q = re.sub(r"\s*(을|를)$", "", _strip_filler(m.group(2))).strip()
         if q:
             return Intent("search", {"query": q, "engine": engine})
+
+    m = re.fullmatch(r"(네이버|구글)\s*(에서|에)\s*(.+?)\s*(좀\s*)?(찾아 ?줘|찾아 ?줄래|찾아|알아봐 ?줘|알아봐)", t)
+    if m:
+        return Intent("search", {"query": m.group(3), "engine": "naver" if m.group(1) == "네이버" else "google"})
 
     # 11) 시간/날짜
     if re.search(r"(지금\s*)?몇\s*시(야|에요|예요|지|니|냐)?$", t) or _has(t, "시간 알려", "현재 시간"):

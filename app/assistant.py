@@ -756,6 +756,12 @@ class Assistant:
                 self.ui.set_mode(a)
                 self._say("팝업으로 뺐어요." if a == "popup" else "위에 붙였어요.")
             elif a == "scroll":
+                import winctl
+                if winctl.own_focus():
+                    front = winctl.foreground()
+                    if front:
+                        winctl.focus(front)
+                        time.sleep(0.15)
                 actions.press({"down": "pagedown", "up": "pageup", "top": "home", "bottom": "end"}[p["dir"]],
                               p.get("times", 1))
         elif k == "version":

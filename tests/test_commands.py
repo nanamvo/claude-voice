@@ -38,3 +38,15 @@ def test_date_questions_answer_locally():
     assert commands.date_answer("3월 1일 무슨 요일이야", now) == "3월 1일은 월요일이에요."
     assert commands.date_answer("택배 내일 언제 와", now) is None
     assert commands.date_answer("배송 며칠 걸려", now) is None
+
+
+def test_phrase_sweep_two():
+    import commands
+    p = commands.parse
+    assert p("유튜브 좀 틀어봐").params["query"] is None
+    assert p("네이버에서 맛집 찾아줘").params == {"query": "맛집", "engine": "naver"}
+    assert p("삼성전자 주가").kind == "web_answer"
+    assert p("이 사진 뭐야").kind == "screen_ask"
+    assert p("아래로 내려").params["dir"] == "down"
+    assert p("바탕 화면").params == {"op": "desktop"}
+    assert p("캡처해서 저장해").params["keys"] == ["win", "printscreen"]
