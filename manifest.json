@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.58",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.58.zip",
-  "notes": "더지랜드처럼 설치된 게임·CurseForge 인스턴스는 화면을 뒤지지 않고 바로 켬, '틀어서' 같은 잘린 말도 알아들음, 듣는 중 빛 실이 목소리 크기에 맞춰 크게 출렁이고 번쩍임, 목소리 서버 연결이 순간 끊기면 한 번 더 시도해 프라이데이 목소리 유지, 쉬는 중 업데이트가 배경 소리 때문에 미뤄지지 않게, 30분마다 업데이트 확인, 구글 일정·메일 읽기 도구 찾기 개선",
-  "sha256": "e4292b54ba95a18fbe018af2a5fe40c593d1e84e85c2c507bcd12f42a05165e7",
-  "size": 904658,
-  "sig": "N8s28qhJNus4yelXu5bv7Wr+c0jDH6YgVo8yDzzPfWAMZysdKmPD2gPkx2pT8cunY/uw6/LjvApZ4PfPctzADQ=="
+  "version": "2026.12.13.59",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.59.zip",
+  "notes": "설정 '저장하고 적용' 고침(v.55부터 저장 중 오류), AI가 조금 늦어도 답을 버리지 않고 Claude·Gemini 같이 물어봄, 못 고르면 되묻지 않고 대화 AI로, 마이크 자동 음량 맞춤+민감도 설정, 유튜브 앱 창에서 영상 틀기, 목소리 파일 새로 만들기",
+  "sha256": "abb4a5619d1e5553dc1396b326e43a05f858d3a4dd38e5c69d3ccacb5ada6f33",
+  "size": 908099,
+  "sig": "jkrEhWWHmb9bkKYUY3qJjIB71SPbA4LYjJOOTIxHNcfRjgmeefpk/0wOZzGGeViF4AICSyY6oIAbfa/EbW+dBw=="
 }
