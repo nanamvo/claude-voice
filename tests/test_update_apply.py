@@ -118,6 +118,7 @@ def test_shortcuts_start_outside_program_folder():
 
 def test_settings_window_scrolls_and_keeps_buttons():
     src = (ROOT / "app" / "settings_gui.py").read_text(encoding="utf-8")
-    assert 'bar.pack(side="bottom"' in src and src.index('bar.pack(side="bottom"') < src.index("nb = ttk.Notebook(root)")
-    assert "t = ttk.Frame(nb)" not in src and src.count("t = self._page(nb,") == 6
+    assert 'bar.pack(side="bottom"' in src and src.index('bar.pack(side="bottom"') < src.index("self.nb = SideNav(")
+    assert "t = ttk.Frame(nb)" not in src and src.count("self._page(nb,") == 6
+    assert "ttk.Checkbutton(" not in src   # 모두 켜기/끄기 스위치로
     assert "bind_all(ev, self._on_wheel" in src

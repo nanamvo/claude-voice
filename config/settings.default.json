@@ -163,5 +163,7 @@
   "notify_enabled": true,
   "notify_speak": true,
   "notify_apps": "",
-  "game_quiet": true
+  "game_quiet": true,
+  "barge_in": true,
+  "barge_stop_word": "auto"
 }

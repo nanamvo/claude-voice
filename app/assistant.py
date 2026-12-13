@@ -47,6 +47,9 @@ BUILTIN_DESC = ("유튜브 켜기·검색, 게임/프로그램 켜기, 저장(Ct
 FAST_INTENTS = {"hotkey", "volume", "media", "time", "date", "reminder_list", "reminder_cancel",
                 "game_choose", "open_app", "open_site", "power", "learned", "ui", "image_close"}
 
+# 말하는 도중 "클로드, 그만" 할 때 '그만' 자리에 오는 말
+STOP_RE = re.compile(r"^(그만|그만해|그만해요|그만해줘|멈춰|멈춰요|멈춰줘|스톱|스탑|됐어|됐어요|조용|조용히|조용히해|쉿|닥쳐|잠깐|잠깐만)$")
+
 # 검색·질문은 화면 조작으로 보내지 않음 (AI 가 @computer 를 붙여도)
 _ASK_RE = re.compile(r"(검색|찾아|알려|말해|뭐야|뭐예요|누구|언제|어디|왜|어때|얼마|몇|설명|요약|뉴스|날씨|생겼|\?)")
 
@@ -112,6 +115,7 @@ class Assistant:
         self.agent: computer_agent.Agent | None = None   # 화면 조작 중이면 여기 있음
         self._agent_q: dict | None = None                  # 화면 조작 중 "진행할까요?" 대답 기다림
         self._last_activity = time.time()
+        self._barge_at = 0.0                   # 말하는 도중 말로 멈춘 시각
         self._fg_at_wake: dict | None = None   # '클로드' 부를 때 앞에 있던 창 (화면 보고 답하기용)
         self.request_update_restart = None   # main.py 가 연결 (launcher 아래에서만)
         # 알림 읽어 주기 (윈도우 알림 기록 복사본 + 카톡 알림 팝업 화면만 읽음, 카톡 창은 건드리지 않음)
@@ -124,6 +128,10 @@ class Assistant:
         self.listener: Listener | None = None
         self.start_audio = start_audio
         self.paused = False
+        # 부탁을 처리하는 동안은 노치를 숨기거나 대화를 끝내지 않음 ('잠시만요' 하고 사라지지 않게)
+        self._working = False
+        self._work_started = 0.0
+        self._work_warned = 0
 
     # ------------------------------------------------------------ 시작/정지
     def start(self) -> None:
@@ -138,7 +146,8 @@ class Assistant:
             model = models_dir() / "vosk-model-small-ko-0.22"
             self.listener = Listener(str(model), self._q.put, self._on_partial,
                                      device=self.settings.get("mic_device"), is_muted=self._muted,
-                                     end_silence=float(self.settings.get("end_silence_sec", 0.8)))
+                                     end_silence=float(self.settings.get("end_silence_sec", 0.8)),
+                                     on_barge=self._on_barge)
             self.listener.start()
             app_finder.set_curseforge_dir(self.settings.get("curseforge_instances_dir"))
             app_finder.start_background()  # 설치된 프로그램·게임 목록을 스스로 모음
@@ -209,6 +218,73 @@ class Assistant:
                 self._warmed = time.time()
                 self.brain.warm() if hasattr(self.brain, "warm") else None
 
+    # ------------------------------------------------------------ 말하는 도중 끼어들기
+    @staticmethod
+    def _is_stop(words: str) -> bool:
+        return bool(STOP_RE.match(normalize(words).replace(" ", "")))
+
+    def _on_barge(self, text: str, ratio: float) -> None:
+        """비서가 말하는 동안 들린 말. '클로드' -> 멈추고 듣기, '클로드 그만' -> 멈추고 끝.
+        스피커에서 나온 비서 목소리를 사람 말로 착각하지 않게:
+        - 사람 목소리가 말하는 소리보다 확실히 커야 하고 (ratio)
+        - 지금 읽는 문장에 같은 말이 있으면 무시."""
+        if self.paused or not self.settings.get("barge_in", True):
+            return
+        toks = normalize(text).split()
+        if not toks:
+            return
+        cur = normalize(self.speaker.current or "")
+        cur_flat = cur.replace(" ", "")
+        tail = " ".join(toks[-4:])
+        w = find_wake(tail, self._wake_words(), max(self._threshold(), 0.8))
+        if w and ratio >= float(self.settings.get("barge_wake_ratio", 1.3)) \
+                and not find_wake(cur, self._wake_words(), 0.7):
+            rest = w[0].strip()
+            self._barge(text, end=bool(rest) and self._is_stop(rest))
+            return
+        mode = self.settings.get("barge_stop_word", "auto")
+        if mode is False or mode == "off" or (mode == "auto" and not self._headset()):
+            return   # 스피커로 들을 땐 '그만'만으로는 안 멈춤 (비서 자기 목소리 착각 방지)
+        if ratio < float(self.settings.get("barge_stop_ratio", 2.0)):
+            return
+        for n in (1, 2):
+            last = " ".join(toks[-n:])
+            if len(toks) >= n and self._is_stop(last) and last.replace(" ", "") not in cur_flat:
+                self._barge(text, end=True)
+                return
+
+    @staticmethod
+    def _headset() -> bool:
+        try:
+            import audio as _audio
+            return _audio.output_is_headset()
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _barge(self, text: str, end: bool) -> None:
+        now = time.time()
+        first = now - self._barge_at > 2.5
+        self._barge_at = now
+        if first:
+            log.info("말로 멈춤: %r", text)
+            self.speaker.interrupt()
+            cancel = getattr(self.brain, "cancel", None)
+            if cancel is not None:
+                cancel.set()
+        if end:
+            self._end_conversation()
+        else:
+            self._extend()
+            self.ui.show("listening")
+
+    def _barge_leftover(self, text: str) -> bool:
+        """멈춘 직후 마이크에 남은 '그만'·'클로드 그만' 꼬리는 새 명령으로 보지 않음."""
+        if time.time() - self._barge_at > 2.5:
+            return False
+        w = find_wake(text, self._wake_words(), self._threshold())
+        rest = (w[0] if w else text).strip()
+        return not normalize(rest) or self._is_stop(rest)
+
     # ------------------------------------------------------------ 반응 시간 재기
     def _start_timing(self, seg: Segment, path: str) -> None:
         self._timing = {"voice_end": seg.voice_end or seg.ended, "detected": seg.ended, "path": path,
@@ -241,11 +317,17 @@ class Assistant:
                 seg = self._q.get(timeout=0.5)
             except queue.Empty:
                 continue
+            self._working = True
+            self._work_started = time.time()
+            self._work_warned = 0
             try:
                 self.handle_segment(seg)
-            except Exception:
+            except Exception as e:  # noqa: BLE001
                 log.exception("처리 중 오류")
-                self._say("처리하다가 오류가 났어요.")
+                self.speaker.hush_until = 0.0
+                self._say(f"처리하다가 문제가 생겨서 못 했어요({type(e).__name__}). 다시 한 번 말씀해 주세요.")
+            finally:
+                self._working = False
 
     def _transcribe(self, seg: Segment) -> str:
         if self.cloud and self.cloud.usable():
@@ -293,6 +375,9 @@ class Assistant:
     def handle_segment(self, seg: Segment) -> None:
         if self.paused:
             return
+        if self._barge_leftover(seg.text):
+            return
+        self.speaker.hush_until = 0.0
         if self.bench and not self.bench.running:
             self._bench_segment(seg)
             return
@@ -1078,6 +1163,7 @@ class Assistant:
             self._no_key()
             return
         self.ui.show("thinking", user_text=text)
+        spoken = ""
         if hasattr(self.brain, "chat_stream"):
             state: dict = {}
             filler = self.settings.get("filler_phrase", "잠시만요") or None
@@ -1097,16 +1183,27 @@ class Assistant:
                 self._timed_out(text, query, spoken)
                 return
             if act == "ignore" and not spoken:
+                if getattr(self.speaker, "filler_said", False) or not follow_up:
+                    # '잠시만요'까지 했거나 부르고 바로 한 말이면, 말없이 사라지지 않고 이유를 말함
+                    log.info("나한테 한 말이 아니라고 판단했지만 이미 대답을 기다리게 해서 알려 줌: %r", text)
+                    self._say("저한테 하신 말씀이 아닌 줄 알았어요. 맞으면 다시 말씀해 주세요.")
+                    self._extend()
+                    return
                 log.info("나한테 한 말이 아닌 것 같아서 대화를 끝냄: %r", text)
                 self._timing = None
                 self._end_conversation(silent=True)
                 return
             if record and (spoken or "").strip() and act not in ("ignore", "end"):
                 self._remember("chat", text, text, "", {"answer": spoken.strip()[:400]})
-            if not (spoken or "").strip():
-                # 대답이 하나도 안 왔으면 '생각 중'으로 남겨 두지 않고 짧게 말함
+            if not (spoken or "").strip() and act != "computer":
+                # 대답이 하나도 안 왔으면: 이유를 말하고, 질문이면 검색 결과라도 열어 줌 (다음 방법)
                 log.warning("AI 대답이 비어 있음: %r", text)
-                self._say("지금은 대답을 못 받았어요. 다시 말씀해 주세요.")
+                if query or re.search(r"(검색|찾아|알아봐|뉴스|날씨|가격|시세)", text):
+                    q = (query or self._search_words(text)).strip()
+                    actions.web_search(q, "google")
+                    self._say("AI 가 대답을 주지 않아서, 대신 검색 결과를 브라우저에 열어 뒀어요.")
+                else:
+                    self._say("AI 가 대답을 주지 않았어요. 다시 말씀해 주세요.")
             self._extend()
         else:
             res = self.brain.chat(text, follow_up)
@@ -1115,14 +1212,15 @@ class Assistant:
                 log.info("나한테 한 말이 아닌 것 같아서 대화를 끝냄: %r", text)
                 self._end_conversation(silent=True)
                 return
-            self._say(res.get("speech", ""))
+            spoken = res.get("speech", "")
+            self._say(spoken)
         if act == "end":
             self._end_conversation()
         elif act == "computer":
             if _ASK_RE.search(text):
                 log.info("검색·질문이라 화면 조작으로 보내지 않음: %r", text)
             else:
-                self._start_agent(text, text, announced=True)
+                self._start_agent(text, text, announced=bool((spoken or "").strip()))
         elif act == "propose_learn":
             self.pending = {"type": "propose_learn", "request": text}
 
@@ -1387,7 +1485,8 @@ class Assistant:
         finally:
             self.agent = None
             self._agent_q = None
-        msg = res.message
+        msg = (res.message or "").strip() or {"done": "다 했어요.", "ask": "어떻게 할까요?"}.get(
+            res.status, "화면 작업을 끝내지 못했어요.")
         if res.status == "done":
             steps = done_steps + res.steps
             if recipe and res.steps:
@@ -1649,8 +1748,8 @@ class Assistant:
 
     def _say(self, text: str, keep_ui: str | None = None, display: str | None = None) -> None:
         text = strip_ai_tags(text or "")
-        if not text:
-            return
+        if not text or time.time() < self.speaker.hush_until:
+            return   # 방금 말로 멈췄으면 같은 대답의 남은 말은 하지 않음
         self.ui.show(keep_ui or "speaking", reply=display or text)
         self.speaker.say(text)
         self._extend()
@@ -1669,27 +1768,49 @@ class Assistant:
     def _watch_timeout(self) -> None:
         while not self._stop.is_set():
             time.sleep(0.5)
-            if self.awake_until and time.time() > self.awake_until:
-                busy = self.speaker.speaking.is_set() or not self._q.empty()
-                talking = self.listener and (time.time() - self.listener.last_voice) < 2
-                if busy or talking:
-                    self._extend()
-                    continue
-                if self.agent:
-                    self._extend()
-                    continue
-                if self.bench and not self.bench.running:
-                    if time.time() - self.bench.asked_at < 45:
-                        self._extend()
-                        continue
-                    self.bench = None
-                    self._say("한동안 말씀이 없어서 받아쓰기 비교를 멈췄어요.")
-                    continue
-                log.info("조용해서 대화 종료")
-                self._end_conversation()
+            try:
+                self._timeout_tick()
+            except Exception:  # noqa: BLE001
+                log.exception("대화 시간 확인 실패")
             if self.listener:
                 self.ui.set_level(self.listener.level)
             self._notes_tick()
+
+    def _work_watch(self, now: float) -> None:
+        """부탁을 처리하는 데 오래 걸리면 노치를 '하는 중'으로 붙잡아 두고, 아무 말이 없으면 상황을 알려 줌."""
+        if not self._working or self.agent or self.bench:
+            return
+        quiet = self.speaker.last_spoke_end < self._work_started and not self.speaker.speaking.is_set()
+        took = now - self._work_started
+        if took > 10 and self._work_warned == 0:
+            self._work_warned = 1
+            self.ui.show("thinking", reply="아직 하는 중이에요")
+        if took > float(self.settings.get("work_status_sec", 20)) and quiet and self._work_warned < 2:
+            self._work_warned = 2
+            self.ui.show("thinking", reply="아직 하는 중이에요")
+            self.speaker.say_async("아직 하는 중이에요. 끝나면 바로 말씀드릴게요.")
+
+    def _timeout_tick(self) -> None:
+        now = time.time()
+        self._work_watch(now)
+        if self.awake_until and now > self.awake_until:
+            busy = self.speaker.speaking.is_set() or not self._q.empty() or self._working
+            talking = self.listener and (now - self.listener.last_voice) < 2
+            if busy or talking:
+                self._extend()
+                return
+            if self.agent:
+                self._extend()
+                return
+            if self.bench and not self.bench.running:
+                if now - self.bench.asked_at < 45:
+                    self._extend()
+                    return
+                self.bench = None
+                self._say("한동안 말씀이 없어서 받아쓰기 비교를 멈췄어요.")
+                return
+            log.info("조용해서 대화 종료")
+            self._end_conversation()
 
     # ------------------------------------------------------------ 다른 앱 알림 읽어 주기
     def _known_game_paths(self) -> list[str]:
@@ -1706,7 +1827,7 @@ class Assistant:
 
     def _busy(self) -> bool:
         return bool(self.awake or self.pending or self.agent or self.speaker.speaking.is_set()
-                    or not self._q.empty())
+                    or not self._q.empty() or self._working)
 
     def _on_note(self, n) -> None:
         """새 알림 하나. 게임 중이면 세기만 하고, 대화 중이면 끝난 뒤에, 아니면 바로 읽음."""

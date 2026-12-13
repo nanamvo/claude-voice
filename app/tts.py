@@ -30,7 +30,10 @@ class Speaker:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self.speaking = threading.Event()
+        self.current = ""          # 지금 소리 내는 문장 (끼어들기 판단: 스피커 소리와 구분)
+        self.hush_until = 0.0      # 말로 멈춘 직후, 남은 말(같은 대답의 나머지)을 하지 않음
         self.timed_out = False
+        self.filler_said = False
         self.last_spoke_end = 0.0
 
     # ------------------------------------------------------------ 합성
@@ -126,9 +129,10 @@ class Speaker:
     def say_local(self, text: str) -> None:
         """알림처럼 남이 쓴 글은 이 PC 안에서만 읽음 (edge-tts 는 온라인이라 쓰지 않음)."""
         text = (text or "").strip()
-        if not text:
+        if not text or time.time() < self.hush_until:
             return
         with self._lock:
+            self.current = text
             self._stop.clear()
             self.speaking.set()
             try:
@@ -140,9 +144,10 @@ class Speaker:
     def say(self, text: str) -> None:
         """말이 끝날 때까지 기다립니다. stop() 으로 중간에 끊을 수 있습니다."""
         text = strip_ai_tags((text or "").strip())  # AI 내부 표시(@ignore 등)는 절대 읽지 않음
-        if not text:
+        if not text or time.time() < self.hush_until:
             return
         with self._lock:
+            self.current = text
             self._stop.clear()
             self.speaking.set()
             try:
@@ -169,9 +174,12 @@ class Speaker:
         돌려주는 값: 실제로 말한 전체 문장.
         """
         import queue as _q
+        if time.time() < self.hush_until:
+            return ""
         ready: _q.Queue = _q.Queue()
         DONE = object()
         self.timed_out = False
+        self.filler_said = False
 
         def produce():
             try:
@@ -188,6 +196,7 @@ class Speaker:
                 ready.put(DONE)
 
         def say_now(text: str) -> None:
+            self.current = text
             fp = self._synth(text)
             if fp:
                 self._play_mp3(fp)
@@ -217,6 +226,7 @@ class Speaker:
                     except _q.Empty:
                         if not spoken and stage == 0:
                             stage = 1 if status else 2
+                            self.filler_said = True
                             say_now(filler)
                             continue
                         if not spoken and stage == 1:
@@ -236,6 +246,7 @@ class Speaker:
                     if item is DONE:
                         break
                     sent, path = item
+                    self.current = sent
                     spoken.append(sent)
                     if on_sentence:
                         on_sentence(" ".join(spoken))
@@ -255,6 +266,11 @@ class Speaker:
         return th
 
     def stop(self) -> None:
+        self._stop.set()
+
+    def interrupt(self, hush: float = 1.5) -> None:
+        """말로 멈춤: 지금 말을 끊고, 같은 대답의 남은 말도 잠깐 하지 않음."""
+        self.hush_until = time.time() + hush
         self._stop.set()
 
     def warm(self, phrases: list[str]) -> None:

@@ -134,7 +134,7 @@ def test_empty_ai_answer_does_not_stay_thinking(tmp_path, monkeypatch):
     a.brain = Quiet()
     a.speaker.say_stream = lambda gen, **k: "".join(gen)
     a._chat("왜 말귀를 못 알아들어", False)
-    assert any("대답을 못 받았어요" in s for s in a.said)
+    assert any("대답을 주지 않았어요" in s for s in a.said)
 
 
 def test_play_not_found_says_so(tmp_path, monkeypatch):
