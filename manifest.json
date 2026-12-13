@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.43",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.43.zip",
-  "notes": "받아쓰기가 자주 틀리는 말 더 바로잡기 ('꺼져'→'꺼줘', '배석'→'배속', '넷플렉스' 등)",
-  "sha256": "3a183b6a9698ff3e6ccc7b9df786b86eb160ea84f910b232aa679cc76386b82b",
-  "size": 789703,
-  "sig": "bS0fG5kfzCfPOYesL+2KuyQ2guaOGk75nDYdhqByW3L9I7uQJuJ1TXLL0m7jhneDa82FR9t90W5j6XB/V8ZqBw=="
+  "version": "2026.12.13.44",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.44.zip",
+  "notes": "유튜브·브라우저·화면 조작을 어떤 말투로 해도 알아듣게",
+  "sha256": "0a616d23d3bc01b9db1c3d85081e03dabd4645f93be73c6c85620393082817a8",
+  "size": 790980,
+  "sig": "AET1Njv/iIdXSfP08pAy7uRaXup4wbEMnnQfZ1Ks6LL3eWYlSh4PArluB4pdwE7iOYhDNvW4fUmmh7zuALIFAw=="
 }
