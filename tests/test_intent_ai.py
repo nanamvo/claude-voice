@@ -427,3 +427,20 @@ def test_screen_settings_by_voice():
     assert ("dark_mode", False) in actions.performed
     a.handle_segment(seg("클로드 와이파이 꺼줘"))
     assert "와이파이 켜고 끄기는" in a.said[-1]
+
+
+def test_again_repeats_last_action_and_snap():
+    winctl.FAKE_WINDOWS = [winctl.Win(1, "고양이 - YouTube - Chrome", "chrome.exe")]
+    try:
+        a = make()
+        a.handle_segment(seg("클로드 한 번 더"))
+        assert "다시 할 게 없어요" in a.said[-1]
+        a.handle_segment(seg("클로드 10초 앞으로"))
+        actions.performed.clear()
+        a.handle_segment(seg("한 번 더"))
+        assert ("hotkey", ("l",)) in actions.performed
+        actions.performed.clear()
+        a.handle_segment(seg("클로드 오른쪽으로 붙여"))
+        assert ("hotkey", ("win", "right")) in actions.performed
+    finally:
+        winctl.FAKE_WINDOWS = None

@@ -81,7 +81,7 @@ def _deepgram_key() -> str:
 
 
 PC_KINDS = {"close_app", "switch_window", "window", "open_settings", "open_folder", "open_recent_download",
-            "clipboard_read", "clipboard_ask", "type_text", "hush", "recycle_empty", "undo", "find_file", "repeat", "now_playing", "thanks", "yt_key", "yt_speed", "multi", "monitor_off", "dark_mode", "brightness"}
+            "clipboard_read", "clipboard_ask", "type_text", "hush", "recycle_empty", "undo", "find_file", "repeat", "now_playing", "thanks", "yt_key", "yt_speed", "multi", "monitor_off", "dark_mode", "brightness", "again"}
 
 
 def _iga(word: str) -> str:
@@ -712,8 +712,12 @@ class Assistant:
             self._extend()
             self.ui.show("listening")
 
+    REPEATABLE = {"volume", "yt_key", "hotkey", "brightness", "window"}
+
     def run_intent(self, intent: Intent, text: str, follow_up: bool) -> None:
         k, p = intent.kind, intent.params
+        if k in self.REPEATABLE or (k == "media" and p.get("cmd") in ("next", "prev")):
+            self._last_action = (k, dict(p), text, time.time())
         apps = self.settings.get("apps", [])
         name = self.settings.get("user_name", "")
 
@@ -978,7 +982,7 @@ class Assistant:
         try:
             import winctl
             w = winctl.foreground()
-            fg = f"{w.title} ({w.exe})" if w else ""
+            fg = winctl.describe(w)
         except Exception:  # noqa: BLE001
             fg = ""
         calls = intent_ai.ask(text, self.settings, recent, apps, active=fg or "")
@@ -1095,6 +1099,16 @@ class Assistant:
                 self._say("바탕화면이에요.")
                 return
             fg = winctl.foreground()
+            if op in ("snap_left", "snap_right"):
+                if not fg:
+                    self._say("앞에 있는 창을 못 찾았어요.")
+                    return
+                if winctl.own_focus():
+                    winctl.focus(fg)
+                    time.sleep(0.15)
+                actions.hotkey("win", "left" if op == "snap_left" else "right")
+                self._say("왼쪽 반으로 붙였어요." if op == "snap_left" else "오른쪽 반으로 붙였어요.")
+                return
             if op == "fullscreen" or op == "fullscreen_off":
                 if fg and "youtube" in fg.title.lower():
                     actions.press("f")
@@ -1198,6 +1212,12 @@ class Assistant:
             self._find_file(p)
         elif k in ("yt_key", "yt_speed"):
             self._video_keys(k, p)
+        elif k == "again":
+            last = getattr(self, "_last_action", None)
+            if not last or time.time() - last[3] > 180:
+                self._say("다시 할 게 없어요. 무엇을 할까요?")
+                return
+            self.run_intent(Intent(last[0], dict(last[1])), last[2], follow_up)
         elif k == "multi":
             self._run_steps(p["steps"], text, follow_up)
         elif k == "undo":

@@ -467,3 +467,17 @@ def video_window() -> Win | None:
         if w.exe in BROWSERS and any(v in w.title.lower() for v in VIDEO_TITLES):
             return w
     return None
+
+
+def describe(w: Win | None) -> str:
+    """AI 에 알려 줄 '지금 보는 창'. 창 제목(메일 제목 같은 개인 내용)은 보내지 않고 프로그램·사이트 이름만."""
+    if not w:
+        return ""
+    title = w.title.lower()
+    site = ""
+    for k, v in SITE_TITLE.items():
+        if v in title:
+            site = k
+            break
+    name = w.exe.removesuffix(".exe")
+    return f"{site} ({name})" if site else name
