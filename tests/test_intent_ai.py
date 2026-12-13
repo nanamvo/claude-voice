@@ -485,3 +485,16 @@ def test_more_follows_what_was_just_done():
     actions.performed.clear()
     a.handle_segment(seg("클로드 좀 더 줄여"))
     assert ("hotkey", ("volume_down",)) in actions.performed
+
+
+def test_delayed_shutdown_and_close_ask_first_with_time():
+    a = make()
+    a.handle_segment(seg("클로드 30분 뒤에 컴퓨터 꺼줘"))
+    assert "30분 뒤에 컴퓨터를 끌까요" in a.said[-1]
+    actions.performed.clear()
+    a.handle_segment(seg("응"))
+    assert ("power", "shutdown", 1800) in actions.performed
+    assert "30분 뒤에" in a.said[-1]
+    a.handle_segment(seg("클로드 유튜브 10분 뒤에 꺼줘"))
+    assert "10분 뒤에 유튜브 닫을게요" in a.said[-1]
+    a._close_timer.cancel()

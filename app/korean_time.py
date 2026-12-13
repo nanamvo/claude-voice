@@ -94,6 +94,8 @@ def _clean_label(text: str) -> str:
         t = t.replace(w, " ")
     t = re.sub(r"^(에|에는|쯤|후에|뒤에)\s+", "", t.strip())
     t = re.sub(r"\s+(에|좀|좀요)$", "", t.strip())
+    if re.fullmatch(r"(에|에는|쯤|후에|뒤에|좀)", t.strip()):
+        t = ""
     t = re.sub(r"\s+", " ", t).strip(" ,.")
     return t
 

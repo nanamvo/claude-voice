@@ -471,15 +471,31 @@ def media(cmd: str) -> None:
 
 # ---------------------------------------------------------------- 전원
 
-def power(cmd: str) -> None:
-    """shutdown/restart/sleep/lock/cancel. 종료와 재시작은 10초 여유를 둡니다."""
-    _record("power", cmd)
+_sleep_timer = None
+
+
+def power(cmd: str, delay: int = 0) -> None:
+    """shutdown/restart/sleep/lock/cancel. 종료와 재시작은 최소 10초 여유를 둡니다. delay(초)면 그만큼 뒤에."""
+    global _sleep_timer
+    _record("power", cmd) if not delay else _record("power", cmd, delay)
+    if cmd == "sleep" and delay:
+        import threading
+        if _sleep_timer:
+            _sleep_timer.cancel()
+        _sleep_timer = threading.Timer(delay, power, ["sleep"])
+        _sleep_timer.daemon = True
+        _sleep_timer.start()
+        return
+    if cmd == "cancel" and _sleep_timer:
+        _sleep_timer.cancel()
+        _sleep_timer = None
     if not IS_WIN:
         return
+    wait = str(max(10, int(delay)))
     if cmd == "shutdown":
-        subprocess.Popen(["shutdown", "/s", "/t", "10"], creationflags=0x08000000)
+        subprocess.Popen(["shutdown", "/s", "/t", wait], creationflags=0x08000000)
     elif cmd == "restart":
-        subprocess.Popen(["shutdown", "/r", "/t", "10"], creationflags=0x08000000)
+        subprocess.Popen(["shutdown", "/r", "/t", wait], creationflags=0x08000000)
     elif cmd == "cancel":
         subprocess.Popen(["shutdown", "/a"], creationflags=0x08000000)
     elif cmd == "lock":

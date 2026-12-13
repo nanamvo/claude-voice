@@ -428,8 +428,18 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     # 2) 전원
     if _has(t, "종료 취소", "끄지 마", "끄지마", "종료하지 마", "꺼지지 마"):
         return Intent("power", {"cmd": "cancel"})
-    if re.search(r"(컴퓨터|컴|피씨|pc|피시|전원|시스템)\s*(좀\s*)?(꺼|끄|종료|셧다운)", t) or t in ("셧다운", "시스템 종료"):
-        return Intent("power", {"cmd": "shutdown", "confirm": True})
+    md = re.search(r"(\d+|[가-힣]{1,4})\s*(분|시간)\s*(반\s*)?(뒤|후|있다가|지나서|지나면)\s*(에|에는)?", t)
+    delay = 0
+    if md:
+        n = korean_number(md.group(1))
+        if n:
+            delay = int(n * (3600 if md.group(2) == "시간" else 60) + (1800 if md.group(3) else 0))
+    if re.search(r"(컴퓨터|컴|피씨|pc|피시|전원|시스템)\s*(좀\s*)?(꺼|끄|종료|셧다운)", t) or t in ("셧다운", "시스템 종료") or \
+            (delay and md.start() == 0 and re.fullmatch(r"(뒤|후|있다가|지나서|지나면)?\s*(에|에는)?\s*(좀\s*)?(꺼|꺼 ?줘|꺼 ?줄래|끄자|종료해 ?줘?)",
+                                                   t[md.end():].strip())):
+        return Intent("power", {"cmd": "shutdown", "confirm": True, "delay": delay})
+    if delay and re.search(r"(컴퓨터|컴|피씨|pc)\s*(좀\s*)?(재워|절전)", t):
+        return Intent("power", {"cmd": "sleep", "confirm": True, "delay": delay})
     if _has(t, "재부팅", "재시작", "다시 시작", "리부트"):
         return Intent("power", {"cmd": "restart", "confirm": True})
     if _has(t, "절전", "잠자기", "슬립 모드", "슬립모드") or re.search(r"(컴퓨터|컴|피씨|pc)\s*(좀\s*)?재워", t):

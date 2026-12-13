@@ -80,6 +80,11 @@ def _deepgram_key() -> str:
         return ""
 
 
+def _say_delay(sec: int) -> str:
+    h, m = divmod(int(sec) // 60, 60)
+    return (f"{h}시간" if h else "") + (" " if h and m else "") + (f"{m}분" if m else "") or f"{sec}초"
+
+
 PC_KINDS = {"more", "close_app", "switch_window", "window", "open_settings", "open_folder", "open_recent_download",
             "clipboard_read", "clipboard_ask", "type_text", "hush", "recycle_empty", "undo", "find_file", "repeat", "now_playing", "thanks", "yt_key", "yt_speed", "multi", "monitor_off", "dark_mode", "brightness", "again"}
 
@@ -844,8 +849,9 @@ class Assistant:
                 self._say("컴퓨터 끄기를 취소했어요.")
             elif p.get("confirm"):
                 word = {"shutdown": "컴퓨터를 끌까요", "restart": "다시 시작할까요", "sleep": "절전 모드로 할까요"}[p["cmd"]]
-                self.pending = {"type": "power", "cmd": p["cmd"], "asked": 0}
-                self._say(f"정말 {word}?")
+                d = int(p.get("delay") or 0)
+                self.pending = {"type": "power", "cmd": p["cmd"], "asked": 0, "delay": d}
+                self._say(f"{_say_delay(d)} 뒤에 {word}?" if d else f"정말 {word}?")
             else:
                 actions.power(p["cmd"])
                 self._say("화면을 잠글게요.")
@@ -1065,6 +1071,15 @@ class Assistant:
     def _pc_intent(self, k: str, p: dict, text: str, follow_up: bool) -> None:
         import winctl
         apps = self.settings.get("apps", [])
+        if k == "close_app" and p.get("delay"):
+            import threading
+            name = p["name"]
+            t = threading.Timer(p["delay"], lambda: self.run_intent(Intent("close_app", {"name": name}), text, False))
+            t.daemon = True
+            t.start()
+            self._close_timer = t
+            self._say(f"{_say_delay(p['delay'])} 뒤에 {name} 닫을게요.")
+            return
         if k == "close_app":
             wins, in_browser = winctl.find(p["name"], apps)
             if not wins:
@@ -1431,9 +1446,15 @@ class Assistant:
             return True
         if typ == "power":
             if is_yes(text):
-                actions.power(pd["cmd"])
-                msg = {"shutdown": "10초 뒤에 컴퓨터를 끌게요. 취소하려면 '종료 취소'라고 해 주세요.",
-                       "restart": "10초 뒤에 다시 시작할게요.", "sleep": "절전 모드로 들어갈게요."}[pd["cmd"]]
+                d = int(pd.get("delay") or 0)
+                actions.power(pd["cmd"], d)
+                if d:
+                    msg = (f"{_say_delay(d)} 뒤에 " + {"shutdown": "컴퓨터를 끌게요", "restart": "다시 시작할게요",
+                                                      "sleep": "절전 모드로 들어갈게요"}[pd["cmd"]]
+                           + ". 취소하려면 '종료 취소'라고 해 주세요.")
+                else:
+                    msg = {"shutdown": "10초 뒤에 컴퓨터를 끌게요. 취소하려면 '종료 취소'라고 해 주세요.",
+                           "restart": "10초 뒤에 다시 시작할게요.", "sleep": "절전 모드로 들어갈게요."}[pd["cmd"]]
                 self._say(msg)
                 self._end_conversation(silent=True, keep_ui=True)
                 return True

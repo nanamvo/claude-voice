@@ -160,7 +160,14 @@ def parse_pc(t: str, raw: str):
     # 닫기/끄기 ('유튜브 좀 꺼줘', '크롬 닫아', '롤 종료해')
     m = re.search(r"^(.+?)\s*(?:좀\s*)?(?:꺼|끄고|닫아|닫고|종료해|종료|끝내|나가)\s*(?:줘|줄래|주세요|봐|라)?\s*$", t)
     if m:
-        name = _clean_name(m.group(1))
+        target, delay = m.group(1), 0
+        md = re.search(r"\s*(\d+)\s*(분|시간)\s*(뒤|후|있다가|지나서|지나면)\s*(에|에는)?\s*$", target)
+        if md:
+            delay = int(md.group(1)) * (3600 if md.group(2) == "시간" else 60)
+            target = target[: md.start()]
+        name = _clean_name(target)
+        if delay and name and len(name) <= 20 and not re.search(r"(컴퓨터|피씨|pc|전원)", name):
+            return "close_app", {"name": name, "delay": delay}
         if name and name not in _NOT_APP and not re.search(
                 r"(소리|볼륨|음량|알림|알람|타이머|사진|이미지|컴퓨터|피씨|pc|전원|마이크|화면 공유|자막|불|와이파이|블루투스|예약|기록)", name) \
                 and len(name) <= 20:
