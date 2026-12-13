@@ -2,7 +2,7 @@
   "version": "2026.12.13.4",
   "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.4.zip",
   "notes": "설치된 게임 스스로 찾기, 말 끊김 고침, 업데이트 버튼",
-  "sha256": "08a2ed13277e1535d748abc7d7f889a16e5e5b9f008a2d748e0323e92d127de3",
-  "size": 612933,
-  "sig": "g+cAoiT4aChzpGdb2QnP8QizHFNdlcLHTYVQyXAzlkaNwlk0dv2/8twiBjFkGUb9UguGgdZmpPRLLVjy/qGmBw=="
+  "sha256": "0d66cde48421045808162e46ff4dabe58feee83dfb859b85234a83195802bd9b",
+  "size": 613029,
+  "sig": "iowAaqbRiAzvd33RVD8q1BRCk18EQBfPYzyRee4AE2h1D+ioA2DlsyeNtms8aCCPSpJliDFSmXkmPv4tOVAQCg=="
 }
