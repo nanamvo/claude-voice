@@ -858,7 +858,8 @@ class SettingsWindow:
 
         r = self._row(t, "목소리",
                       "말투를 고르면 목소리·빠르기·높낮이가 한 번에 바뀌어요. 하나씩 따로 바꿔도 돼요. "
-                      "알림은 남이 보낸 글이라 이와 상관없이 늘 PC 안 목소리로 읽어요.")
+                      "슈퍼토닉 목소리는 PC 안에서 만들어서 인터넷 없이도 되고 대답이 빨리 시작돼요(높낮이 조절은 없어요). "
+                      "알림은 남이 보낸 글이라 늘 PC 안에서 만든 목소리로 읽어요.")
         self.voice_pairs = list(voice_list.all_voices())
         cur_voice = self.s.get("tts_voice", "ko-KR-SunHiNeural")
         if cur_voice not in [p[0] for p in self.voice_pairs]:
@@ -893,6 +894,15 @@ class SettingsWindow:
         row.pack(fill="x", pady=(self.px(8), 0))
         self._btn(row, "들어보기", self._preview_voice, primary=True).pack(side="left")
         self._btn(row, "기본으로", self._reset_voice).pack(side="left", padx=self.px(8))
+        try:
+            import supertonic_tts
+            st = supertonic_tts.status_text(self.s)
+        except Exception:  # noqa: BLE001
+            st = ""
+        if st:
+            lab = ttk.Label(r, text=st, style="Sub.TLabel", justify="left")
+            lab.pack(anchor="w", fill="x", pady=(self.px(6), 0))
+            r.bind("<Configure>", lambda e, lb=lab: lb.configure(wraplength=max(200, e.width - 4)), add="+")
         threading.Thread(target=self._refresh_voices, daemon=True).start()
 
         r = self._row(t, "대답 도중 멈추기",

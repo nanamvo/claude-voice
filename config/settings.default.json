@@ -166,5 +166,6 @@
   "game_quiet": true,
   "barge_in": true,
   "barge_stop_word": "auto",
-  "echo_cancel": true
+  "echo_cancel": true,
+  "supertonic": true
 }

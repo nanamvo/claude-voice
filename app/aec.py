@@ -91,17 +91,26 @@ def _python_exe() -> str:
     return str(exe)
 
 
-def install(timeout: float = 900) -> tuple[bool, str]:
-    """공식 저장소(PyPI)에서 두 패키지만 설치. (성공 여부, 짧은 설명)"""
-    cmd = [_python_exe(), "-m", "pip", "install", "--disable-pip-version-check", "-q", *PKGS]
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                           creationflags=0x08000000 if os.name == "nt" else 0)
-    except Exception as e:  # noqa: BLE001
-        return False, str(e)[:300]
+_pip_lock = threading.Lock()   # 패키지 설치는 한 번에 하나씩 (메아리 제거·Supertonic 이 겹치지 않게)
+
+
+def pip_install(pkgs: list[str], timeout: float = 900, check=None) -> tuple[bool, str]:
+    """공식 저장소(PyPI)에서 정해진 패키지만 설치. (성공 여부, 짧은 설명)"""
+    cmd = [_python_exe(), "-m", "pip", "install", "--disable-pip-version-check", "-q", *pkgs]
+    with _pip_lock:
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                               creationflags=0x08000000 if os.name == "nt" else 0)
+        except Exception as e:  # noqa: BLE001
+            return False, str(e)[:300]
     if r.returncode != 0:
         return False, (r.stderr or r.stdout or "")[-300:]
-    return available(), "설치됨"
+    return (check() if check else True), "설치됨"
+
+
+def install(timeout: float = 900) -> tuple[bool, str]:
+    """메아리 제거 두 패키지 설치."""
+    return pip_install(PKGS, timeout=timeout, check=available)
 
 
 def ensure_installed(settings: dict, on_ready, *, force: bool = False) -> bool:

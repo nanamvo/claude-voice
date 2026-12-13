@@ -1,5 +1,7 @@
 """말하기. 기본은 edge-tts(마이크로소프트 무료 한국어 목소리, 인터넷 필요).
-인터넷이 안 되면 윈도우 기본 음성(SAPI)으로 대신 말합니다. '띡' 소리는 쓰지 않습니다.
+Supertonic 목소리를 고르면 PC 안에서 바로 만들어 말합니다(인터넷 없이, 받아 둔 뒤부터).
+Supertonic 이 아직 준비 안 됐으면 선희 목소리로, 인터넷이 안 되면 윈도우 기본 음성(SAPI)으로
+대신 말합니다. '띡' 소리는 쓰지 않습니다.
 """
 from __future__ import annotations
 
@@ -12,6 +14,7 @@ import threading
 import time
 from pathlib import Path
 
+import supertonic_tts
 from config import data_dir
 from text_utils import strip_ai_tags
 
@@ -30,6 +33,11 @@ class Speaker:
         self.on_start = None  # 첫 소리가 나는 순간 불림 (반응 시간 재기용)
         self.cache = data_dir() / "tts_cache"
         self.cache.mkdir(exist_ok=True)
+        for old in self.cache.glob("notify_*.wav"):   # 꺼지기 전에 못 지운 알림 소리
+            try:
+                old.unlink()
+            except OSError:
+                pass
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self.speaking = threading.Event()
@@ -39,24 +47,46 @@ class Speaker:
         self.filler_said = False
         self.last_spoke_end = 0.0
         self.synth_timeout = 8.0   # 한 문장 만드는 데 이보다 오래 걸리면 포기
+        self.supertonic_engine = None  # 시험용으로 바꿔 끼울 수 있음 (None 이면 실제 엔진)
 
     # ------------------------------------------------------------ 합성
-    def _cache_file(self, text: str) -> Path:
-        key = f"{self.voice}|{self.rate}|{text}" if self.pitch == "+0Hz" else f"{self.voice}|{self.rate}|{self.pitch}|{text}"
+    FALLBACK_VOICE = "ko-KR-SunHiNeural"
+
+    def _cache_file(self, text: str, voice: str | None = None) -> Path:
+        voice = voice or self.voice
+        if supertonic_tts.is_voice(voice):  # 높낮이는 Supertonic 에 없음
+            key = f"{voice}|{self.rate}|s{supertonic_tts.STEPS}|{text}"
+            return self.cache / f"{hashlib.sha1(key.encode('utf-8')).hexdigest()[:16]}.wav"
+        key = f"{voice}|{self.rate}|{text}" if self.pitch == "+0Hz" else f"{voice}|{self.rate}|{self.pitch}|{text}"
         h = hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
         return self.cache / f"{h}.mp3"
+
+    def _synth_supertonic(self, text: str, voice: str) -> Path | None:
+        path = self._cache_file(text, voice)
+        if path.exists() and path.stat().st_size > 44:
+            return path
+        if supertonic_tts.synth(text, voice, self.rate, path, engine=self.supertonic_engine):
+            self._trim_cache()
+            return path
+        return None
 
     def _synth(self, text: str) -> Path | None:
         if self.voice == "local":   # PC 안 목소리를 골랐으면 인터넷으로 보내지 않음
             return None
-        path = self._cache_file(text)
+        voice = self.voice
+        if supertonic_tts.is_voice(voice):
+            got = self._synth_supertonic(text, voice)
+            if got:
+                return got
+            voice = self.FALLBACK_VOICE   # 아직 안 받았거나 실패: 원래 목소리로
+        path = self._cache_file(text, voice)
         if path.exists() and path.stat().st_size > 0:
             return path
         try:
             import edge_tts
 
             async def run():
-                await edge_tts.Communicate(text, self.voice, rate=self.rate, pitch=self.pitch).save(str(path))
+                await edge_tts.Communicate(text, voice, rate=self.rate, pitch=self.pitch).save(str(path))
 
             # 마이크로소프트 서버가 늦으면 오래 기다리지 않고 PC 목소리로 (대답이 멈춰 있지 않게)
             asyncio.run(asyncio.wait_for(run(), timeout=self.synth_timeout))
@@ -72,7 +102,8 @@ class Speaker:
         return None
 
     def _trim_cache(self, keep: int = 300) -> None:
-        files = sorted(self.cache.glob("*.mp3"), key=lambda p: p.stat().st_mtime)
+        files = sorted(list(self.cache.glob("*.mp3")) + list(self.cache.glob("*.wav")),
+                       key=lambda p: p.stat().st_mtime)
         for p in files[:-keep]:
             try:
                 p.unlink()
@@ -138,10 +169,30 @@ class Speaker:
             self._stop.clear()
             self.speaking.set()
             try:
-                self._sapi_env(text)
+                path = self._local_neural(text)
+                if path:
+                    try:
+                        self._play_mp3(path)
+                    finally:  # 알림 글자는 남기지 않음 (남이 쓴 글)
+                        try:
+                            path.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                else:
+                    self._sapi_env(text)
             finally:
                 self.speaking.clear()
                 self.last_spoke_end = time.time()
+
+    def _local_neural(self, text: str) -> Path | None:
+        """알림용: Supertonic 이 준비돼 있으면 PC 안에서 자연스러운 목소리로 (인터넷으로 안 보냄)."""
+        if self.supertonic_engine is None and not supertonic_tts.ready():
+            return None
+        voice = self.voice if supertonic_tts.is_voice(self.voice) else supertonic_tts.PREFIX + "F1"
+        path = self.cache / f"notify_{threading.get_ident()}_{int(time.time() * 1000)}.wav"
+        if supertonic_tts.synth(text[:600], voice, self.rate, path, engine=self.supertonic_engine):
+            return path   # 캐시에 넣지 않음: 다 읽으면 지움
+        return None
 
     def say(self, text: str) -> None:
         """말이 끝날 때까지 기다립니다. stop() 으로 중간에 끊을 수 있습니다."""

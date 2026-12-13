@@ -23,6 +23,7 @@ import recipes
 import screen_ask
 import screen_control as sc
 import stt_bench
+import supertonic_tts
 import voice_learn
 from audio import Listener, Segment
 from brain import Brain
@@ -153,6 +154,7 @@ class Assistant:
                                      on_barge=self._on_barge)
             self.listener.start()
             self._setup_aec()
+            self._setup_supertonic()
             app_finder.set_curseforge_dir(self.settings.get("curseforge_instances_dir"))
             app_finder.start_background()  # 설치된 프로그램·게임 목록을 스스로 모음
         threading.Thread(target=self._worker, daemon=True, name="worker").start()
@@ -285,6 +287,17 @@ class Assistant:
                 ready()
         except Exception:  # noqa: BLE001
             log.exception("메아리 제거 준비 실패 (원래대로 들어요)")
+
+    def _setup_supertonic(self) -> None:
+        """Supertonic(PC 안 한국어 목소리 10개)를 처음 한 번 뒤에서 받아 둠. 실패하면 지금 목소리 그대로."""
+        def ready():
+            supertonic_tts.preload()
+            log.info("Supertonic 목소리 준비됨 (설정의 목소리에서 고를 수 있음, 알림도 이 목소리로)")
+        try:
+            if supertonic_tts.ensure_ready(self.settings, ready):
+                ready()
+        except Exception:  # noqa: BLE001
+            log.exception("Supertonic 준비 실패 (지금 목소리로 계속)")
 
     @staticmethod
     def _headset() -> bool:

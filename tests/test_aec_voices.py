@@ -137,7 +137,7 @@ def test_all_voices_has_many_and_local_last():
     assert len(pairs) >= 10
     assert pairs[-1][0] == voices.LOCAL
     for _name, v, _r, _p in voices.PRESETS:
-        assert v in [p[0] for p in voices.BASE]
+        assert v in [p[0] for p in voices.BASE + voices.SUPERTONIC]
 
 
 def test_rate_pitch_strings_are_clamped():

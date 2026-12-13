@@ -84,8 +84,14 @@ TAG_RE = AI_TAG_LEAD  # 예전 이름 (다른 곳에서 쓸 수 있음)
 SENT_END = re.compile(r"(.+?[.!?。…~])(\s+|$)", re.S)
 
 
-def split_sentences(buf: str, final: bool = False) -> tuple[list[str], str]:
-    """'안녕하세요. 오늘은' -> (['안녕하세요.'], '오늘은')"""
+FIRST_CUT = re.compile(r"[,，]\s|(?<=[가-힣])(?:요|죠|다)\s(?=\S)")
+
+
+def split_sentences(buf: str, final: bool = False, first: bool = False) -> tuple[list[str], str]:
+    """'안녕하세요. 오늘은' -> (['안녕하세요.'], '오늘은')
+
+    first=True 이면(아직 한 마디도 안 했을 때) 첫 문장이 끝나길 기다리지 않고,
+    쉼표나 '~요 ', '~다 ' 처럼 말이 한 번 끝나는 자리(28글자 안)에서 먼저 잘라 바로 소리를 냅니다."""
     out = []
     while True:
         m = SENT_END.match(buf)
@@ -101,6 +107,12 @@ def split_sentences(buf: str, final: bool = False) -> tuple[list[str], str]:
         i = buf.index(",", 10) + 1
         out.append(buf[:i].strip())
         buf = buf[i:]
+    # 첫 마디는 더 일찍: 8글자 넘게 왔고 끊어 읽을 자리가 있으면 거기까지 먼저 말함
+    if first and not out and not final and len(buf) >= 14:
+        m = FIRST_CUT.search(buf, 8)
+        if m and m.end() <= 28:
+            out.append(buf[:m.end()].strip())
+            buf = buf[m.end():]
     return out, buf
 
 
@@ -137,7 +149,7 @@ def _tagged_sentences(pieces, state: dict):
             tag_done = True
         if state["action"] == "ignore" and not said:
             return
-        sents, buf = split_sentences(buf)
+        sents, buf = split_sentences(buf, first=not said)
         for sent in sents:
             sent = take(sent)
             if state["action"] == "ignore" and not said:

@@ -3,10 +3,12 @@
 목소리는 edge-tts(마이크로소프트 무료 신경망 목소리, 인터넷 필요)를 씁니다.
 - 한국어 목소리: 선희·인준·현수
 - 다국어 목소리: 한국어도 읽어 주는 외국 목소리 (억양이 살짝 외국인처럼 들릴 수 있음)
+- Supertonic 목소리 10개: PC 안에서 만드는 자연스러운 목소리 (인터넷 없이, 처음 한 번 받아 둔 뒤)
 - PC 안 목소리: 윈도우에 깔린 한국어 음성 (인터넷 없이, 품질은 낮음)
 
 실제로 쓸 수 있는 목록은 PC에서 마이크로소프트 목록을 받아 와서 고칩니다(일주일에 한 번).
-받지 못하면 아래 기본 목록을 씁니다. 알림 읽기는 이와 상관없이 늘 PC 안 목소리입니다.
+받지 못하면 아래 기본 목록을 씁니다. 알림 읽기는 이와 상관없이 늘 PC 안에서 만든 목소리입니다
+(Supertonic 이 준비됐으면 Supertonic, 아니면 윈도우 목소리).
 """
 from __future__ import annotations
 
@@ -41,6 +43,9 @@ BASE = [
     (LOCAL, "PC 안 목소리 (인터넷 없이, 소리는 덜 자연스러워요)"),
 ]
 
+SUPERTONIC = [(f"supertonic:{n}", f"슈퍼토닉 {'여성' if n[0] == 'F' else '남성'} {n[1]} · PC 안 (인터넷 없이)")
+              for n in ["F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5"]]
+
 # 말투 묶음: (이름, 목소리, 빠르기 %, 높낮이 Hz)
 PRESETS = [
     ("기본 비서", "ko-KR-SunHiNeural", 10, 0),
@@ -50,6 +55,8 @@ PRESETS = [
     ("울트론 · 낮고 묵직하게", "ko-KR-HyunsuMultilingualNeural", -5, -8),
     ("빠른 요약 모드", "ko-KR-InJoonNeural", 20, 0),
     ("외국인 비서 앤드루", "en-US-AndrewMultilingualNeural", 5, 0),
+    ("슈퍼토닉 · PC 안 여성 (인터넷 없이)", "supertonic:F1", 5, 0),
+    ("슈퍼토닉 · PC 안 남성 (인터넷 없이)", "supertonic:M1", 5, 0),
 ]
 
 RATE_RANGE = (-30, 60)    # %
@@ -127,10 +134,11 @@ def cached() -> list[tuple[str, str]] | None:
 
 
 def all_voices() -> list[tuple[str, str]]:
-    """설정창에 보여 줄 목록 (받아 둔 목록이 있으면 그것, 없으면 기본 목록). 맨 끝은 PC 안 목소리."""
+    """설정창에 보여 줄 목록 (받아 둔 목록이 있으면 그것, 없으면 기본 목록).
+    그다음 Supertonic 10개, 맨 끝은 윈도우 목소리."""
     got = cached()
     pairs = list(got) if got else [p for p in BASE if p[0] != LOCAL]
-    return pairs + [p for p in BASE if p[0] == LOCAL]
+    return pairs + SUPERTONIC + [p for p in BASE if p[0] == LOCAL]
 
 
 def refresh(force: bool = False) -> list[tuple[str, str]] | None:
