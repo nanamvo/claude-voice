@@ -181,3 +181,27 @@ def test_weather_coin_fx_facts(monkeypatch):
     assert "150,000,000원" in w.facts("비트코인 지금 얼마야")
     assert "100 JPY = 910.0원" in w.facts("엔화 환율 얼마야")
     assert w.facts("파이썬이 뭐야") == ""
+
+
+def test_search_tag_is_not_spoken_and_becomes_query():
+    import brain
+    st = {"action": "none"}
+    out = list(brain._tagged_sentences(iter(["@sea", "rch 손흥민 ", "어제 경기 결과"]), st))
+    assert out == [] and st["action"] == "search" and st["search"] == "손흥민 어제 경기 결과"
+    st = {"action": "none"}
+    assert list(brain._tagged_sentences(iter(["@none 안녕하세요. 반가워요."]), st)) == ["안녕하세요.", "반가워요."]
+
+
+def test_chat_search_tag_runs_web_answer(monkeypatch):
+    a = make()
+    got = []
+
+    def stream(text, follow_up, state, context=""):
+        state["action"] = "search"
+        state["search"] = "손흥민 어제 경기"
+        return iter([])
+    a.brain.chat_stream = stream
+    monkeypatch.setattr(a, "_web_answer", lambda q, t, f: got.append(q))
+    a.speaker.say_stream = lambda gen, **k: "".join(gen)
+    a._chat("손흥민 어제 어땠어", False)
+    assert got == ["손흥민 어제 경기"]

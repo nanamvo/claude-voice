@@ -146,7 +146,7 @@ def is_yes(text: str) -> bool:
 # ---------------------------------------------------------------- AI 내부 표시 떼기
 # AI 가 대답 앞에 붙이는 @none/@end/@ignore/@learn 표시. 앞뒤에 따옴표·별표·괄호가 붙거나
 # 문장 중간에 들어가도 절대 소리 내 읽지 않게 합니다 ("골뱅이 이그노어" 방지).
-AI_TAGS = ("none", "end", "ignore", "propose_learn", "learn", "computer")
+AI_TAGS = ("none", "end", "ignore", "propose_learn", "learn", "computer", "search")
 _TAG_CORE = r"[@＠]\s*(?:action\s*[:=]\s*)?(" + "|".join(AI_TAGS) + r")(?![a-z])"
 _WRAP = r"[\s*_`\"'“”‘’「」『』()\[\]{}<>#~:.\-]*"
 AI_TAG_ANY = re.compile(r"[*_`\"'“”‘’「『(\[]*" + _TAG_CORE + r"[*_`\"'”’」』)\]]*", re.I)

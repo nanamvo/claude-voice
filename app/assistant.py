@@ -1407,6 +1407,14 @@ class Assistant:
             if getattr(self.speaker, "timed_out", False):
                 self._timed_out(text, query, spoken)
                 return
+            if act == "search" and not (spoken or "").strip():
+                q = (state.get("search") or "").strip() or self._search_words(text)
+                if not context and not _retried:
+                    log.info("AI 가 찾아보고 대답하겠다고 함: %r -> %r", text, q)
+                    self._web_answer(q, text, follow_up)
+                else:
+                    self._say("찾아본 자료로는 확실히 모르겠어요.")
+                return
             if act == "ignore" and not spoken:
                 if not follow_up:
                     # "클로드"라고 부르고 한 말은 무조건 나한테 한 말
