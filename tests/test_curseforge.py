@@ -81,8 +81,13 @@ def test_say_instance_opens_curseforge(tmp_path, monkeypatch):
     a = _make()
     a.handle_segment(_seg("클로드 더지랜드 켜줘"))
     assert ("launch", r"C:\x\CurseForge.lnk") in actions.performed
-    assert any("플레이만 눌러 주세요" in s for s in a.said), a.said
+    assert any("커스포지에서 더지랜드 26.3 켤게요" in s for s in a.said), a.said
     assert not a.awake
+    for _ in range(50):  # Play 누르기는 뒤에서 돌아감
+        if ("curseforge_play", "더지랜드 26.3") in actions.performed:
+            break
+        time.sleep(0.02)
+    assert ("curseforge_play", "더지랜드 26.3") in actions.performed
 
 
 def test_misheard_curseforge_words(tmp_path, monkeypatch):
@@ -130,3 +135,11 @@ def test_empty_ai_answer_does_not_stay_thinking(tmp_path, monkeypatch):
     a.speaker.say_stream = lambda gen, **k: "".join(gen)
     a._chat("왜 말귀를 못 알아들어", False)
     assert any("대답을 못 받았어요" in s for s in a.said)
+
+
+def test_play_not_found_says_so(tmp_path, monkeypatch):
+    _setup(monkeypatch, tmp_path)
+    a = _make()
+    monkeypatch.setattr(actions, "curseforge_play", lambda name, t=45: {"ok": False, "step": "no_play_button"})
+    a._press_curseforge_play("더지랜드 26.3")
+    assert any("플레이 버튼을 못 찾았어요" in s for s in a.said)

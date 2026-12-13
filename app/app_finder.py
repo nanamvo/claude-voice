@@ -327,8 +327,16 @@ def launch_line(e: "Entry", ok: bool = True, tail: str = "") -> str:
     if e.target.startswith("curseforge-instance:"):
         if not ok:
             return "커스포지 프로그램을 이 컴퓨터에서 못 찾았어요."
-        return f"커스포지를 열었어요. {e.name}에서 플레이만 눌러 주세요."
+        return f"커스포지에서 {instance_name(e)} 켤게요."
     return f"{say_name(e)} 켤게요.{(' ' + tail) if tail else ''}"
+
+
+def instance_name(e: "Entry") -> str:
+    """CurseForge 인스턴스의 실제 이름 (말한 이름 말고, 화면에 보이는 이름)."""
+    if e.target.startswith("curseforge-instance:"):
+        import curseforge
+        return curseforge.read_name(Path(e.target[len("curseforge-instance:"):]))
+    return e.name
 
 
 def curseforge_app() -> "Entry | None":

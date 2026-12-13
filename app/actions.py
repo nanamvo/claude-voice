@@ -336,6 +336,31 @@ def launch(target: str) -> bool:
     return True
 
 
+def curseforge_play(instance: str, timeout: float = 45) -> dict:
+    """CurseForge 창에서 인스턴스의 Play 버튼을 화면 자동화로 누름 (cf_play.ps1, Windows 기본 기능만 씀).
+    돌려주는 값: {"ok": bool, "step": "pressed" | "no_window" | "no_instance" | "no_play_button" | ...}
+    못 찾으면 화면 요소 이름 목록을 curseforge_ui.txt 에 남겨서 다음 업데이트에서 고칠 수 있게 함."""
+    _record("curseforge_play", instance)
+    if not IS_WIN or os.environ.get("CLAUDE_VOICE_DRYRUN") == "1":
+        return {"ok": True, "step": "dryrun"}
+    import json as _json
+    from config import data_dir
+    script = Path(__file__).with_name("cf_play.ps1")
+    env = dict(os.environ, CV_INSTANCE=instance, CV_TIMEOUT=str(int(timeout)),
+               CV_DUMP=str(data_dir() / "curseforge_ui.txt"))
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=timeout + 20, env=env, creationflags=0x08000000)
+        line = [x for x in (out.stdout or "").splitlines() if x.strip().startswith("{")]
+        res = _json.loads(line[-1]) if line else {"ok": False, "step": "no_output"}
+    except Exception as e:  # noqa: BLE001
+        log.exception("CurseForge Play 누르기 실패")
+        res = {"ok": False, "step": f"error: {e.__class__.__name__}"}
+    log.info("CurseForge Play: %s", res)
+    return res
+
+
 def open_path(path: str) -> None:
     _record("open_path", path)
     if IS_WIN:

@@ -473,6 +473,17 @@ class Assistant:
         else:
             self._find_and_launch(app["name"])
 
+    def _press_curseforge_play(self, name: str) -> None:
+        res = actions.curseforge_play(name, float(self.settings.get("curseforge_wait_sec", 45)))
+        if res.get("ok"):
+            return
+        step = res.get("step", "")
+        if step == "no_window":
+            self._say("커스포지 창이 안 떠서 실행하지 못했어요.")
+        else:
+            self._say(f"커스포지에서 {name}의 플레이 버튼을 못 찾았어요. 플레이만 눌러 주세요.")
+        self.ui.hide()
+
     @staticmethod
     def _launch_said(name: str, target, ok) -> str:
         src = "curseforge" if str(target or "").startswith("curseforge-instance:") else "start"
@@ -480,8 +491,14 @@ class Assistant:
 
     def _quiet_if_game(self, target) -> None:
         """게임을 켰으면 이어듣기를 바로 닫음. 게임 소리·혼잣말을 AI 에 보내지 않아서
-        쓸데없는 AI 호출과 지연이 없고, 다음 명령은 다시 '클로드'로 부르면 됩니다."""
-        if app_finder.is_game_target(str(target or "")):
+        쓸데없는 AI 호출과 지연이 없고, 다음 명령은 다시 '클로드'로 부르면 됩니다.
+        CurseForge 인스턴스면 CurseForge 창의 Play 버튼까지 대신 누름."""
+        t = str(target or "")
+        if t.startswith("curseforge-instance:") and app_finder.curseforge_app():
+            name = app_finder.instance_name(app_finder.Entry("", t, "curseforge"))
+            threading.Thread(target=self._press_curseforge_play, args=(name,), daemon=True,
+                             name="cf-play").start()
+        if app_finder.is_game_target(t):
             self.pending = None
             self.awake_until = 0
             self.ui.hide()
