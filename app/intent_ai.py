@@ -323,45 +323,72 @@ def ask(text: str, settings: dict, recent: list[dict] | None = None, apps: list[
     budget = float(timeout if timeout is not None else settings.get("intent_ai_sec", 2.5))
     provs = [p for p in fb.order(settings) if p.kind == "http"]
     cp = _claude_provider(settings)
-    if cp and SPEED.slow() and provs:
-        cp = None
+    # Claude 가 요즘 계속 느리면 다른 AI 답이 먼저 오는 대로 씀 (Claude 도 같이 물어봄: 다른 AI 가 안 될 때 대비)
+    prefer_http = bool(cp and SPEED.slow() and provs)
     if not provs and not cp:
         return None
-    deadline = time.time() + budget
-    result: dict = {}
-
-    def work():
-        if cp:
-            t1 = time.time()
-            try:
-                user = _user_msg(text, recent or [], apps or [], active, windows, turns, hint)
-                calls = _call_claude(cp, user, max(budget + 6.0, 8.0), settings)
-                took = time.time() - t1
-                SPEED.add(took, budget)
-                if time.time() <= deadline:
-                    result["calls"] = calls
-                    result["by"] = "Claude Pro"
-                else:
-                    log.info("Claude 고르기 늦게 옴 (%.1f초): %s", took, calls)
-                return
-            except Exception as e:  # noqa: BLE001
-                log.warning("할 일 고르기 실패(Claude Pro): %s", e)
-        for p in provs[:2]:
-            left = deadline - time.time()
-            if left < 0.4:
-                return
-            try:
-                obj = _call(p, text, recent or [], apps or [], left, active, windows, turns, hint)
-                result["calls"] = _calls(obj)
-                result["by"] = p.label
-                return
-            except Exception as e:  # noqa: BLE001
-                log.warning("할 일 고르기 실패(%s): %s", p.label, e)
-
-    th = threading.Thread(target=work, daemon=True)
+    # Claude 와 다른 AI 를 같이 물어보고 먼저 온 좋은 답을 씀 (예전엔 Claude 가 늦으면 버리고
+    # 다른 AI 도 안 물어봐서 "잘 못 알아들었어요"가 자주 나왔음).
+    hard = budget + float(settings.get("intent_ai_extra_sec", 3.5))   # 늦어도 이만큼은 기다림
     t0 = time.time()
-    th.start()
-    th.join(budget)
+    got: dict = {}
+    done = threading.Event()
+    lock = threading.Lock()
+    running = [0]
+
+    def finish(key, calls, by):
+        with lock:
+            got.setdefault(key, (calls, by))
+        done.set()
+
+    def run_claude():
+        t1 = time.time()
+        try:
+            user = _user_msg(text, recent or [], apps or [], active, windows, turns, hint)
+            calls = _call_claude(cp, user, max(hard + 2.0, 8.0), settings)
+            SPEED.add(time.time() - t1, budget)
+            finish("claude", calls, "Claude Pro")
+        except Exception as e:  # noqa: BLE001
+            log.warning("할 일 고르기 실패(Claude Pro): %s", e)
+        finally:
+            with lock:
+                running[0] -= 1
+            done.set()
+
+    def run_http():
+        try:
+            for p in provs[:2]:
+                left = t0 + hard - time.time()
+                if left < 0.4:
+                    return
+                try:
+                    obj = _call(p, text, recent or [], apps or [], left, active, windows, turns, hint)
+                    finish("http", _calls(obj), p.label)
+                    return
+                except Exception as e:  # noqa: BLE001
+                    log.warning("할 일 고르기 실패(%s): %s", p.label, e)
+        finally:
+            with lock:
+                running[0] -= 1
+            done.set()
+
+    workers = ([run_claude] if cp else []) + ([run_http] if provs else [])
+    running[0] = len(workers)
+    for w in workers:
+        threading.Thread(target=w, daemon=True).start()
+    result: dict = {}
+    while True:
+        now = time.time()
+        with lock:
+            alive = running[0]
+            if "claude" in got:                               # Claude 가 오면 바로
+                result["calls"], result["by"] = got["claude"]
+            elif "http" in got and (not cp or prefer_http or now - t0 >= budget or alive == 0):
+                result["calls"], result["by"] = got["http"]   # Claude 가 늦거나 실패하면 다른 AI 답
+        if result or alive == 0 or now - t0 >= hard:
+            break
+        done.wait(0.05)
+        done.clear()
     if "calls" not in result:
         log.info("할 일 고르기 시간 초과/실패 (%.1f초)", time.time() - t0)
         return None

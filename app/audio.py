@@ -22,6 +22,61 @@ BLOCK = 800  # 0.05초 단위 (말 끝을 더 촘촘히 확인)
 PRE_ROLL = 8  # 말 시작 앞 0.4초도 같이 보냄
 
 
+class AutoGain:
+    """마이크에서 멀리 말해도 가까이 말한 것처럼 들리게 소리를 키워 줌 (자동 음량 맞춤).
+
+    sensitivity 0~1: 클수록 작은 목소리도 사람 말로 보고, 더 많이 키움 (설정 '마이크 민감도').
+    키우기는 말소리 크기를 천천히 따라가서 정하고, 잡음만 있을 때는 더 키우지 않음."""
+
+    TARGET = 3500.0          # 말소리를 이 정도 크기(RMS)로 맞춤
+
+    def __init__(self, sensitivity: float = 0.6):
+        self.sens = max(0.0, min(1.0, float(sensitivity)))
+        self.max_gain = 1.0 + 5.0 * self.sens        # 0.6 → 최대 4배
+        self.speech = 0.0                            # 최근 말소리 크기 (키우기 전)
+        self.gain = 1.0
+
+    def voiced(self, rms: float, noise: float) -> bool:
+        """키우기 전 소리 크기로 '사람 말'인지 판단 (민감도가 클수록 작은 소리도)."""
+        k = 2.5 - 0.8 * self.sens                    # 0.6 → 잡음의 2배
+        floor = 300.0 - 200.0 * self.sens            # 0.6 → 180
+        return rms > noise * k and rms > floor
+
+    def update(self, rms: float, voiced: bool) -> float:
+        if voiced:
+            self.speech = rms if rms > self.speech else self.speech * 0.98 + rms * 0.02
+        elif self.speech:
+            self.speech *= 0.9995                     # 조용하면 아주 천천히 잊음
+        want = self.TARGET / self.speech if self.speech > 1 else 1.0
+        want = max(1.0, min(self.max_gain, want))
+        # 갑자기 커지지 않게 부드럽게 (줄이는 건 빨리)
+        self.gain = want if want < self.gain else self.gain * 0.9 + want * 0.1
+        return self.gain
+
+    @staticmethod
+    def apply(data: bytes, gain: float) -> bytes:
+        if gain < 1.25:          # 거의 안 키울 때는 원래 소리 그대로 (가까이서 말할 때)
+            return data
+        x = np.frombuffer(data, dtype=np.int16).astype(np.float32) * gain
+        return np.clip(x, -32000, 32000).astype(np.int16).tobytes()
+
+
+def normalize_segment(audio: bytes, target_peak: float = 26000.0, max_gain: float = 8.0) -> bytes:
+    """받아쓰기로 보내기 전에 한 문장 전체 크기를 맞춤 (멀리서 작게 말한 문장도 또렷하게)."""
+    if not audio:
+        return audio
+    x = np.frombuffer(audio, dtype=np.int16).astype(np.float32)
+    if not x.size:
+        return audio
+    peak = float(np.percentile(np.abs(x), 99.9))
+    if peak < 50:
+        return audio                                  # 거의 무음: 잡음만 키우지 않음
+    g = min(max_gain, target_peak / peak)
+    if 0.9 < g < 1.15:
+        return audio
+    return np.clip(x * g, -32000, 32000).astype(np.int16).tobytes()
+
+
 @dataclass
 class Segment:
     text: str           # Vosk 가 들은 글자
@@ -122,7 +177,7 @@ class Listener(threading.Thread):
     """문장이 끝날 때마다 on_segment(Segment), 말하는 도중 on_partial(str) 을 부릅니다."""
 
     def __init__(self, model_path: str, on_segment, on_partial=None, device=None, is_muted=None,
-                 end_silence: float = 0.8, on_barge=None):
+                 end_silence: float = 0.8, on_barge=None, sensitivity: float = 0.6):
         super().__init__(daemon=True, name="listener")
         self.model_path = model_path
         self.on_segment = on_segment
@@ -143,6 +198,7 @@ class Listener(threading.Thread):
         self.end_silence = end_silence
         self.on_barge = on_barge     # 비서가 말하는 중에 들린 말 (끼어들기)
         self.aec = None              # 메아리 제거기 (있으면 마이크 소리에서 스피커 소리를 뺌)
+        self.agc = AutoGain(sensitivity)   # 멀리서 말해도 같은 크기로
 
     def _callback(self, indata, frames, time_info, status):
         try:
@@ -185,7 +241,7 @@ class Listener(threading.Thread):
             parts = [t for t in held + [text] if t]
             held.clear()
             text = " ".join(parts)
-            audio = bytes(buf)
+            audio = normalize_segment(bytes(buf))
             buf.clear()
             pre.clear()
             in_speech = False
@@ -213,7 +269,11 @@ class Listener(threading.Thread):
                         # 주변 소음 크기를 천천히 따라감
                         if not in_speech and rms < self._noise * 2:
                             self._noise = 0.95 * self._noise + 0.05 * max(rms, 50)
-                        self.level = min(1.0, rms / max(self._noise * 8, 2000))
+                        voiced = self.agc.voiced(rms, self._noise)
+                        g = self.agc.update(rms, voiced and not self.is_muted())
+                        raw = data
+                        data = AutoGain.apply(data, g)
+                        self.level = min(1.0, rms * g / max(self._noise * g * 8, 2000))
                         muted = self.is_muted()
                         if self.paused.is_set() or muted:
                             # 내가 말하는 동안에는 보통 문장으로는 듣지 않고, '클로드 (그만)'만 따로 들음
@@ -224,13 +284,12 @@ class Listener(threading.Thread):
                                 in_speech = False
                             last_partial = ""
                             if barge and muted and not self.paused.is_set():
-                                barge.feed(data, rms, now)
+                                barge.feed(raw, rms, now)   # 끼어들기는 키우기 전 소리로 (스피커 소리 키우지 않게)
                                 was_muted = True
                             continue
                         if was_muted and barge:
                             barge.reset()
                             was_muted = False
-                        voiced = rms > self._noise * 2.5 and rms > 300
                         if voiced:
                             self.last_voice = now
                             seg_last_voice = now

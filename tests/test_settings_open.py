@@ -26,5 +26,19 @@ def test_settings_window_opens(tmp_path, monkeypatch, saved):
         w = settings_gui.SettingsWindow(root)
         root.update()
         assert "배" in w.l_size.cget("text")
+        # '저장하고 적용'이 끝까지 가서 파일에 써지는지 (예전엔 오류로 조용히 멈췄음)
+        shown = []
+        monkeypatch.setattr(settings_gui.messagebox, "showinfo", lambda *a, **k: shown.append(("info", a)))
+        monkeypatch.setattr(settings_gui.messagebox, "showerror", lambda *a, **k: shown.append(("error", a)))
+        import main
+        monkeypatch.setattr(main, "request_restart", lambda: True)
+        w.v_micsens.set(0.85)
+        w.save()
+        assert shown and shown[0][0] == "info", shown
+        got = json.loads(f.read_text(encoding="utf-8"))
+        assert got["mic_sensitivity"] == 0.85
     finally:
-        root.destroy()
+        try:
+            root.destroy()
+        except tk.TclError:
+            pass

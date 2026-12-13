@@ -55,6 +55,68 @@ def first_youtube_video(query: str, timeout: float = 1.2) -> str | None:
 
 
 last_video = ""   # 마지막으로 바로 튼 영상 주소 (최근 기록용)
+prefer_youtube_app = True   # 설치된 '유튜브 앱'(크롬/엣지 앱 창)이 있으면 거기서 틀기 (지훈 2026-12-14)
+_yt_app: list | None = None
+_yt_app_checked = 0.0
+
+
+def _read_lnk(path: str) -> tuple[str, str]:
+    """바로가기(.lnk)의 대상과 인수. 경로는 환경 변수로 넘김 (명령으로 바뀌지 않게)."""
+    import subprocess
+    ps = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; $s=(New-Object -ComObject WScript.Shell)"
+          ".CreateShortcut($env:CV_LNK); Write-Output $s.TargetPath; Write-Output $s.Arguments")
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                       timeout=8, env=dict(os.environ, CV_LNK=path), creationflags=0x08000000)
+    lines = r.stdout.decode("utf-8", "replace").splitlines() + ["", ""]
+    return lines[0].strip(), lines[1].strip()
+
+
+def parse_app_shortcut(target: str, args: str) -> list | None:
+    """크롬/엣지 '앱으로 설치'한 바로가기면 실행 명령 목록, 아니면 None."""
+    exe = re.split(r"[\\/]", target)[-1].lower()
+    if exe not in ("chrome_proxy.exe", "chrome.exe", "msedge_proxy.exe", "msedge.exe"):
+        return None
+    if not re.search(r"--app-id=[a-p]{32}\b", args):
+        return None
+    parts = [m.group(1) + m.group(2).strip('"') for m in re.finditer(r'(--(?:profile-directory|app-id)=)("[^"]*"|\S+)', args)]
+    return [target] + parts
+
+
+def youtube_app_cmd(refresh_sec: float = 600) -> list | None:
+    """시작 메뉴·바탕 화면의 'YouTube' 앱 바로가기 (크롬/엣지 앱). 없으면 None."""
+    global _yt_app, _yt_app_checked
+    if not IS_WIN:
+        return None
+    if time.time() - _yt_app_checked < refresh_sec:
+        return _yt_app
+    _yt_app_checked = time.time()
+    found = None
+    try:
+        import app_finder
+        for e in app_finder.scan_shortcuts():
+            if e.name.replace(" ", "").lower() in ("youtube", "유튜브") and e.path.lower().endswith(".lnk"):
+                cmd = parse_app_shortcut(*_read_lnk(e.path))
+                if cmd:
+                    found = cmd
+                    break
+    except Exception as ex:  # noqa: BLE001
+        log.info("유튜브 앱 찾기 실패: %s", ex)
+    _yt_app = found
+    return found
+
+
+def open_youtube(url: str) -> None:
+    """유튜브 주소를 유튜브 앱 창에서 (앱이 없거나 실패하면 기본 브라우저)."""
+    cmd = youtube_app_cmd() if prefer_youtube_app else None
+    if cmd and re.match(r"^https://www\.youtube\.com/", url):
+        _record("open_youtube_app", url)
+        try:
+            import subprocess
+            subprocess.Popen(cmd + [f"--app-launch-url-for-shortcuts-menu-item={url}"], creationflags=0x08000000)
+            return
+        except OSError as ex:
+            log.info("유튜브 앱으로 열기 실패, 브라우저로: %s", ex)
+    open_url(url)
 
 
 def youtube(query: str | None = None, play: bool = False) -> bool:
@@ -64,12 +126,12 @@ def youtube(query: str | None = None, play: bool = False) -> bool:
         video = first_youtube_video(query)
         if video:
             last_video = video
-            open_url(video)
+            open_youtube(video)
             return True
     if query:
-        open_url("https://www.youtube.com/results?search_query=" + urllib.parse.quote(query))
+        open_youtube("https://www.youtube.com/results?search_query=" + urllib.parse.quote(query))
     else:
-        open_url("https://www.youtube.com/")
+        open_youtube("https://www.youtube.com/")
     return False
 
 

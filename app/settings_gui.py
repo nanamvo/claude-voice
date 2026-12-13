@@ -1109,6 +1109,15 @@ class SettingsWindow:
         self.cb_mic.configure(width=50)
         self.cb_mic.pack(anchor="w")
 
+        r = self._row(t, "마이크 민감도", "높이면 마이크에서 멀리 떨어져 작게 말해도 알아서 소리를 키워서 들어요. "
+                      "주변 소리에 자꾸 반응하면 조금 낮춰 주세요.")
+        self.v_micsens = tk.DoubleVar(value=float(self.s.get("mic_sensitivity", 0.6)))
+        row = ttk.Frame(r)
+        row.pack(fill="x")
+        ttk.Label(row, text="가까이만", style="Sub.TLabel").pack(side="left")
+        Slider(row, 0.0, 1.0, self.v_micsens, self.px(300), self.px).pack(side="left", padx=8)
+        ttk.Label(row, text="멀리서도", style="Sub.TLabel").pack(side="left")
+
         r = self._row(t, "호출어 민감도", "높이면 잘못 깨어나는 일이 줄고, 낮추면 작게 불러도 잘 깨어나요.")
         self.v_sens = tk.DoubleVar(value=float(self.s.get("wake_sensitivity", 0.75)))
         row = ttk.Frame(r)
@@ -1488,6 +1497,33 @@ class SettingsWindow:
 
     # ---------- 저장 ----------
     def save(self):
+        """'저장하고 적용': 어디서 오류가 나도 조용히 멈추지 않게 (창 없이 켜져서 오류가 안 보였음)."""
+        if getattr(self, "_saving", False):
+            return
+        self._saving = True
+        try:
+            self._save_inner()
+        except Exception as e:  # noqa: BLE001
+            import traceback
+            try:
+                from config import data_dir
+                d = data_dir() / "logs"
+                d.mkdir(parents=True, exist_ok=True)
+                with open(d / "settings_error.log", "a", encoding="utf-8") as f:
+                    f.write(traceback.format_exc() + "\n")
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                messagebox.showerror("클로드 음성비서",
+                                     f"저장하다가 문제가 생겼어요.\n{type(e).__name__}: {e}\n\n"
+                                     "기록(logs\\settings_error.log)에 남겨 뒀어요.")
+            except Exception:  # noqa: BLE001
+                pass
+        finally:
+            self._saving = False
+
+    def _save_inner(self):
+        import fallback_ai as fb   # 함수 안 아래쪽에서도 import 해서, 맨 위에서 안 하면 'fb' 오류로 저장이 통째로 멈췄음
         s = load_settings()
         s["user_name"] = self.e_name.get().strip()
         s["anthropic_api_key"] = self.e_key.get().strip()
@@ -1546,6 +1582,7 @@ class SettingsWindow:
         s["overlay_mode"] = "popup" if self.v_popup.get() else "notch"
         s["mic_device"] = self._combo_value(self.cb_mic, self.mic_pairs)
         s["wake_sensitivity"] = round(float(self.v_sens.get()), 2)
+        s["mic_sensitivity"] = round(float(self.v_micsens.get()), 2)
         s.pop("clap_wake", None)  # 박수로 부르기는 뺐음
         try:
             s["conversation_timeout_sec"] = max(10, min(90, int(self.v_timeout.get())))

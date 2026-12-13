@@ -112,6 +112,7 @@ class Assistant:
         self.settings = settings or load_settings()
         self.ui = ui or NullUI()
         actions.set_extra_sites(self.settings.get("sites"))
+        actions.prefer_youtube_app = bool(self.settings.get("youtube_app", True))
         self.speaker = Speaker(self.settings.get("tts_voice", "ko-KR-SunHiNeural"),
                                self.settings.get("tts_rate", "+10%"),
                                float(self.settings.get("tts_volume", 0.6)),
@@ -169,6 +170,7 @@ class Assistant:
         self.reminders.start()
         if self.stt:
             threading.Thread(target=self.stt.load, daemon=True, name="whisper-load").start()
+        threading.Thread(target=actions.youtube_app_cmd, daemon=True, name="yt-app").start()   # 유튜브 앱 미리 찾기
         threading.Thread(target=self.speaker.warm,
                          args=([self.settings.get("wake_reply", "네"), "저장했어요", "네, 들어갈게요",
                                 "정말 컴퓨터를 끌까요?", "취소했어요",
@@ -178,7 +180,8 @@ class Assistant:
             self.listener = Listener(str(model), self._q.put, self._on_partial,
                                      device=self.settings.get("mic_device"), is_muted=self._muted,
                                      end_silence=float(self.settings.get("end_silence_sec", 0.8)),
-                                     on_barge=self._on_barge)
+                                     on_barge=self._on_barge,
+                                     sensitivity=float(self.settings.get("mic_sensitivity", 0.6)))
             self.listener.start()
             self._setup_aec()
             self._setup_supertonic()
@@ -627,8 +630,10 @@ class Assistant:
                     self.pending = {"type": "rule_confirm", "kind": rule.kind, "params": dict(rule.params), "text": text}
                     self._say(q)
                 else:
-                    self.pending = {"type": "clarify", "orig": text, "question": "무엇을 할지 잘 못 알아들었어요"}
-                    self._say("잘 못 알아들었어요. 한 번만 다시 말씀해 주세요.")
+                    # 할 일 고르는 AI 가 답을 못 줬어도 "못 알아들었어요"로 끝내지 않고
+                    # 대화 AI(화면 조작까지 할 수 있는)에게 그대로 넘김
+                    log.info("할 일 고르기가 비어서 대화 AI 에게 넘김: %r", text)
+                    self._chat(text, follow_up)
                 return
             steps = intent_ai.to_intents(calls, text)
             if steps is None:
@@ -1134,12 +1139,7 @@ class Assistant:
         except Exception:  # noqa: BLE001
             fg = ""
         calls = intent_ai.ask(text, self.settings, recent, apps, active=fg or "")
-        if calls is None and intent_ai.is_order(text) and not force:
-            # AI 가 늦으면 아무 말로 때우지 않고 짧게 되물음 (대답하면 그 말로 다시 실행)
-            self.pending = {"type": "clarify", "orig": text, "question": "무엇을 할지 잘 못 알아들었어요"}
-            self._say("잘 못 알아들었어요. 무엇을 할까요?")
-            return True
-        if not calls:
+        if not calls:   # 못 골랐으면 부른 쪽이 대화 AI 로 넘김 (예전엔 여기서 "잘 못 알아들었어요")
             return False
         steps = intent_ai.to_intents(calls, text)
         if not steps:

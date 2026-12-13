@@ -47,6 +47,13 @@ def single_instance() -> socket.socket | None:
     return None
 
 
+def _safe_stop(bot) -> None:
+    try:
+        bot.stop()
+    except Exception:  # noqa: BLE001
+        logging.getLogger("main").exception("다시 시작 전 멈추기 실패 (그래도 다시 켬)")
+
+
 def request_restart() -> bool:
     """설정 창에서 '저장'하면 실행 중인 비서에게 다시 시작하라고 알림."""
     try:
@@ -270,13 +277,20 @@ def main() -> None:
                 return
             if msg == b"restart":
                 log.info("설정이 바뀌어 다시 시작합니다")
-                bot.stop()
-                lock.close()
+                # 멈추는 데 걸리거나 오류가 나도 꼭 다시 켜지게 (예전엔 여기서 멈추면 새 설정이 안 들어갔음)
+                stopper = threading.Thread(target=_safe_stop, args=(bot,), daemon=True)
+                stopper.start()
+                stopper.join(3)
+                try:
+                    lock.close()
+                except OSError:
+                    pass
                 if under_launcher:
                     exit_code[0] = updater.EXIT_RESTART   # launcher 가 다시 켬
                 else:
                     restart_self()
                 root.after(0, root.destroy)
+                threading.Timer(6, lambda: os._exit(exit_code[0])).start()   # 창이 안 닫혀도 꺼지게
                 return
     threading.Thread(target=control_server, daemon=True).start()
 

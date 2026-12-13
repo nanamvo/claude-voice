@@ -19,6 +19,7 @@ from config import data_dir
 from text_utils import strip_ai_tags
 
 log = logging.getLogger("tts")
+CACHE_VER = "v59"   # 바꾸면 인터넷 목소리 파일을 전부 새로 만듦
 IS_WIN = sys.platform == "win32"
 
 
@@ -102,9 +103,20 @@ class Speaker:
         if supertonic_tts.is_voice(voice):  # 높낮이는 Supertonic 에 없음
             key = f"{voice}|{self.rate}|s{supertonic_tts.STEPS}|{text}"
             return self.cache / f"{hashlib.sha1(key.encode('utf-8')).hexdigest()[:16]}.wav"
-        key = f"{voice}|{self.rate}|{text}" if self.pitch == "+0Hz" else f"{voice}|{self.rate}|{self.pitch}|{text}"
+        # CACHE_VER: 예전 버전이 남긴 짧은 대답 파일("네" 등)이 다른 목소리로 남아 있던 문제 → 전부 새로 만듦
+        key = f"{CACHE_VER}|{voice}|{self.rate}|{self.pitch}|{text}"
         h = hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
         return self.cache / f"{h}.mp3"
+
+    @staticmethod
+    def _is_mp3(path: Path) -> bool:
+        """진짜 mp3 인지 (다른 목소리 엔진의 wav 나 반쯤 만든 파일이면 False → 새로 만듦)."""
+        try:
+            with open(path, "rb") as f:
+                head = f.read(4)
+        except OSError:
+            return False
+        return head[:3] == b"ID3" or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0)
 
     def _synth_supertonic(self, text: str, voice: str) -> Path | None:
         path = self._cache_file(text, voice)
@@ -132,8 +144,11 @@ class Speaker:
             voice = self._fallback_for(voice)   # 아직 안 받았거나 실패: 같은 성별의 인터넷 목소리로
         path = self._cache_file(text, voice)
         if path.exists() and path.stat().st_size > 0:
-            self._note_used(voice, reason)
-            return path
+            if self._is_mp3(path):
+                self._note_used(voice, reason)
+                return path
+            log.info("목소리 파일이 이상해서 새로 만듦: %s", path.name)
+            path.unlink(missing_ok=True)
         try:
             import edge_tts
 

@@ -75,7 +75,7 @@ def test_slow_ai_falls_back_to_chat(monkeypatch):
     monkeypatch.setattr(fb, "_post", post)
     monkeypatch.setattr(fb, "order", lambda s: [fb.PROVIDERS["gemini"]])
     t0 = time.time()
-    assert intent_ai.ask("뭐 좀 켜줘", {}, timeout=0.5) is None
+    assert intent_ai.ask("뭐 좀 켜줘", {"intent_ai_extra_sec": 0}, timeout=0.5) is None
     assert time.time() - t0 < 0.9
 
 
@@ -316,12 +316,12 @@ def test_quick_phrases():
         winctl.FAKE_WINDOWS = None
 
 
-def test_slow_ai_on_clear_order_asks_instead_of_chatting(monkeypatch):
+def test_slow_ai_on_clear_order_goes_to_chat_not_clarify(monkeypatch):
     monkeypatch.setattr(intent_ai, "ask", lambda *a, **k: None)
     a = make()
     a.handle_segment(seg("클로드 메모장에 오늘 할 일 적어줘"))
-    assert a.said[-1] == "잘 못 알아들었어요. 무엇을 할까요?"
-    assert not a.brain.calls
+    assert "못 알아들" not in a.said[-1]   # 되묻지 않고 대화 AI 에게 넘김 (2026-12-14 로그: 늦은 답을 버리고 되물었음)
+    assert a.brain.calls
     a2 = make()
     a2.handle_segment(seg("클로드 오늘 할 일 정리하는 방법 알려줘"))
     assert a2.brain.calls

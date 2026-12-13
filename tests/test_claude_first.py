@@ -90,8 +90,11 @@ def test_spare_process_is_used_next_time(fake):
 def test_slow_claude_falls_back_and_learns(fake, monkeypatch):
     tmp, s = fake
     (tmp / "delay.txt").write_text("1.2")
-    for _ in range(3):
-        assert intent_ai.ask("유튜브 앱 창 말이야", s, timeout=0.6) is None   # 너무 늦으면 되묻기로
+    # 조금 늦은 답은 버리지 않고 씀 (예전엔 2.5초를 넘기면 버리고 "잘 못 알아들었어요")
+    assert intent_ai.ask("유튜브 앱 창 말이야", s, timeout=0.6) == [("switch_window", {"name": "유튜브"})]
+    s["intent_ai_extra_sec"] = 0
+    for _ in range(2):
+        assert intent_ai.ask("유튜브 앱 창 말이야", s, timeout=0.6) is None   # 아주 늦으면 None
     time.sleep(2.5)
     assert intent_ai.SPEED.slow()             # 계속 느리면 한동안 빠른 쪽 먼저
     fb.SPARES.close()
