@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.21",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.21.zip",
-  "notes": "슈퍼토닉 목소리 10개(PC 안, 인터넷 없이, 처음 한 번 뒤에서 받음), 알림도 슈퍼토닉으로, 첫 마디를 더 빨리 말하기",
-  "sha256": "d061891e111a0cc05f46c32021e359fb44c0b35255be54a59ac3e587caace22c",
-  "size": 726444,
-  "sig": "34W1zxO+41M3OvATR/dfDWXWuw5HdL7tIjLZ4k8apxJp7etJ2Hf4kN2FnY/KwMuCnFz+Q+ExzUbgLu4GS7eGBw=="
+  "version": "2026.12.13.22",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.22.zip",
+  "notes": "노치 빨간 깜빡임 없앰(구슬 고정, 목소리는 막대만), 알림=종·오류=느낌표, 노치 색 3가지, 설정 버튼 모양 통일(캡슐/윈도우11)",
+  "sha256": "1432359c66d3c33eb4490581428cc33931acafc41f5431de486bceb67d3a6edf",
+  "size": 734508,
+  "sig": "N3N9Zk9MqGJkkJ4qjY03dopvp/Q6Arz6DeUjDI2dhzNGnw9P95zC4dXyQ2fKt4Z6efqacTK8dL141Q99huSUAA=="
 }
