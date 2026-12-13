@@ -21,3 +21,9 @@ def test_more_everyday_phrases():
     assert p("창 바꿔").params["keys"] == ["alt", "tab"]
     assert p("컴퓨터 재워").params["cmd"] == "sleep"
     assert p("카톡 와있어?").kind == "notify_read"
+
+
+def test_what_can_you_do_answers_locally():
+    import commands
+    assert commands.parse("뭐 할 수 있어").kind == "help"
+    assert commands.parse("오늘 뭐 할까").kind == "chat"

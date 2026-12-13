@@ -379,6 +379,11 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     if re.fullmatch(r"(아\s*)?(그만|그만해|조용히|조용히 해|조용|쉿|됐어|됐어요)(\s*(좀|줘|해 ?줘|요))?", t):
         return Intent("hush")
 
+    # 뭘 할 수 있는지 ('뭐 할 수 있어', '할 줄 아는 거 알려줘')
+    if re.fullmatch(r"(너\s*)?(뭐|무엇|뭘|어떤 거|어떤 것)\s*(을|를)?\s*(할 수 있어|할 줄 알아|할 줄 아니|해 줄 수 있어|할 수 있니|할 수 있는데)|"
+                    r"(너\s*)?(할 수 있는|할 줄 아는)\s*(거|것|게|기능)\s*(뭐야|뭐 있어|알려 ?줘|말해 ?줘)|(기능|명령어)\s*(뭐 있어|알려 ?줘|목록)|도움말", t):
+        return Intent("help")
+
     # 간단한 계산은 바로 ("2 더하기 3은?", "15 곱하기 4")
     ans = calc(t) or calc(raw)
     if ans:

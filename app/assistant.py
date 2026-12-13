@@ -884,6 +884,10 @@ class Assistant:
         elif k == "reminder_cancel":
             n = self.reminders.cancel(p.get("all", False))
             self._say("지울 알림이 없어요." if n == 0 else f"알림 {n}개 지웠어요.")
+        elif k == "help":
+            self._say("유튜브 틀고 멈추고 앞뒤로 넘기기, 볼륨과 창 정리, 앱과 사이트 열기, 파일 찾기, 알림과 타이머, "
+                      "카톡·메일 써서 보내기, 화면 보고 대답하기, 검색과 이미지 찾기를 할 수 있어요. "
+                      "'유튜브 켜고 아이유 노래 틀어줘'처럼 두 가지를 한 번에 말해도 돼요.")
         elif k == "calc":
             self._say(p["say"])
         elif k == "time":
