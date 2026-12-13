@@ -27,9 +27,9 @@ from functools import lru_cache
 from PIL import Image, ImageDraw, ImageFilter
 
 LOOKS = [
-    ("sphere", "별빛 구 · 이어진 빛의 그물 공 (추천)"),
+    ("sphere", "별빛 구 · 이어진 빛의 그물 공"),
     ("rings", "빛 고리 · 서로 다르게 도는 고리 세 개"),
-    ("strands", "빛 실 · 꼬이며 흐르는 세 가닥"),
+    ("strands", "빛 실 · 꼬이며 흐르는 세 가닥 (추천)"),
     ("ripple", "겹물결 · 가는 선 다섯 줄이 겹쳐 일렁임"),
     ("ribbon", "빛 리본 · 비틀리며 흐르는 한 장의 리본"),
     ("aurora", "오로라 · 비단처럼 퍼졌다 모이는 선 다발"),
@@ -158,7 +158,7 @@ def draw(look: str, state: str, level: float, t: float, size: float, col=None, b
     W = H = max(4, int(size * ss * 1.5))   # 퍼지는 빛을 위해 여유
     if look in ("ripple", "ribbon", "aurora") and state == "thinking":
         lvl = 0.22 + 0.12 * math.sin(t * 3.0)     # 생각 중에도 선이 살아 흐르게 (납작한 줄 방지)
-    if look in ("ripple", "ribbon", "aurora") and state != "error":
+    if look in WAVES and state != "error":
         W, H = max(4, int(size * ss * 2.3)), max(4, int(size * ss * 1.3))
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     cx, cy = W / 2, H / 2
@@ -267,30 +267,46 @@ def _rings(img, cx, cy, R, state, lvl, t, hi, deep):
 
 
 def _strands(img, cx, cy, R, state, lvl, t, hi, deep):
-    """가로로 긴 세 가닥 (지름 대신 폭 2.6R 를 씀)."""
-    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    span = min(img.width * 0.48, R * 1.45)
-    amp = R * (0.16 + 0.62 * lvl)   # 조용히 들을 때도 살짝 물결 (Gemini: 멈춘 것처럼 안 보이게)
-    speed = 2.4 + SPIN.get(state, 0.5) * 2
-    lw = max(1, int(R / 13))
-    n = 42
+    """빛 실 (지훈 2026-12-13 기본 노치로 결정): 꼬이며 흐르는 세 가닥.
+    주선 한 가닥만 굵고 밝게 빛나고, 나머지 두 가닥은 가늘고 흐리게 (GPT·제미나이 검토: 선 수를 줄이고 주선만 밝게).
+    양 끝은 한 점으로 모이고 가운데가 소리만큼 부풂.
+    상태 구분: 듣기 = 파랑, 잔잔히 일렁이다 목소리만큼 커짐 / 생각 = 보라, 가닥이 촘촘히 꼬이고
+    밝은 빛 한 점이 왼쪽에서 오른쪽으로 계속 흘러감 / 말하기 = 금빛, 말소리만큼 크게 출렁임 / 오류 = 느낌표(따로 그림)."""
+    main = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    thin = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    dm, dt = ImageDraw.Draw(main), ImageDraw.Draw(thin)
+    span = img.width * 0.42             # 오른쪽 둥근 모서리에 닿지 않게
+    think = state == "thinking"
+    if think:
+        amp, k, speed = R * 0.30, 6.0, 4.2          # 촘촘히 꼬임
+    else:
+        amp = R * (0.14 + 0.80 * lvl)               # 조용할 때도 살짝 일렁임 (멈춘 것처럼 안 보이게)
+        k = 4.2
+        speed = 2.0 + SPIN.get(state, 0.5) * 2.2
+    lw_main, lw_thin = max(2, round(R / 9.3)), max(1, round(R / 14))
+    n = 48
+    pulse = ((t * 0.9) % 1.4) * 2 - 1.2              # 생각 중 흐르는 빛의 위치 (-1.2..1.6)
     for s_i in range(3):
         ph = s_i * math.tau / 3
-        prev = None
-        for k in range(n + 1):
-            u = k / n * 2 - 1                     # -1..1
-            env = (1 - u * u) ** 1.4              # 양 끝은 가늘게 모임
-            wave = math.sin(u * 4.2 + t * speed + ph) * (0.75 + 0.25 * math.sin(t * 1.7 + s_i))
-            x = cx + u * span
-            y = cy + wave * amp * env
-            depth = (math.cos(u * 4.2 + t * speed + ph) + 1) / 2   # 꼬일 때 앞에 오는 가닥이 밝게
-            if prev:
-                c = _mix(deep, hi, depth)
-                d.line([prev[0], prev[1], x, y], fill=_rgba(c, 0.25 + 0.7 * depth * env), width=lw)
-            prev = (x, y)
-    out = _glow_pass(layer, R / 13, 1.5)
-    img.alpha_composite(out)
+        wob = 0.75 + 0.25 * math.sin(t * 1.7 + s_i)
+        pts, cols = [], []
+        for j in range(n + 1):
+            u = j / n * 2 - 1
+            env = (1 - u * u) ** 1.6                 # 양 끝은 한 점으로 모임
+            y = cy + math.sin(u * k + t * speed + ph) * amp * env * wob
+            pts.append((cx + u * span, y))
+            depth = (math.cos(u * k + t * speed + ph) + 1) / 2
+            glow = math.exp(-((u - pulse) / 0.22) ** 2) if think else 0.0
+            cols.append((depth, env, glow))
+        for (p0, p1, (dep, env, gl)) in zip(pts, pts[1:], cols):
+            if s_i == 0:
+                c = _mix(_mix(deep, hi, 0.55 + 0.45 * dep), (255, 255, 255), 0.55 * gl)
+                dm.line([p0, p1], fill=_rgba(c, min(1.0, 0.55 + 0.45 * env + 0.3 * gl)), width=lw_main)
+            else:
+                c = _mix(_mix(deep, hi, 0.3 + 0.5 * dep), (255, 255, 255), 0.35 * gl)
+                dt.line([p0, p1], fill=_rgba(c, (0.18 + 0.32 * dep) * (0.4 + 0.6 * env) + 0.35 * gl), width=lw_thin)
+    img.alpha_composite(thin)
+    img.alpha_composite(_glow_pass(main, R / 14, 0.9))
 
 
 def _wave_speed(state: str) -> float:

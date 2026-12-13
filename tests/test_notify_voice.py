@@ -110,9 +110,9 @@ def test_settings_save_does_not_overwrite_newer_voice(tmp_path, monkeypatch):
     gui = config.load_settings()                 # 설정 창
     gui["tts_voice"], gui["tts_rate"], gui["tts_pitch"] = "ko-KR-SunHiNeural", "+12%", "+4Hz"
     config.save_settings(gui)
-    old["notch_look"] = "aurora"                 # 앱이 자기 값 하나만 바꿔 저장
+    old["notch_style"] = "color"              # 앱이 자기 값 하나만 바꿔 저장
     config.save_settings(old)
     now = config.load_settings()
     assert now["tts_voice"] == "ko-KR-SunHiNeural" and now["tts_pitch"] == "+4Hz"
-    assert now["notch_look"] == "aurora"
+    assert now["notch_style"] == "color"
     assert old["tts_voice"] == "ko-KR-SunHiNeural"   # 앱도 새 값을 받아 둠

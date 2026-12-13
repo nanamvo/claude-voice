@@ -120,7 +120,7 @@ class View:
     scale: float = 1.0           # 화면 배율 (125% = 1.25)
     style: str = "calm"          # 노치 색: calm | coral | color
     orb: tuple | None = None     # 지금 구슬 색 (상태가 바뀔 때 부드럽게 넘어가도록 overlay 가 섞어서 줌)
-    look: str = "sphere"         # 노치 모양: notch_fx.LOOKS 의 키 (sphere | rings | strands | ripple | ribbon | aurora | simple)
+    look: str = "strands"        # 노치 모양: notch_fx.LOOKS 의 키 (sphere | rings | strands | ripple | ribbon | aurora | simple)
     born: float = 9.0            # 노치가 나타난 지 몇 초 (처음에 빛 구슬이 살짝 커졌다 자리 잡음)
 
 

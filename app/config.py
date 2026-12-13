@@ -76,6 +76,10 @@ def load_settings() -> dict:
                 # 예전 기본값(0.45)이 그대로 저장돼 있으면 새 기본값으로 (말 끊김 고침)
                 if user.get("end_silence_sec") == 0.45:
                     user.pop("end_silence_sec")
+                # 지훈이 2026-12-13 노치를 '빛 실'로 정함: 설정 창에서 직접 고른 표시가 없는 예전 저장값은
+                # 새 기본값(빛 실)을 따르게 함. 그 뒤 설정 창에서 직접 고르면 notch_look_chosen 이 붙어 그대로 지킴.
+                if "notch_look" in user and not user.get("notch_look_chosen"):
+                    user.pop("notch_look")
                 settings.update(user)
             except (OSError, json.JSONDecodeError):
                 pass

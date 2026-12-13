@@ -172,5 +172,5 @@
   "supertonic": true,
   "ui_shape": "round",
   "notch_style": "calm",
-  "notch_look": "sphere"
+  "notch_look": "strands"
 }

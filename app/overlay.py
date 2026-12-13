@@ -269,7 +269,7 @@ class Overlay:
         fade = min(1.0, (time.time() - self._text_t) / 0.18)
         hist = list(self.history)
         style = str(self.settings.get("notch_style", "calm"))
-        look = str(self.settings.get("notch_look", "sphere"))
+        look = str(self.settings.get("notch_look", "strands"))
         st = self.state if self.state not in ("hidden", "hiding") else "idle"
         import notch_fx
         if look in notch_fx.FX_LOOKS:

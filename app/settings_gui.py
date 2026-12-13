@@ -696,8 +696,8 @@ class SettingsWindow:
                      on_change=UI.set_shape).grid(row=0, column=1, sticky="w", pady=self.px(4))
         import notch_fx
         ttk.Label(g, text="노치 모양").grid(row=1, column=0, sticky="w", padx=(0, self.px(14)), pady=self.px(4))
-        cur_look = self.s.get("notch_look", "sphere")
-        self.v_look = tk.StringVar(value=cur_look if cur_look in dict(notch_fx.LOOKS) else "sphere")
+        cur_look = self.s.get("notch_look", "strands")
+        self.v_look = tk.StringVar(value=cur_look if cur_look in dict(notch_fx.LOOKS) else "strands")
         names = {k: lab.split(" · ")[0] for k, lab in notch_fx.LOOKS}
         # 한 줄에 다 넣으면 창 밖으로 넘쳐서 세 줄: 빛 구슬 | 원형 파형 | 선 물결 (같은 값을 나눠 씀)
         groups = [
@@ -784,7 +784,7 @@ class SettingsWindow:
             return
         import notch_fx
         style = self.v_notch.get()
-        look = self.v_look.get() if hasattr(self, "v_look") else "sphere"
+        look = self.v_look.get() if hasattr(self, "v_look") else "strands"
         if look == "simple":
             self.l_notch.configure(text=dict(R.STYLE_NAMES).get(style, ""))
         else:
@@ -1393,6 +1393,8 @@ class SettingsWindow:
         s["ui_shape"] = self.v_shape.get()
         s["notch_style"] = self.v_notch.get()
         s["notch_look"] = self.v_look.get()
+        if self.v_look.get() != self.s.get("notch_look", "strands"):
+            s["notch_look_chosen"] = True      # 직접 고른 모양은 기본값이 바뀌어도 그대로 지킴
         s["tts_volume"] = round(float(self.v_vol.get()), 2)
         s["end_silence_sec"] = round(float(self.v_endsil.get()), 2)
         s["show_overlay"] = bool(self.v_overlay.get())
