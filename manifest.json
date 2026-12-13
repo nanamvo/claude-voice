@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.33",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.33.zip",
-  "notes": "설정 창이 안 열리던 오류 고침, 시작기가 다른 프로그램과 같이 꺼지지 않게",
-  "sha256": "23633aa94077c8ec3b88d8793dd27ebf90cafe036b06f6838c9911b61fb679ee",
-  "size": 756405,
-  "sig": "bZM5ABBu/UqedOPqM+12IiC+m9lEzuDA72dF+d0mekPpjTrEJTJMIiK0dzm03DLej+b2LLEikQpuYhPMEV2PBQ=="
+  "version": "2026.12.13.34",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.34.zip",
+  "notes": "말귀 크게 개선: 규칙이 못 알아들은 명령은 AI가 할 일을 고름(되묻기 포함), 창 닫기·전환·최소화, 설정 화면, 폴더, 복사한 글, 입력, 휴지통, 날씨·코인·환율 바로 대답",
+  "sha256": "4a3ef0ed92224fdcd97ebf531b966d011366a78d045b61faf73babdac27104c0",
+  "size": 774977,
+  "sig": "cEhPV3BJTm+u0lxFoKQGxDQ///X3XyGu6BLa/osAv00MUSa0hjUwLn+na1aAVrf/MZP2VYtjncgyDNiYKSnADA=="
 }
