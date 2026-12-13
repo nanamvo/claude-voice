@@ -289,7 +289,7 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("notify_toggle", {"on": True})
     m_app = re.search(r"(카톡|카카오톡|디스코드|메일|문자|슬랙|팀즈|텔레그램)", t)
     if re.search(r"(뭐|무슨|어떤)\s*(알림|카톡|메시지|문자|연락)?\s*(이|가)?\s*(왔|온)", t) or \
-            re.search(r"(알림|카톡|카카오톡|메시지|문자|연락|디스코드|메일)\s*(온 거|온거|왔어|왔나|왔니|온 게|들어온)", t) or \
+            re.search(r"(알림|카톡|카카오톡|메시지|문자|연락|디스코드|메일)\s*(온 거|온거|왔어|왔나|왔니|온 게|들어온|와\s*있|온 것)", t) or \
             re.search(r"(누가|누구)\s*(카톡|카카오톡|메시지|문자|연락)?\s*(보냈|했)", t) or \
             re.search(r"(알림|카톡|카카오톡|메시지|디스코드)\s*(온 거\s*)?(좀\s*)?(다시\s*)?(읽어|들려)", t):
         app = ""
@@ -364,7 +364,7 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("power", {"cmd": "shutdown", "confirm": True})
     if _has(t, "재부팅", "재시작", "다시 시작", "리부트"):
         return Intent("power", {"cmd": "restart", "confirm": True})
-    if _has(t, "절전", "잠자기", "슬립 모드", "슬립모드"):
+    if _has(t, "절전", "잠자기", "슬립 모드", "슬립모드") or re.search(r"(컴퓨터|컴|피씨|pc)\s*(좀\s*)?재워", t):
         return Intent("power", {"cmd": "sleep", "confirm": True})
     if _has(t, "화면 잠가", "화면 잠금", "화면잠금", "컴퓨터 잠가", "잠금 화면", "pc 잠가"):
         return Intent("power", {"cmd": "lock"})
@@ -420,6 +420,12 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
             n = korean_number(m.group(1))
             if n is not None:
                 return Intent("volume", {"dir": "set", "amount": max(0, min(100, n))})
+        if _has(t, "최대", "최고", "끝까지", "제일 크게", "100"):
+            return Intent("volume", {"dir": "set", "amount": 100})
+        if re.search(r"(반|절반|중간)\s*(으로|만|정도)", t):
+            return Intent("volume", {"dir": "set", "amount": 50})
+        if _has(t, "최소", "제일 작게"):
+            return Intent("volume", {"dir": "set", "amount": 5})
         if _has(t, "음소거", "뮤트", "꺼", "끄", "없애"):
             return Intent("volume", {"dir": "mute"})
         if _has(t, "올려", "키워", "크게", "높여", "업"):
@@ -437,6 +443,12 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     mc = media_control(t)
     if mc:
         return Intent("media", {"cmd": mc})
+    if re.fullmatch(r"(음악|노래|영상|동영상)\s*(좀\s*)?(꺼|꺼 ?줘|멈춰|멈춰 ?줘|그만|정지|일시 ?정지)", t):
+        return Intent("media", {"cmd": "play_pause"})
+    if re.fullmatch(r"(아무\s*)?(노래|음악)\s*(좀|하나|아무거나)?\s*(틀어|켜|들려)\s*(줘|줄래|봐)?", t):
+        return Intent("youtube", {"query": "요즘 인기 노래 모음", "play": True})
+    if re.fullmatch(r"(다른\s*)?창\s*(좀\s*)?(바꿔|넘겨|전환해?)\s*(줘)?", t):
+        return Intent("hotkey", {"keys": ["alt", "tab"], "say": "창을 바꿨어요."})
     if re.fullmatch(r"(음소거|뮤트)( ?해| ?해 ?줘| ?좀 해 ?줘)?", t):
         return Intent("volume", {"dir": "mute"})
 

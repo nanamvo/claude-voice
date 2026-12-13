@@ -9,3 +9,15 @@ def test_simple_math_answers_instantly():
     m = commands.parse("메모장 켜고 안녕하세요라고 적어줘")
     assert m.kind == "multi" and m.params["steps"][1][:2] == ("type_text", {"text": "안녕하세요"})
     assert commands.parse("오늘 일정 적어줘").kind == "chat"
+
+
+def test_more_everyday_phrases():
+    import commands
+    p = commands.parse
+    assert p("볼륨 최대로").params == {"dir": "set", "amount": 100}
+    assert p("소리 반으로").params == {"dir": "set", "amount": 50}
+    assert p("음악 꺼").params == {"cmd": "play_pause"}
+    assert p("노래 좀 틀어줘").kind == "youtube"
+    assert p("창 바꿔").params["keys"] == ["alt", "tab"]
+    assert p("컴퓨터 재워").params["cmd"] == "sleep"
+    assert p("카톡 와있어?").kind == "notify_read"
