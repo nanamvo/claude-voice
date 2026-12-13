@@ -149,9 +149,8 @@ def _recent_text(recent: list[dict]) -> str:
 _NO_EFFORT: set[str] = set()
 
 
-def _call(p: fb.Provider, text: str, recent: list[dict], apps: list[str], timeout: float,
-          active: str = "", windows: list[str] | None = None, turns: list[tuple[str, str]] | None = None,
-          hint: str = "") -> dict:
+def _user_msg(text: str, recent: list[dict], apps: list[str], active: str = "", windows: list[str] | None = None,
+              turns: list[tuple[str, str]] | None = None, hint: str = "") -> str:
     user = f"최근 한 일:\n{_recent_text(recent)}\n"
     if turns:
         user += "방금 나눈 말 (오래된 것부터):\n" + "\n".join(
@@ -164,7 +163,13 @@ def _call(p: fb.Provider, text: str, recent: list[dict], apps: list[str], timeou
         user += f"빠른 규칙의 추측 (틀릴 수 있음, 참고만): {hint[:120]}\n"
     if apps:
         user += "이 PC 에 등록된 프로그램: " + ", ".join(apps[:40]) + "\n"
-    user += f"\n사용자 말: {text}"
+    return user + f"\n사용자 말: {text}"
+
+
+def _call(p: fb.Provider, text: str, recent: list[dict], apps: list[str], timeout: float,
+          active: str = "", windows: list[str] | None = None, turns: list[tuple[str, str]] | None = None,
+          hint: str = "") -> dict:
+    user = _user_msg(text, recent, apps, active, windows, turns, hint)
     body = {"model": p.model, "max_tokens": 400, "temperature": 0,
             "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}],
             "tools": TOOLS, "tool_choice": "auto"}
@@ -181,6 +186,90 @@ def _call(p: fb.Provider, text: str, recent: list[dict], apps: list[str], timeou
             raise
     with resp:
         return json.loads(resp.read().decode("utf-8", "ignore"))
+
+
+# ---------------------------------------------------------------- Claude Pro (이 PC 의 Claude Code) 로 고르기
+def _tool_lines() -> str:
+    out = []
+    for t in TOOLS:
+        f = t["function"]
+        props = f["parameters"]["properties"]
+        args = []
+        for k, v in props.items():
+            if v.get("enum"):
+                args.append(f"{k}: {'|'.join(x for x in v['enum'] if x) or '문자'}")
+            else:
+                args.append(f"{k}: {({'string': '문자', 'integer': '정수', 'number': '숫자', 'boolean': 'true/false', 'array': '문자 목록'}).get(v.get('type'), '값')}")
+        out.append(f"- {f['name']}({', '.join(args)}): {f['description']}")
+    return "\n".join(out)
+
+
+CLAUDE_SYSTEM = (SYSTEM + "\n\n도구 목록:\n" + _tool_lines() + """
+
+출력: JSON 한 줄만. 설명·``` 없이.
+{"calls": [{"name": "도구 이름", "args": {...}}]}
+대화면 {"calls": [{"name": "chat", "args": {}}]}""")
+
+
+def claude_model(settings: dict) -> str:
+    return str(settings.get("intent_claude_model") or "haiku")
+
+
+def _claude_provider(settings: dict) -> fb.Provider | None:
+    if settings.get("intent_brain", "claude") != "claude" or not fb.ready("claude_pro", settings):
+        return None
+    p = fb.get_provider("claude_pro", settings)
+    return fb.Provider(p.key, p.label, p.base, p.env, claude_model(settings), p.kind)
+
+
+def prewarm(settings: dict) -> None:
+    """할 일 고르기용 Claude 를 미리 켜 둠."""
+    p = _claude_provider(settings)
+    if p:
+        fb.prewarm(p, CLAUDE_SYSTEM, settings, stream=False, web=False)
+
+
+def _parse_claude(text: str) -> list[tuple[str, dict]]:
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if not m:
+        raise fb.FallbackError("Claude Pro: 고르기 대답 형식이 달라요")
+    try:
+        obj = json.loads(m.group(0))
+    except json.JSONDecodeError:
+        raise fb.FallbackError("Claude Pro: 고르기 대답 JSON 이 깨짐") from None
+    out = []
+    for c in (obj.get("calls") or [])[:4]:
+        if isinstance(c, dict) and c.get("name") in NAMES and isinstance(c.get("args") or {}, dict):
+            out.append((c["name"], c.get("args") or {}))
+    return out
+
+
+def _call_claude(p: fb.Provider, user: str, timeout: float, settings: dict) -> list[tuple[str, dict]]:
+    text = fb.cli_complete(p, CLAUDE_SYSTEM, user + "\n\nJSON 한 줄로만 답해.", settings,
+                           timeout=timeout, web=False)
+    return _parse_claude(text)
+
+
+class _Speed:
+    """Claude 로 고르는 데 걸린 시간 기록. 계속 너무 느리면 알아서 빠른 쪽(Gemini)을 먼저 씀."""
+
+    def __init__(self):
+        self.times: list[float] = []
+        self.slow_until = 0.0
+
+    def add(self, sec: float, budget: float) -> None:
+        self.times = (self.times + [sec])[-5:]
+        if len(self.times) >= 3 and sorted(self.times)[len(self.times) // 2] > budget:
+            self.slow_until = time.time() + 1800
+            log.warning("Claude 로 고르기가 계속 %.1f초 넘게 걸려서 30분 동안 Gemini 먼저 씀 (최근 %s)",
+                        budget, [round(x, 1) for x in self.times])
+            self.times = []
+
+    def slow(self) -> bool:
+        return time.time() < self.slow_until
+
+
+SPEED = _Speed()
 
 
 def _calls(obj: dict) -> list[tuple[str, dict]]:
@@ -204,9 +293,9 @@ def _calls(obj: dict) -> list[tuple[str, dict]]:
 
 
 def ready(settings: dict) -> bool:
-    """할 일 고르기에 쓸 AI(인터넷 API)가 있는지."""
+    """할 일 고르기에 쓸 AI 가 있는지 (이 PC 의 Claude Pro 또는 인터넷 API)."""
     try:
-        return any(p.kind == "http" for p in fb.order(settings))
+        return bool(_claude_provider(settings)) or any(p.kind == "http" for p in fb.order(settings))
     except Exception:  # noqa: BLE001
         return False
 
@@ -233,12 +322,30 @@ def ask(text: str, settings: dict, recent: list[dict] | None = None, apps: list[
     """고른 도구들 [(이름, 값)]. 못 고르면 None (-> 대화로)."""
     budget = float(timeout if timeout is not None else settings.get("intent_ai_sec", 2.5))
     provs = [p for p in fb.order(settings) if p.kind == "http"]
-    if not provs:
+    cp = _claude_provider(settings)
+    if cp and SPEED.slow() and provs:
+        cp = None
+    if not provs and not cp:
         return None
     deadline = time.time() + budget
     result: dict = {}
 
     def work():
+        if cp:
+            t1 = time.time()
+            try:
+                user = _user_msg(text, recent or [], apps or [], active, windows, turns, hint)
+                calls = _call_claude(cp, user, max(budget + 6.0, 8.0), settings)
+                took = time.time() - t1
+                SPEED.add(took, budget)
+                if time.time() <= deadline:
+                    result["calls"] = calls
+                    result["by"] = "Claude Pro"
+                else:
+                    log.info("Claude 고르기 늦게 옴 (%.1f초): %s", took, calls)
+                return
+            except Exception as e:  # noqa: BLE001
+                log.warning("할 일 고르기 실패(Claude Pro): %s", e)
         for p in provs[:2]:
             left = deadline - time.time()
             if left < 0.4:

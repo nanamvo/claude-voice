@@ -186,6 +186,12 @@ class Assistant:
             app_finder.start_background()  # 설치된 프로그램·게임 목록을 스스로 모음
         threading.Thread(target=self._worker, daemon=True, name="worker").start()
         threading.Thread(target=self._watch_timeout, daemon=True, name="timeout").start()
+        self._prewarm_ai()
+        try:
+            import shared_context
+            shared_context.start(self.settings)
+        except Exception:  # noqa: BLE001
+            log.exception("공용 메모·일정 읽기를 시작하지 못함")
         if self.start_audio:
             self.notes.start()
         self.gestures = None
@@ -242,6 +248,17 @@ class Assistant:
             self._extend()
             self.ui.show("listening")
 
+    def _prewarm_ai(self) -> None:
+        """Claude Pro(이 PC 의 Claude Code)를 미리 켜 둠: 할 일 고르기용, 대답용."""
+        try:
+            import intent_ai
+            if self.settings.get("intent_ai", True):
+                intent_ai.prewarm(self.settings)
+            if hasattr(self.brain, "prewarm"):
+                self.brain.prewarm()
+        except Exception:  # noqa: BLE001
+            log.debug("미리 켜 두기 실패", exc_info=True)
+
     # ------------------------------------------------------------ 소리 들어옴
     def _on_partial(self, text: str) -> None:
         if self.awake or find_wake(text, self._wake_words(), self._threshold()):
@@ -252,6 +269,7 @@ class Assistant:
             if time.time() - self._warmed > 20:
                 self._warmed = time.time()
                 self.brain.warm() if hasattr(self.brain, "warm") else None
+                self._prewarm_ai()
 
     # ------------------------------------------------------------ 말하는 도중 끼어들기
     @staticmethod

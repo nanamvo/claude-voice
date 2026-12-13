@@ -49,7 +49,8 @@ PROVIDERS = {
 ALIASES = {"openai": "gpt", "chatgpt": "gpt", "xai": "grok", "google": "gemini",
            "claude_code": "claude_pro", "pro": "claude_pro", "claude": "claude_api", "api": "claude_api"}
 # claude_api 는 brain.py 가 직접 부르는 Claude API (여기 PROVIDERS 에는 없음)
-DEFAULT_ORDER = ["gemini", "claude_pro", "claude_api", "gpt", "grok"]
+# 2026-12-13 지훈: "클로드 챗을 쓰면 되는 거잖아. GM 말고" -> Claude Pro 먼저, Gemini 는 예비
+DEFAULT_ORDER = ["claude_pro", "gemini", "claude_api", "gpt", "grok"]
 ALL_ROUTES = ["claude_api", "gemini", "claude_pro", "gpt", "grok"]
 
 
@@ -306,22 +307,115 @@ def _cli_env() -> dict:
     return env
 
 
-def _cli_args(p: Provider, system_file: Path, settings: dict, stream: bool) -> list[str]:
+def _cli_args(p: Provider, system_file: Path, settings: dict, stream: bool = True,
+              web: bool | None = None) -> list[str]:
+    """한 번 쓰고 버리는 Claude Code 실행 인자. 말은 stdin 으로 JSON 한 줄 (stream-json) 로 넘김.
+    그래서 미리 켜 둔 프로세스(_SPARES)에 바로 넣을 수 있어 켜는 시간이 빠짐."""
     exe = claude_code_path(settings)
     if not exe:
         raise FallbackError("Claude Pro: 이 PC 에서 Claude Code 를 찾지 못했어요")
-    web = bool(settings.get("claude_pro_web_search", True))
+    if web is None:
+        web = bool(settings.get("claude_pro_web_search", True))
     args = [exe, "-p", "--model", p.model, "--effort", settings.get("claude_pro_effort", "low"),
             "--system-prompt-file", str(system_file),
             "--tools", "WebSearch" if web else "",
-            "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence"]
+            "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence",
+            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
     if web:
         args += ["--allowedTools", "WebSearch"]
     if stream:
-        args += ["--output-format", "stream-json", "--verbose", "--include-partial-messages"]
-    else:
-        args += ["--output-format", "json"]
+        args += ["--include-partial-messages"]
     return args
+
+
+def user_line(text: str) -> bytes:
+    """stream-json 입력 한 줄."""
+    return (json.dumps({"type": "user", "message": {"role": "user", "content": text}},
+                       ensure_ascii=False) + "\n").encode("utf-8")
+
+
+class Spares:
+    """같은 인자의 Claude Code 를 하나씩 미리 켜 둠. 한 번 쓰면 끄고 다음 걸 또 켜 둠.
+    (켜는 데 걸리는 몇 초를 대답 시간에서 뺌. 대화 기록은 매번 새 프로세스라 섞이지 않음)"""
+
+    MAX_IDLE = 600.0   # 오래 놀던 건 버리고 새로 (로그인 갱신 등)
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._idle: dict[tuple, tuple[float, object]] = {}
+
+    def _spawn(self, args: list[str]):
+        return _popen_raw(args)
+
+    def take(self, args: list[str]):
+        key = tuple(args)
+        with self._lock:
+            got = self._idle.pop(key, None)
+        proc = None
+        if got:
+            born, proc = got
+            if proc.poll() is not None or time.time() - born > self.MAX_IDLE:
+                _kill(proc)
+                proc = None
+        warm = proc is not None
+        if proc is None:
+            proc = self._spawn(args)
+        self.prepare(args)
+        log.debug("Claude Pro %s", "미리 켜 둔 것 사용" if warm else "새로 켬")
+        return proc
+
+    def prepare(self, args: list[str]) -> None:
+        """다음에 쓸 걸 뒤에서 켜 둠."""
+        key = tuple(args)
+
+        def run():
+            with self._lock:
+                if key in self._idle:
+                    return
+                if len(self._idle) >= 4:          # 너무 많이 켜 두지 않음
+                    _, (_, old) = self._idle.popitem()
+                    _kill(old)
+            try:
+                proc = self._spawn(args)
+            except FallbackError:
+                return
+            with self._lock:
+                if key in self._idle:
+                    _kill(proc)
+                else:
+                    self._idle[key] = (time.time(), proc)
+        threading.Thread(target=run, daemon=True, name="claude-spare").start()
+
+    def close(self) -> None:
+        with self._lock:
+            items, self._idle = list(self._idle.values()), {}
+        for _, proc in items:
+            _kill(proc)
+
+
+def _kill(proc) -> None:
+    try:
+        proc.kill()
+    except (OSError, AttributeError):
+        pass
+
+
+SPARES = Spares()
+try:
+    import atexit
+    atexit.register(SPARES.close)
+except Exception:  # noqa: BLE001
+    pass
+
+
+def prewarm(p: Provider, system: str, settings: dict, stream: bool = True, web: bool | None = None) -> None:
+    """이 설정으로 쓸 Claude Code 를 미리 켜 둠 (실패해도 조용히)."""
+    if not settings.get("claude_pro_warm", True):
+        return
+    try:
+        SPARES.prepare(_cli_args(p, _write_system(system), settings, stream, web))
+    except FallbackError:
+        pass
 
 
 def _cli_prompt(messages: list[dict]) -> str:
@@ -344,7 +438,7 @@ def _cli_fail(p: Provider, text: str) -> FallbackError:
     return FallbackError(f"{p.label}: {text[:200]}")
 
 
-def _popen(args: list[str]):
+def _popen_raw(args: list[str]):
     kw = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
               cwd=str(_cli_workdir()), env=_cli_env())
     if sys.platform == "win32":
@@ -355,9 +449,31 @@ def _popen(args: list[str]):
         raise FallbackError(f"Claude Pro 실행 실패: {e}") from None
 
 
+def _popen(args: list[str]):
+    return _popen_raw(args)
+
+
+def _start(args: list[str], settings: dict):
+    """미리 켜 둔 게 있으면 그걸, 없으면 새로."""
+    if settings.get("claude_pro_warm", True):
+        return SPARES.take(args)
+    return _popen_raw(args)
+
+
 def _write_system(system: str) -> Path:
-    f = _cli_workdir() / "system_prompt.txt"
-    f.write_text(system, encoding="utf-8")
+    """내용마다 다른 파일 (미리 켜 둔 프로세스가 읽을 파일이 바뀌지 않게)."""
+    import hashlib
+    h = hashlib.sha1(system.encode("utf-8")).hexdigest()[:12]
+    d = _cli_workdir()
+    f = d / f"system_{h}.txt"
+    if not f.exists():
+        f.write_text(system, encoding="utf-8")
+        try:   # 오래된 파일 정리 (최근 20개만)
+            old = sorted(d.glob("system_*.txt"), key=lambda x: x.stat().st_mtime)[:-20]
+            for o in old:
+                o.unlink()
+        except OSError:
+            pass
     return f
 
 
@@ -367,7 +483,7 @@ from text_utils import AI_TAG_LEAD as TAG_HEAD  # noqa: E402  (맨 앞 @none 등
 def cli_stream(p: Provider, system: str, messages: list[dict], settings: dict,
                first_timeout: float = 40.0, total_timeout: float = 120.0, cancel=None):
     """Claude Code 를 비대화형으로 불러 글자 조각을 받는 대로 내놓습니다."""
-    proc = _popen(_cli_args(p, _write_system(system), settings, stream=True))
+    proc = _start(_cli_args(p, _write_system(system), settings, stream=True), settings)
     got_text = threading.Event()
     killed = []
 
@@ -386,7 +502,7 @@ def cli_stream(p: Provider, system: str, messages: list[dict], settings: dict,
             time.sleep(0.2)
     threading.Thread(target=watchdog, daemon=True, name="claude-pro-watch").start()
     try:
-        proc.stdin.write(_cli_prompt(messages).encode("utf-8"))
+        proc.stdin.write(user_line(_cli_prompt(messages)))
         proc.stdin.close()
     except OSError:
         pass
@@ -457,10 +573,11 @@ def _wait_proc(proc, seconds: float) -> bool:
         return False
 
 
-def cli_complete(p: Provider, system: str, user: str, settings: dict, timeout: float = 60.0) -> str:
-    proc = _popen(_cli_args(p, _write_system(system), settings, stream=False))
+def cli_complete(p: Provider, system: str, user: str, settings: dict, timeout: float = 60.0,
+                 web: bool | None = None) -> str:
+    proc = _start(_cli_args(p, _write_system(system), settings, stream=False, web=web), settings)
     try:
-        out, err = proc.communicate(user.encode("utf-8"), timeout=timeout)
+        out, err = proc.communicate(user_line(user), timeout=timeout)
     except subprocess.TimeoutExpired:
         proc.kill()
         raise FallbackError("Claude Pro: 대답이 너무 늦어서 멈췄어요") from None

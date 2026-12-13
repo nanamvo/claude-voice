@@ -303,7 +303,7 @@ if os.environ.get("ANTHROPIC_API_KEY") or "--system-prompt-file" not in args or 
 if mode == "login":
     out({"type": "assistant", "message": {"model": "<synthetic>", "content": [{"type": "text", "text": "Not logged in · Please run /login"}]}})
     out({"type": "result", "is_error": True, "result": "Not logged in · Please run /login"}); sys.exit(0)
-if "--output-format" in args and args[args.index("--output-format") + 1] == "json":
+if "--include-partial-messages" not in args:
     out({"type": "result", "is_error": False, "result": '{"subject": "", "body": "확인했어"}'}); sys.exit(0)
 ev = lambda e: out({"type": "stream_event", "event": e})
 ev({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})

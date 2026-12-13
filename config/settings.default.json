@@ -121,8 +121,8 @@
   },
   "kakao_confirm_sec": 40,
   "ai_order": [
-    "gemini",
     "claude_pro",
+    "gemini",
     "claude_api",
     "gpt",
     "grok"
@@ -176,5 +176,12 @@
   "notch_size": 1.35,
   "home_city": "서울",
   "intent_ai": true,
-  "intent_ai_sec": 2.5
+  "intent_ai_sec": 2.5,
+  "intent_brain": "claude",
+  "intent_claude_model": "haiku",
+  "claude_pro_warm": true,
+  "shared_context": true,
+  "shared_memo_id": "1ACP8hZC88QA9KhalMb6E-fIyw3gdx_zZg2kmWlzdZGA",
+  "shared_context_min": 30,
+  "shared_mail": true
 }

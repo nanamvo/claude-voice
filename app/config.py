@@ -83,6 +83,9 @@ def load_settings() -> dict:
                 # 작은 노치 크기도 설정 창에서 직접 움직인 표시가 없으면 새 기본값을 따름
                 if "notch_size" in user and not user.get("notch_size_chosen"):
                     user.pop("notch_size")
+                # 2026-12-13 지훈이 Claude 를 먼저 쓰기로 정함: 설정 창에서 직접 고른 표시가 없는 예전 순서는 새 기본값으로
+                if "ai_order" in user and not user.get("ai_order_chosen"):
+                    user.pop("ai_order")
                 settings.update(user)
             except (OSError, json.JSONDecodeError):
                 pass

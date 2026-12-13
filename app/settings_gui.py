@@ -47,8 +47,8 @@ CONSOLE_URL = "https://platform.claude.com/"
 GEMINI_KEY_URL = "https://aistudio.google.com/apikey"
 DEEPGRAM_KEY_URL = "https://console.deepgram.com/"
 ORDERS = [
-    (["gemini", "claude_pro", "claude_api", "gpt", "grok"], "Gemini 먼저, 막히면 Claude Pro (가장 빠름, 추천)"),
-    (["claude_pro", "gemini", "claude_api", "gpt", "grok"], "Claude Pro 먼저, 막히면 Gemini (Claude 우선, 몇 초 느림)"),
+    (["claude_pro", "gemini", "claude_api", "gpt", "grok"], "Claude Pro 먼저, 막히면 Gemini (추천)"),
+    (["gemini", "claude_pro", "claude_api", "gpt", "grok"], "Gemini 먼저, 막히면 Claude Pro (가장 빠름)"),
     (["claude_api", "gemini", "claude_pro", "gpt", "grok"], "Claude API 먼저 (API 잔액이 있을 때)"),
 ]
 PRO_MODELS = [
@@ -1504,7 +1504,10 @@ class SettingsWindow:
         s["notify_speak"] = bool(self.v_notify_speak.get())
         s["notify_apps"] = self.v_notify_apps.get().strip()
         s["game_quiet"] = bool(self.v_game_quiet.get())
-        s["ai_order"] = ORDERS[max(0, self.cb_order.current())][0]
+        new_order = ORDERS[max(0, self.cb_order.current())][0]
+        if new_order[:3] != [fb.ALIASES.get(x, x) for x in (self.s.get("ai_order") or fb.DEFAULT_ORDER)][:3]:
+            s["ai_order_chosen"] = True       # 직접 바꾼 순서는 기본값이 바뀌어도 지킴
+        s["ai_order"] = new_order
         s["claude_pro_enabled"] = bool(self.v_pro.get())
         s["claude_pro_model"] = self._combo_value(self.cb_pro_model, PRO_MODELS)
         s["claude_pro_web_search"] = bool(self.v_pro_web.get())
