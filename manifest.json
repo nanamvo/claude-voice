@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.57",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.57.zip",
-  "notes": "앱 아이콘을 설정 창 로고와 같은 금빛 빛 실로 바꿈(바탕화면·시작 메뉴·작업표시줄·트레이·설정 창). 노치·설정 로고 선을 매끈하게.",
-  "sha256": "aebe3e837eb036c96cf46d9b5499c769197adff31c213fff1021b310be2ad298",
-  "size": 898735,
-  "sig": "YqWn9eyOq0neAYKBTF/AGXvrhKUkky0nEiGmcNhBZE+VuDdtTthKKAGSYdD8cFVukWGZd8V7k6mF8+7fIOg8Aw=="
+  "version": "2026.12.13.58",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.58.zip",
+  "notes": "더지랜드처럼 설치된 게임·CurseForge 인스턴스는 화면을 뒤지지 않고 바로 켬, '틀어서' 같은 잘린 말도 알아들음, 듣는 중 빛 실이 목소리 크기에 맞춰 크게 출렁이고 번쩍임, 목소리 서버 연결이 순간 끊기면 한 번 더 시도해 프라이데이 목소리 유지, 쉬는 중 업데이트가 배경 소리 때문에 미뤄지지 않게, 30분마다 업데이트 확인, 구글 일정·메일 읽기 도구 찾기 개선",
+  "sha256": "e4292b54ba95a18fbe018af2a5fe40c593d1e84e85c2c507bcd12f42a05165e7",
+  "size": 904658,
+  "sig": "N8s28qhJNus4yelXu5bv7Wr+c0jDH6YgVo8yDzzPfWAMZysdKmPD2gPkx2pT8cunY/uw6/LjvApZ4PfPctzADQ=="
 }
