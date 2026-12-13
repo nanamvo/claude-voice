@@ -896,6 +896,17 @@ class Assistant:
         elif k == "reminder_cancel":
             n = self.reminders.cancel(p.get("all", False))
             self._say("지울 알림이 없어요." if n == 0 else f"알림 {n}개 지웠어요.")
+        elif k in ("memo_add", "memo_read"):
+            from config import data_dir
+            f = data_dir() / "memo.txt"
+            if k == "memo_add":
+                with open(f, "a", encoding="utf-8") as fh:
+                    fh.write(f"{datetime.now():%m-%d %H:%M}\t{p['text']}\n")
+                self._say(f"메모했어요. {p['text']}.")
+            else:
+                lines = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
+                items = [ln.split("\t", 1)[-1] for ln in lines if ln.strip()][-3:]
+                self._say("메모가 아직 없어요." if not items else "최근 메모예요. " + ", ".join(items) + ".")
         elif k == "help":
             self._say("유튜브 틀고 멈추고 앞뒤로 넘기기, 볼륨과 창 정리, 앱과 사이트 열기, 파일 찾기, 알림과 타이머, "
                       "카톡·메일 써서 보내기, 화면 보고 대답하기, 검색과 이미지 찾기를 할 수 있어요. "

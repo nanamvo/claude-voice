@@ -465,6 +465,14 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
                     r"(너\s*)?(할 수 있는|할 줄 아는)\s*(거|것|게|기능)\s*(뭐야|뭐 있어|알려 ?줘|말해 ?줘)|(기능|명령어)\s*(뭐 있어|알려 ?줘|목록)|도움말", t):
         return Intent("help")
 
+    # 메모 ('메모해 줘 우유 사기', '우유 사기 메모해 줘', '메모 읽어 줘') — PC 안 파일에만 적음
+    if re.fullmatch(r"(메모|메모장)\s*(읽어|들려|보여|뭐 있어|뭐 했지|뭐였지)\s*(줘|줄래)?|(내\s*)?메모\s*(한\s*거|한\s*것)?\s*(뭐야|뭐였어|알려\s*줘)", t):
+        return Intent("memo_read")
+    m = re.fullmatch(r"(?:메모\s*(?:좀\s*)?(?:해\s*줘|해 ?줄래|해|하자|해 둬|해놔|해 놔)|적어\s*둬)\s*(.+)", t) or \
+        re.fullmatch(r"(.+?)\s*(?:라고|이라고)?\s*메모\s*(?:좀\s*)?(?:해\s*줘|해 ?줄래|해|하자|해 둬|해놔|해 놔|남겨\s*줘)", t)
+    if m and m.group(1).strip() and len(m.group(1)) <= 80:
+        return Intent("memo_add", {"text": m.group(1).strip()})
+
     # 간단한 계산은 바로 ("2 더하기 3은?", "15 곱하기 4")
     ans = calc(t) or calc(raw)
     if ans:

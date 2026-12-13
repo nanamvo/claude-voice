@@ -498,3 +498,13 @@ def test_delayed_shutdown_and_close_ask_first_with_time():
     a.handle_segment(seg("클로드 유튜브 10분 뒤에 꺼줘"))
     assert "10분 뒤에 유튜브 닫을게요" in a.said[-1]
     a._close_timer.cancel()
+
+
+def test_memo_add_and_read(tmp_path, monkeypatch):
+    import config
+    monkeypatch.setattr(config, "data_dir", lambda: tmp_path)
+    a = make()
+    a.handle_segment(seg("클로드 우유 사기 메모해줘"))
+    assert "메모했어요" in a.said[-1]
+    a.handle_segment(seg("클로드 메모 읽어줘"))
+    assert "우유 사기" in a.said[-1]
