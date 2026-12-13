@@ -159,5 +159,9 @@
   "deepgram": true,
   "deepgram_timeout_sec": 3.0,
   "voice_learn": true,
-  "voice_samples": null
+  "voice_samples": null,
+  "notify_enabled": true,
+  "notify_speak": true,
+  "notify_apps": "",
+  "game_quiet": true
 }

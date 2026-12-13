@@ -16,6 +16,8 @@ import correct
 import history
 import kakao
 import learned as learned_store
+import notify
+import quiet
 import recipes
 import screen_ask
 import screen_control as sc
@@ -112,6 +114,11 @@ class Assistant:
         self._last_activity = time.time()
         self._fg_at_wake: dict | None = None   # '클로드' 부를 때 앞에 있던 창 (화면 보고 답하기용)
         self.request_update_restart = None   # main.py 가 연결 (launcher 아래에서만)
+        # 알림 읽어 주기 (윈도우 알림 기록 복사본 + 카톡 알림 팝업 화면만 읽음, 카톡 창은 건드리지 않음)
+        self.notes = notify.Watcher(self.settings, self._on_note)
+        self.game = quiet.GameMode(self.settings, known_games=self._known_game_paths)
+        self._note_q: list = []              # 대화 중에 온 알림 (끝나면 읽음)
+        self._note_lock = threading.Lock()
         self._q: queue.Queue[Segment] = queue.Queue()
         self._stop = threading.Event()
         self.listener: Listener | None = None
@@ -137,6 +144,8 @@ class Assistant:
             app_finder.start_background()  # 설치된 프로그램·게임 목록을 스스로 모음
         threading.Thread(target=self._worker, daemon=True, name="worker").start()
         threading.Thread(target=self._watch_timeout, daemon=True, name="timeout").start()
+        if self.start_audio:
+            self.notes.start()
         self.gestures = None
         if self.settings.get("webcam_gestures"):
             from vision import GestureWatcher
@@ -715,6 +724,14 @@ class Assistant:
             self._say("닫았어요.")
         elif k == "screen_ask":
             self._screen_ask(p.get("mode", "what"), p.get("lang", ""), text)
+        elif k == "notify_read":
+            self._notify_read(p.get("app", ""))
+        elif k == "notify_toggle":
+            on = bool(p.get("on"))
+            self.settings["notify_enabled"] = on
+            save_settings(self.settings)
+            self._say("알림을 읽어 드릴게요. 카톡은 읽음 표시가 안 생기게 알림만 읽어요." if on
+                      else "이제 알림을 읽어 드리지 않을게요. 필요하면 '방금 뭐 왔어'라고 물어보세요.")
         elif k == "recall":
             self._recall(p, text, follow_up)
         elif k == "history_forget":
@@ -773,6 +790,7 @@ class Assistant:
             threading.Thread(target=self._press_curseforge_play, args=(name,), daemon=True,
                              name="cf-play").start()
         if app_finder.is_game_target(t):
+            self.game.launched_game(t)
             self.pending = None
             self.awake_until = 0
             self.ui.hide()
@@ -1624,6 +1642,8 @@ class Assistant:
         """대화 중이 아니고, 말하는 중도 아니고, 한동안 아무 말도 없었는지."""
         if self.awake or self.pending or self.speaker.speaking.is_set() or not self._q.empty():
             return False
+        if self._game_on():
+            return False   # 게임 중엔 업데이트로 다시 켜지도 않음
         last = getattr(self.listener, "last_voice", 0) if self.listener else 0
         return time.time() - max(last, self._last_activity) > quiet_sec
 
@@ -1669,6 +1689,116 @@ class Assistant:
                 self._end_conversation()
             if self.listener:
                 self.ui.set_level(self.listener.level)
+            self._notes_tick()
+
+    # ------------------------------------------------------------ 다른 앱 알림 읽어 주기
+    def _known_game_paths(self) -> list[str]:
+        try:
+            return [str(e.target) for e in app_finder.games()]
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _game_on(self) -> bool:
+        try:
+            return self.game.on()
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _busy(self) -> bool:
+        return bool(self.awake or self.pending or self.agent or self.speaker.speaking.is_set()
+                    or not self._q.empty())
+
+    def _on_note(self, n) -> None:
+        """새 알림 하나. 게임 중이면 세기만 하고, 대화 중이면 끝난 뒤에, 아니면 바로 읽음."""
+        if self._game_on():
+            self.game.hold()
+            return
+        if n.no_preview and n.app == "카카오톡" and not self.settings.get("kakao_preview_told"):
+            self.settings["kakao_preview_told"] = True
+            try:
+                save_settings(self.settings)
+            except Exception:  # noqa: BLE001
+                pass
+            self._notice_later("카톡 알림에 내용이 안 보여서 누가 보냈는지만 읽을 수 있어요. "
+                               "카카오톡 설정의 알림에서 메시지 미리보기를 켜시면 내용도 읽어 드릴게요.")
+        with self._note_lock:
+            self._note_q.append(n)
+        if not self._busy():
+            self._flush_notes()
+
+    def _notice_later(self, msg: str) -> None:
+        if not self._notice:
+            self._notice = msg
+
+    def _flush_notes(self) -> None:
+        with self._note_lock:
+            items, self._note_q = self._note_q[:3], self._note_q[3:]
+            more = len(self._note_q)
+            self._note_q = []
+        if not items:
+            return
+        speak = self.settings.get("notify_speak", True)
+        for n in items:
+            line = n.line()
+            self.ui.show("alert", user_text=n.app, reply=line)
+            if speak:
+                self.speaker.say_local(line)   # 알림 글은 PC 안 음성으로만 (밖으로 안 나감)
+            else:
+                time.sleep(4)
+        if more:
+            msg = f"알림이 {more}개 더 있어요. '방금 뭐 왔어'라고 하시면 읽어 드릴게요."
+            self.ui.show("alert", reply=msg)
+            if speak:
+                self.speaker.say(msg)
+        if self._notice and not self._busy():
+            msg, self._notice = self._notice, None
+            self.ui.show("alert", reply=msg)
+            self.speaker.say(msg)
+        time.sleep(1.0)
+        if not self._busy():
+            self.ui.hide()
+
+    def _notes_tick(self) -> None:
+        """0.5초마다: 게임이 끝났으면 미룬 알림 수를 한 번 말하고, 대화가 끝났으면 쌓인 알림을 읽음."""
+        try:
+            n = self.game.ended()
+        except Exception:  # noqa: BLE001
+            n = None
+        if n:
+            with self._note_lock:
+                self._note_q = []      # 게임 중 알림은 하나하나 읽지 않고 개수만 (원하면 "방금 뭐 왔어")
+            msg = f"게임하는 동안 알림 {n}개 왔어요. 들으시려면 '방금 뭐 왔어'라고 해 주세요."
+            if not self._busy():
+                self.ui.show("alert", reply=msg)
+                self.speaker.say(msg)
+                time.sleep(1.0)
+                if not self._busy():
+                    self.ui.hide()
+            else:
+                self._notice_later(msg)
+            return
+        if self._note_q and not self._busy() and not self._game_on():
+            last = getattr(self.listener, "last_voice", 0) if self.listener else 0
+            if time.time() - last > 2:
+                threading.Thread(target=self._flush_notes, daemon=True, name="notes").start()
+
+    def _notify_read(self, app: str) -> None:
+        if not self.settings.get("notify_enabled", True) and not self.notes.recent:
+            self._say("알림 읽어 주기가 꺼져 있어요. '알림 읽어 주기 켜 줘'라고 하시면 켤게요.")
+            return
+        items = self.notes.latest(app, since=time.time() - 6 * 3600, limit=5)
+        with self._note_lock:
+            self._note_q = [n for n in self._note_q if n not in items]
+        where = f"{app} " if app else ""
+        if not items:
+            self._say(f"최근에 온 {where}알림이 없어요.")
+            return
+        lines = [n.line() for n in reversed(items)]
+        head = f"최근 {where}알림 {len(items)}개예요. " if len(items) > 1 else ""
+        text = head + " ".join(x if x.endswith(".") else x + "." for x in lines)
+        self.ui.show("speaking", reply=text)
+        self.speaker.say_local(text)          # 알림 글은 PC 안 음성으로만
+        self._extend()
 
     # ------------------------------------------------------------ 알림 울림
     def _on_reminder(self, item: dict, late: bool = False) -> None:
@@ -1680,6 +1810,10 @@ class Assistant:
             msg = f"{who}컴퓨터가 꺼져 있는 동안 지나간 알림이 있어요. {item['label']}."
         else:
             msg = f"{who}알림이에요. {item['label']}."
+        if self._game_on():
+            # 게임 중: 직접 맞춘 알림·타이머만 짧게 소리로, 화면에는 아무것도 띄우지 않음
+            self.speaker.say(msg)
+            return
         self.ui.show("alert", reply=msg)
         self.speaker.say(msg)
         time.sleep(1.5)

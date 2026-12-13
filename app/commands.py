@@ -151,6 +151,22 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
             return Intent("booking_toggle", {"on": False})
         return Intent("booking_toggle", {"on": True})
 
+    # 0-2a) 알림 읽어 주기 (카톡 창은 열지 않음, 이미 온 알림만 다시 읽음)
+    if re.search(r"(알림|카톡|카카오톡)\s*(읽어\s*주기|읽기|읽어 주는 거)\s*(를|을)?\s*(꺼|끄|그만|하지 마)", t) or \
+            re.search(r"(알림|카톡|카카오톡)\s*(소리\s*내\s*)?읽어\s*주지\s*마", t):
+        return Intent("notify_toggle", {"on": False})
+    if re.search(r"(알림|카톡|카카오톡)\s*(읽어\s*주기|읽기|읽어 주는 거)\s*(를|을)?\s*(켜|다시 해)", t):
+        return Intent("notify_toggle", {"on": True})
+    m_app = re.search(r"(카톡|카카오톡|디스코드|메일|문자|슬랙|팀즈|텔레그램)", t)
+    if re.search(r"(뭐|무슨|어떤)\s*(알림|카톡|메시지|문자|연락)?\s*(이|가)?\s*(왔|온)", t) or \
+            re.search(r"(알림|카톡|카카오톡|메시지|문자|연락|디스코드|메일)\s*(온 거|온거|왔어|왔나|왔니|온 게|들어온)", t) or \
+            re.search(r"(누가|누구)\s*(카톡|카카오톡|메시지|문자|연락)?\s*(보냈|했)", t) or \
+            re.search(r"(알림|카톡|카카오톡|메시지|디스코드)\s*(온 거\s*)?(좀\s*)?(다시\s*)?(읽어|들려)", t):
+        app = ""
+        if m_app:
+            app = {"카톡": "카카오톡", "문자": "휴대폰과 연결"}.get(m_app.group(1), m_app.group(1))
+        return Intent("notify_read", {"app": app})
+
     # 0-2b) 최근 기록 지우기 / 다시 하기 ('어제 찾던 거', '아까 보던 영상 다시', '그거 다시')
     if re.search(r"(기록|대화 기억|최근 기억|본 거 기억|찾은 거 기억|한 거 기억)\s*(을\s*|를\s*)?(다\s*|전부\s*|모두\s*|싹\s*)?(지워|삭제|없애)", t):
         return Intent("history_forget")

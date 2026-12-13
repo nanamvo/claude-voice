@@ -285,6 +285,20 @@ class SettingsWindow:
         self.v_history = tk.BooleanVar(value=bool(self.s.get("remember_history", True)))
         ttk.Checkbutton(r, text="최근에 한 일 기억하기 (\"아까 보던 영상 다시\")", variable=self.v_history).pack(anchor="w")
 
+        r = self._row(t, "알림 읽어 주기·게임 중 방해 금지",
+                      "카톡·디스코드 같은 앱 알림이 오면 노치에 띄우고 읽어 드려요. 카톡 창이나 채팅방은 절대 열지 않아서 "
+                      "읽음 표시(1)가 그대로 남아요. 알림 내용은 이 PC 밖으로 보내지 않아요. "
+                      "게임 중에는 알림·노치를 멈췄다가 끝나면 몇 개 왔는지만 알려 드려요.")
+        self.v_notify = tk.BooleanVar(value=bool(self.s.get("notify_enabled", True)))
+        ttk.Checkbutton(r, text="알림 오면 읽어 주기", variable=self.v_notify).pack(anchor="w")
+        self.v_notify_speak = tk.BooleanVar(value=bool(self.s.get("notify_speak", True)))
+        ttk.Checkbutton(r, text="소리 내서 읽기 (끄면 노치에만 띄움)", variable=self.v_notify_speak).pack(anchor="w")
+        ttk.Label(r, text="읽을 앱 (쉼표로 구분, 비우면 전부. 예: 카카오톡, 디스코드)").pack(anchor="w", pady=(6, 0))
+        self.v_notify_apps = tk.StringVar(value=str(self.s.get("notify_apps", "")))
+        ttk.Entry(r, textvariable=self.v_notify_apps).pack(fill="x")
+        self.v_game_quiet = tk.BooleanVar(value=bool(self.s.get("game_quiet", True)))
+        ttk.Checkbutton(r, text="게임 중에는 방해하지 않기", variable=self.v_game_quiet).pack(anchor="w", pady=(6, 0))
+
     # ---------- 대답 AI ----------
     def _tab_ai(self, nb):
         import fallback_ai as fb
@@ -694,6 +708,10 @@ class SettingsWindow:
         s["allow_booking"] = bool(self.v_booking.get())
         s["screen_ask"] = bool(self.v_screen_ask.get())
         s["remember_history"] = bool(self.v_history.get())
+        s["notify_enabled"] = bool(self.v_notify.get())
+        s["notify_speak"] = bool(self.v_notify_speak.get())
+        s["notify_apps"] = self.v_notify_apps.get().strip()
+        s["game_quiet"] = bool(self.v_game_quiet.get())
         s["ai_order"] = ORDERS[max(0, self.cb_order.current())][0]
         s["claude_pro_enabled"] = bool(self.v_pro.get())
         s["claude_pro_model"] = self._combo_value(self.cb_pro_model, PRO_MODELS)

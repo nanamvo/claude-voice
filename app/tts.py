@@ -104,7 +104,39 @@ class Speaker:
                 break
             time.sleep(0.05)
 
+    def _sapi_env(self, text: str) -> None:
+        """윈도우에 깔린 한국어 음성으로만 읽음 (인터넷으로 글자를 보내지 않음).
+        글자는 명령줄이 아니라 환경 변수로 넘겨서, 남이 보낸 알림 글자가 명령으로 바뀔 일이 없음."""
+        if not IS_WIN:
+            return
+        import os
+        env = dict(os.environ, CV_SAY=text[:600])
+        ps = ("Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+              "$v=$s.GetInstalledVoices()|?{$_.VoiceInfo.Culture.Name -eq 'ko-KR'}|select -First 1; "
+              "if($v){$s.SelectVoice($v.VoiceInfo.Name)}else{[console]::beep(880,180); exit}; "
+              f"$s.Volume={int(self.volume * 100)}; $s.Rate=1; $s.Speak($env:CV_SAY)")
+        proc = subprocess.Popen(["powershell", "-NoProfile", "-Command", ps], env=env, creationflags=0x08000000)
+        while proc.poll() is None:
+            if self._stop.is_set():
+                proc.kill()
+                break
+            time.sleep(0.05)
+
     # ------------------------------------------------------------ 바깥에서 쓰는 것
+    def say_local(self, text: str) -> None:
+        """알림처럼 남이 쓴 글은 이 PC 안에서만 읽음 (edge-tts 는 온라인이라 쓰지 않음)."""
+        text = (text or "").strip()
+        if not text:
+            return
+        with self._lock:
+            self._stop.clear()
+            self.speaking.set()
+            try:
+                self._sapi_env(text)
+            finally:
+                self.speaking.clear()
+                self.last_spoke_end = time.time()
+
     def say(self, text: str) -> None:
         """말이 끝날 때까지 기다립니다. stop() 으로 중간에 끊을 수 있습니다."""
         text = strip_ai_tags((text or "").strip())  # AI 내부 표시(@ignore 등)는 절대 읽지 않음
