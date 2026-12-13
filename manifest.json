@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.15",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.15.zip",
-  "notes": "설정 창 스크롤(마우스 휠), 아래 버튼 줄 항상 보이기",
-  "sha256": "1588f4c3e5c196be031f51649bf6c2085cd960fbabdd00007d28daf864e5b7ad",
-  "size": 676032,
-  "sig": "wksyecza91qWZEkDSfq/ugMe4AFn/lCKeVyOAsG+p/vZzK4r0LS75KY81iT72ciZkxV86vQg/yA17JAvhFUIDg=="
+  "version": "2026.12.13.16",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.16.zip",
+  "notes": "박수 두 번으로 부르기(설정에서 켜기), 혼자 깨어나는 받아쓰기 거르기 강화, 노치 한 번 누르면 말 멈춤",
+  "sha256": "51f191f7a47cb0e13920ed937a67b3a4118465409d54a786686d42c49de257c3",
+  "size": 678295,
+  "sig": "lNCqrpKCmBozq4/lVj7/AFZ/61jINaEG1jlM1lT1TjglaRDEh/r6BA/Yh2xLf6b0W8HnUk5IAsQ5XMqs7OTIDQ=="
 }
