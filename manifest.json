@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.39",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.39.zip",
-  "notes": "'크롬 열고 네이버 들어가'처럼 한 번에 두 가지, 모니터 끄기·다크 모드·밝기",
-  "sha256": "f8a7a422dd4243bb49a90ab93b62746381712290e9ce2a8031f25ab0d88665fe",
-  "size": 787993,
-  "sig": "TpEgnUzzgzlvWsHElxJmYN7P+dkvR0FrCfVgnNNToCcPUmfqUGQ5x91t4dRQCzNHmfzJvb+Q3zuHRjJbO+TGBA=="
+  "version": "2026.12.13.40",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.40.zip",
+  "notes": "'한 번 더'로 방금 한 일 반복, 창을 화면 반쪽으로 붙이기, AI에는 창 제목 대신 프로그램 이름만",
+  "sha256": "6658776f860644e71dd64ac2fbfe0fb31efb4df15e5375eda12bf378c583437d",
+  "size": 788618,
+  "sig": "plf1n/Ht5XGk4/hpi25VzXXA57AM2+z6ONaU7/bO3cJ9etN/PFD2uSPOf3l1iUlQ/bxRvez88aBXbZVZypzzBQ=="
 }
