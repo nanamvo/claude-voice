@@ -1,0 +1,143 @@
+"""한국어 문장 다루기: 정리, 자모 단위 비슷한 말 찾기, 호출어 찾기."""
+from __future__ import annotations
+
+import re
+import unicodedata
+
+_CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+_JUNG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
+_JONG = " ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"
+
+# 소리가 비슷해서 받아쓰기가 헷갈리는 자음을 하나로 묶음 (ㅋ/ㄱ/ㄲ 등)
+_SIMILAR = {"ㄲ": "ㄱ", "ㅋ": "ㄱ", "ㄸ": "ㄷ", "ㅌ": "ㄷ", "ㅃ": "ㅂ", "ㅍ": "ㅂ",
+            "ㅆ": "ㅅ", "ㅉ": "ㅈ", "ㅊ": "ㅈ", "ㅐ": "ㅔ", "ㅒ": "ㅖ", "ㅙ": "ㅞ", "ㅚ": "ㅞ"}
+
+
+def normalize(text: str) -> str:
+    """소문자, 문장부호 제거, 공백 하나로."""
+    text = unicodedata.normalize("NFC", text or "").lower()
+    text = re.sub(r"[^\w\s:%.]", " ", text)
+    text = text.replace(".", " ")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def to_jamo(text: str, loose: bool = True) -> str:
+    out = []
+    for ch in text:
+        code = ord(ch) - 0xAC00
+        if 0 <= code < 11172:
+            parts = [_CHO[code // 588], _JUNG[(code % 588) // 28]]
+            jong = _JONG[code % 28]
+            if jong != " ":
+                parts.append(jong)
+        else:
+            parts = [ch]
+        for p in parts:
+            out.append(_SIMILAR.get(p, p) if loose else p)
+    return "".join(out)
+
+
+def levenshtein(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def similarity(a: str, b: str) -> float:
+    ja, jb = to_jamo(a.replace(" ", "")), to_jamo(b.replace(" ", ""))
+    if not ja and not jb:
+        return 1.0
+    return 1.0 - levenshtein(ja, jb) / max(len(ja), len(jb))
+
+
+# 받아쓰기가 "클로드"를 이렇게 적는 경우가 많음
+WAKE_VARIANTS_EXTRA = ["클로드", "클라우드", "글로드", "크로드", "클로두", "클롯", "claude", "cloud", "clode"]
+
+_JOSA = ("야", "아", "님", "씨", "가", "는", "한테", "에게", "이", "요", "도", "랑", "의")
+
+
+def find_wake(text: str, wake_words: list[str], threshold: float = 0.75):
+    """문장 안에서 호출어를 찾습니다.
+
+    찾으면 (호출어 뒤에 남은 말, 점수) 를, 못 찾으면 None 을 돌려줍니다.
+    "야 클로드 유튜브 켜줘" -> ("유튜브 켜줘", 1.0)
+    """
+    norm = normalize(text)
+    if not norm:
+        return None
+    tokens = norm.split(" ")
+    candidates = list(dict.fromkeys([w.lower() for w in wake_words] + WAKE_VARIANTS_EXTRA))
+    best = None
+    for i, tok in enumerate(tokens):
+        forms = {tok}
+        for j in _JOSA:
+            if tok.endswith(j) and len(tok) > len(j):
+                forms.add(tok[: -len(j)])
+        # 두 단어로 쪼개 적은 경우 ("클 로드")
+        if i + 1 < len(tokens):
+            forms.add(tok + tokens[i + 1])
+        for form in forms:
+            for cand in candidates:
+                score = similarity(form, cand)
+                # 영어 변형은 정확히 같을 때만
+                if cand.isascii() and form != cand:
+                    continue
+                if score >= threshold and (best is None or score > best[1]):
+                    used = 2 if (i + 1 < len(tokens) and form == tok + tokens[i + 1]) else 1
+                    rest = " ".join(tokens[i + used:])
+                    best = (rest, score, i)
+    if best is None:
+        return None
+    rest, score, idx = best
+    # 호출어가 문장 끝 쪽에 있고 앞에 긴 말이 있으면 ("...라고 클로드가 그랬어") 무시
+    if idx > 2:
+        return None
+    return rest.strip(), score
+
+
+def has_end_phrase(text: str, end_phrases: list[str]) -> bool:
+    norm = normalize(text).replace(" ", "")
+    if not norm:
+        return False
+    for p in end_phrases:
+        pn = normalize(p).replace(" ", "")
+        if not pn:
+            continue
+        if len(pn) <= 2:
+            # "끝", "그만" 같은 짧은 말은 문장 전체가 그 말일 때만
+            if norm in (pn, pn + "요", pn + "이야", pn + "해", pn + "해요", pn + "내"):
+                return True
+        elif pn in norm:
+            return True
+    return False
+
+
+YES_FIRST = {"응", "어", "엉", "웅", "네", "넵", "넹", "예", "그래", "그럼", "좋아", "맞아", "ㅇㅇ", "오케이", "ok", "yes", "당연하지", "당연히"}
+YES_PHRASES = ("해줘", "해 줘", "꺼줘", "꺼 줘", "진행해", "부탁해", "만들어줘", "저장해")
+NO_WORDS = ("아니", "아냐", "아뇨", "취소", "하지마", "하지 마", "놔둬", "놔 둬", "그만", "싫어", "안 해", "안해", "no")
+
+
+def is_no(text: str) -> bool:
+    n = normalize(text)
+    return any(w in n for w in NO_WORDS)
+
+
+def is_yes(text: str) -> bool:
+    n = normalize(text)
+    if not n or is_no(n):
+        return False
+    first = n.split(" ")[0]
+    for suffix in ("요", "용"):
+        if first.endswith(suffix) and first[:-1] in YES_FIRST:
+            first = first[:-1]
+    return first in YES_FIRST or any(p in n for p in YES_PHRASES)

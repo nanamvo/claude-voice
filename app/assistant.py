@@ -1,0 +1,794 @@
+"""비서의 두뇌 흐름: 호출어 -> 받아쓰기 -> 명령 실행/Claude 대답 -> 대화 이어듣기 -> 종료."""
+from __future__ import annotations
+
+import csv
+import re
+import logging
+import queue
+import threading
+import time
+from datetime import datetime
+
+import actions
+import app_finder
+import kakao
+import learned as learned_store
+from audio import Listener, Segment
+from brain import Brain
+from commands import Intent, parse
+from config import data_dir, load_settings, models_dir
+from korean_time import parse_reminder, say_duration, say_time
+from reminders import Reminders
+from stt import WhisperSTT
+from commands import _has as _has_word  # noqa: E402
+from text_utils import find_wake, has_end_phrase, is_no, is_yes, normalize, similarity
+from tts import Speaker
+
+log = logging.getLogger("assistant")
+
+BUILTIN_DESC = ("유튜브 켜기·검색, 게임/프로그램 켜기, 저장(Ctrl+S), 컴퓨터 끄기·재시작·절전·잠금, "
+                "알림·타이머, 볼륨 조절, 음악 다음 곡/일시정지, 캡처, 구글·네이버 검색, 시간·날짜 알려주기, "
+                "새 음성 명령 배우기")
+
+
+# Vosk(빠른 인식) 결과만으로 바로 실행해도 되는 명령. 검색어·알림 내용처럼 글자가 정확해야 하는
+# 명령은 Whisper 로 한 번 더 확인합니다.
+FAST_INTENTS = {"hotkey", "volume", "media", "time", "date", "reminder_list", "reminder_cancel",
+                "game_choose", "open_app", "open_site", "power", "learned", "ui"}
+
+
+class NullUI:
+    def show(self, state: str, user_text: str = "", reply: str = "") -> None: ...
+    def hide(self) -> None: ...
+    def set_level(self, level: float) -> None: ...
+    def set_mode(self, mode: str) -> None: ...
+
+
+class Assistant:
+    def __init__(self, ui=None, settings: dict | None = None, start_audio: bool = True):
+        self.settings = settings or load_settings()
+        self.ui = ui or NullUI()
+        actions.set_extra_sites(self.settings.get("sites"))
+        self.speaker = Speaker(self.settings.get("tts_voice", "ko-KR-SunHiNeural"),
+                               self.settings.get("tts_rate", "+10%"),
+                               float(self.settings.get("tts_volume", 0.6)))
+        self.speaker.on_start = self._on_first_sound
+        self._timing: dict | None = None
+        self._warmed = 0.0
+        self.brain = Brain(self.settings, BUILTIN_DESC)
+        self.stt = WhisperSTT(self.settings.get("whisper_model", "small")) \
+            if self.settings.get("stt_engine", "whisper") == "whisper" else None
+        self.reminders = Reminders(self._on_reminder)
+        self.awake_until = 0.0
+        self.pending: dict | None = None
+        self._last_activity = time.time()
+        self.request_update_restart = None   # main.py 가 연결 (launcher 아래에서만)
+        self._q: queue.Queue[Segment] = queue.Queue()
+        self._stop = threading.Event()
+        self.listener: Listener | None = None
+        self.start_audio = start_audio
+        self.paused = False
+
+    # ------------------------------------------------------------ 시작/정지
+    def start(self) -> None:
+        self.reminders.start()
+        if self.stt:
+            threading.Thread(target=self.stt.load, daemon=True, name="whisper-load").start()
+        threading.Thread(target=self.speaker.warm,
+                         args=([self.settings.get("wake_reply", "네"), "저장했어요", "네, 들어갈게요",
+                                "정말 컴퓨터를 끌까요?", "취소했어요",
+                                self.settings.get("filler_phrase") or "잠시만요"],), daemon=True).start()
+        if self.start_audio:
+            model = models_dir() / "vosk-model-small-ko-0.22"
+            self.listener = Listener(str(model), self._q.put, self._on_partial,
+                                     device=self.settings.get("mic_device"), is_muted=self._muted,
+                                     end_silence=float(self.settings.get("end_silence_sec", 0.8)))
+            self.listener.start()
+            app_finder.start_background()  # 설치된 프로그램·게임 목록을 스스로 모음
+        threading.Thread(target=self._worker, daemon=True, name="worker").start()
+        threading.Thread(target=self._watch_timeout, daemon=True, name="timeout").start()
+        self.gestures = None
+        if self.settings.get("webcam_gestures"):
+            from vision import GestureWatcher
+            self.gestures = GestureWatcher(self.on_gesture, models_dir() / "vision",
+                                           camera=int(self.settings.get("webcam_index", 0)))
+            if not self.gestures.start():
+                self.gestures = None
+        log.info("비서 시작")
+
+    def stop(self) -> None:
+        self._stop.set()
+        self.reminders.stop()
+        if getattr(self, "gestures", None):
+            self.gestures.stop()
+        self.speaker.stop()
+        if self.listener:
+            self.listener.stop()
+
+    def set_paused(self, paused: bool) -> None:
+        self.paused = paused
+        if self.listener:
+            (self.listener.paused.set if paused else self.listener.paused.clear)()
+        if paused:
+            self._end_conversation(silent=True)
+
+    def _muted(self) -> bool:
+        return self.speaker.speaking.is_set() or (time.time() - self.speaker.last_spoke_end) < 0.4
+
+    @property
+    def awake(self) -> bool:
+        return time.time() < self.awake_until
+
+    def _wake_words(self):
+        return self.settings.get("wake_words") or ["클로드"]
+
+    def _threshold(self):
+        return float(self.settings.get("wake_sensitivity", 0.75))
+
+    # ------------------------------------------------------------ 웹캠 손동작 등 다른 입력
+    def on_gesture(self, action: str) -> None:
+        """vision.py 같은 추가 입력 장치가 부르는 곳. 말과 같은 동작을 함."""
+        if self.paused:
+            return
+        if action == "stop":
+            self.speaker.stop()
+            self._end_conversation(silent=True)
+        elif action in ("vol_up", "vol_down"):
+            actions.volume("up" if action == "vol_up" else "down")
+        elif action == "wake":
+            self._extend()
+            self.ui.show("listening")
+
+    # ------------------------------------------------------------ 소리 들어옴
+    def _on_partial(self, text: str) -> None:
+        if self.awake or find_wake(text, self._wake_words(), self._threshold()):
+            if not self.awake:
+                self.ui.show("listening")
+            # 말이 끝나기 전에 Claude 연결을 미리 열어 둠
+            if time.time() - self._warmed > 20:
+                self._warmed = time.time()
+                self.brain.warm() if hasattr(self.brain, "warm") else None
+
+    # ------------------------------------------------------------ 반응 시간 재기
+    def _start_timing(self, seg: Segment, path: str) -> None:
+        self._timing = {"voice_end": seg.voice_end or seg.ended, "detected": seg.ended, "path": path,
+                        "stt_ms": 0}
+
+    def _on_first_sound(self) -> None:
+        t, self._timing = self._timing, None
+        if not t:
+            return
+        now = time.time()
+        total = now - t["voice_end"]
+        log.info("반응 시간 %.2f초 (말 끝 인식 %.2f초, 받아쓰기 %d ms, 방식 %s)",
+                 total, t["detected"] - t["voice_end"], t["stt_ms"], t["path"])
+        self.last_latency = total
+        try:
+            f = data_dir() / "latency.csv"
+            new = not f.exists()
+            with f.open("a", newline="", encoding="utf-8") as fh:
+                w = csv.writer(fh)
+                if new:
+                    w.writerow(["시각", "방식", "말끝인식_초", "받아쓰기_ms", "첫소리까지_초"])
+                w.writerow([datetime.now().isoformat(timespec="seconds"), t["path"],
+                            round(t["detected"] - t["voice_end"], 2), t["stt_ms"], round(total, 2)])
+        except OSError:
+            pass
+
+    def _worker(self) -> None:
+        while not self._stop.is_set():
+            try:
+                seg = self._q.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            try:
+                self.handle_segment(seg)
+            except Exception:
+                log.exception("처리 중 오류")
+                self._say("처리하다가 오류가 났어요.")
+
+    def _transcribe(self, seg: Segment) -> str:
+        if self.stt:
+            t = time.time()
+            text = self.stt.transcribe(seg.audio)
+            if self._timing is not None:
+                self._timing["stt_ms"] = int((time.time() - t) * 1000)
+            if text:
+                return text
+        return seg.text
+
+    def _fast_intent(self, text: str) -> Intent | None:
+        """Vosk 글자만으로 확실한 명령이면 Whisper 를 건너뛰고 바로 실행 (빠른 길)."""
+        if not normalize(text) or self.pending:
+            return None
+        if has_end_phrase(text, self.settings.get("end_phrases", [])):
+            return Intent("end", {})
+        intent = parse(text, learned_store.load())
+        if intent.kind not in FAST_INTENTS:
+            # Vosk 는 '저장 해 줘'처럼 띄어 쓰므로 붙여서 한 번 더 봄
+            intent = parse(text.replace(" ", ""), learned_store.load())
+            if intent.kind not in FAST_INTENTS:
+                return None
+        if intent.kind == "open_app" and not actions.find_app(intent.params.get("name", ""),
+                                                               self.settings.get("apps", [])) \
+                and not actions.site_url(intent.params.get("name", "")):
+            return None
+        return intent
+
+    def _still_talking(self, within: float = 0.35) -> bool:
+        """'클로드' 하고 바로 이어서 말하는 중인지 (그럴 땐 '네' 하고 끼어들지 않음)."""
+        if not self.listener:
+            return False
+        time.sleep(within)
+        return (time.time() - self.listener.last_voice) < within
+
+    def handle_segment(self, seg: Segment) -> None:
+        if self.paused:
+            return
+        if not self.awake:
+            w = find_wake(seg.text, self._wake_words(), self._threshold())
+            if not w:
+                self.ui.hide() if not self.pending else None
+                return
+            self.ui.show("listening")
+            self._extend()
+            fast = self._fast_intent(w[0])
+            if fast:
+                self._start_timing(seg, "빠른 명령")
+                log.info("호출+빠른 명령: vosk=%r -> %s", seg.text, fast.kind)
+                self._run_fast(fast, w[0])
+                return
+            self._start_timing(seg, "호출+받아쓰기")
+            text = self._transcribe(seg)
+            w2 = find_wake(text, self._wake_words(), 0.7)
+            if w2:
+                command = w2[0]
+            elif not w[0]:
+                command = ""
+            else:
+                command = text  # Whisper 가 호출어를 빼고 적은 경우
+            log.info("호출됨: vosk=%r whisper=%r -> %r", seg.text, text, command)
+            if not command or similarity(normalize(command), "클로드") > 0.7:
+                self._timing = None
+                if self._still_talking():
+                    self.ui.show("listening")  # 이어서 말하는 중이면 끼어들지 않고 계속 들음
+                else:
+                    self.ui.show("listening", reply=self.settings.get("wake_reply", "네"))
+                    self._say(self.settings.get("wake_reply", "네"), keep_ui="listening")
+                self._extend()
+                return
+            self.handle_text(command, follow_up=False)
+        else:
+            self._extend()
+            w = find_wake(seg.text, self._wake_words(), 0.7)
+            fast = self._fast_intent(w[0] if w and w[0] else seg.text)
+            if fast:
+                self._start_timing(seg, "빠른 명령")
+                log.info("이어듣기 빠른 명령: %r -> %s", seg.text, fast.kind)
+                self._run_fast(fast, seg.text)
+                return
+            self.ui.show("thinking")
+            self._start_timing(seg, "받아쓰기")
+            text = self._transcribe(seg)
+            w = find_wake(text, self._wake_words(), 0.7)
+            if w:
+                text = w[0] or text
+            log.info("이어듣기: %r", text)
+            if not normalize(text):
+                self._timing = None
+                return
+            self.handle_text(text, follow_up=True)
+
+    def _run_fast(self, intent: Intent, text: str) -> None:
+        self.ui.show("thinking", user_text=text)
+        if intent.kind == "end":
+            self._say("네, 들어갈게요.")
+            self._end_conversation()
+            return
+        self.run_intent(intent, text, follow_up=False)
+        self._after_reply()
+
+    # ------------------------------------------------------------ 말 처리
+    def handle_text(self, text: str, follow_up: bool) -> None:
+        self._extend()
+        self.ui.show("thinking", user_text=text)
+        if has_end_phrase(text, self.settings.get("end_phrases", [])) and not self.pending:
+            self._say("네, 들어갈게요.")
+            self._end_conversation()
+            return
+        if self.pending and self._handle_pending(text):
+            self._after_reply()
+            return
+        intent = parse(text, learned_store.load())
+        self.run_intent(intent, text, follow_up)
+        self._after_reply()
+
+    def _after_reply(self) -> None:
+        if self.awake or self.pending:
+            self._extend()
+            self.ui.show("listening")
+
+    def run_intent(self, intent: Intent, text: str, follow_up: bool) -> None:
+        k, p = intent.kind, intent.params
+        apps = self.settings.get("apps", [])
+        name = self.settings.get("user_name", "")
+
+        if k == "empty":
+            return
+        if k == "youtube":
+            q = p.get("query")
+            if q and p.get("play"):
+                played = actions.youtube(q, play=True)
+                self._say(f"{q} 틀어 드릴게요." if played else f"유튜브에서 {q} 찾았어요.")
+            else:
+                actions.youtube(q)
+                self._say(f"유튜브에서 {q} 찾았어요." if q else "유튜브 열었어요.")
+        elif k == "search":
+            actions.web_search(p["query"], p.get("engine", "google"))
+            where = p.get("engine")
+            self._say(f"{where}에서 {p['query']} 찾았어요." if where not in (None, "google", "naver")
+                      else f"{p['query']} 검색했어요.")
+        elif k == "ui":
+            a = p["action"]
+            if a in ("popup", "notch") and hasattr(self.ui, "set_mode"):
+                self.ui.set_mode(a)
+                self._say("팝업으로 뺐어요." if a == "popup" else "위에 붙였어요.")
+            elif a == "scroll":
+                actions.press({"down": "pagedown", "up": "pageup", "top": "home", "bottom": "end"}[p["dir"]],
+                              p.get("times", 1))
+        elif k == "version":
+            import updater
+            self._say(f"지금 버전은 {updater.current_version()}이에요.")
+        elif k == "update_check":
+            import updater
+            self._say("새 버전이 있는지 확인해 볼게요.")
+            try:
+                v = updater.check_and_stage() or updater.ready_version()
+            except Exception:  # noqa: BLE001
+                log.exception("업데이트 확인 실패")
+                v = None
+                self._say("업데이트 주소에 연결하지 못했어요. 나중에 다시 해 볼게요.")
+                return
+            if v and self.request_update_restart:
+                self.pending = {"type": "update_apply", "version": v}
+                self._say(f"새 버전 {v}을 받아 뒀어요. 지금 적용할까요? 몇 초 꺼졌다 켜져요.")
+            elif v:
+                self._say(f"새 버전 {v}을 받아 뒀어요. 다음에 켤 때 적용돼요.")
+            else:
+                self._say("지금이 최신 버전이에요.")
+        elif k == "shop":
+            where = p.get("engine") or self.settings.get("shop_default", "쿠팡")
+            actions.shop(p["query"], where)
+            self._say(f"{where}에서 {p['query']} 찾았어요. 고르셔서 장바구니에 담으시면 돼요.")
+        elif k == "mail":
+            self._compose_mail(p.get("to"), p.get("topic", ""))
+        elif k == "kakao":
+            to, topic = p.get("to"), p.get("topic", "")
+            if not to:
+                self._say("누구한테 보낼지 같이 말씀해 주세요. 예를 들면 '민수한테 카톡으로 늦는다고 보내 줘'.")
+            elif not topic:
+                self.pending = {"type": "kakao_topic", "to": to}
+                self._say(f"{kakao.resolve_room(to, self.settings.get('kakao_names'))} 님께 뭐라고 보낼까요?")
+            else:
+                self._draft_kakao(to, topic)
+        elif k == "open_site":
+            actions.open_url(p["url"])
+            self._say(f"{p['name']} 열었어요.")
+        elif k == "open_app":
+            found = actions.find_app(p["name"], apps)
+            url = None if found else actions.site_url(p["name"])
+            if found:
+                actions.launch(found[1])
+                self._say(f"{p['name']} 켤게요.")
+            elif url:
+                actions.open_url(url)
+                self._say(f"{p['name']} 열었어요.")
+            else:
+                self._find_and_launch(p["name"])
+        elif k == "game_choose":
+            games = [a for a in apps if a.get("type") == "game"]
+            names = {normalize(g["name"]) for g in games}
+            games += [{"name": e.name, "target": e.target} for e in app_finder.games()
+                      if normalize(e.name) not in names]
+            if len(games) == 1:
+                self._launch_app(games[0])
+            elif games:
+                self.pending = {"type": "game_choose", "games": games}
+                shown = ", ".join(g["name"] for g in games[:5])
+                more = f" 등 {len(games)}개" if len(games) > 5 else ""
+                self._say(f"어떤 게임을 켤까요? {shown}{more} 있어요.")
+            else:
+                self._say("이 컴퓨터에서 게임을 아직 못 찾았어요. 켤 게임 이름을 말씀해 주세요.")
+        elif k == "hotkey":
+            actions.hotkey(*p["keys"])
+            self._say(p.get("say", "눌렀어요."))
+        elif k == "power":
+            if p["cmd"] == "cancel":
+                actions.power("cancel")
+                self._say("컴퓨터 끄기를 취소했어요.")
+            elif p.get("confirm"):
+                word = {"shutdown": "컴퓨터를 끌까요", "restart": "다시 시작할까요", "sleep": "절전 모드로 할까요"}[p["cmd"]]
+                self.pending = {"type": "power", "cmd": p["cmd"], "asked": 0}
+                self._say(f"정말 {word}?")
+            else:
+                actions.power(p["cmd"])
+                self._say("화면을 잠글게요.")
+        elif k == "volume":
+            actions.volume(p["dir"], p.get("amount", 10))
+            self._say({"up": "소리 키웠어요.", "down": "소리 줄였어요.", "mute": "음소거를 바꿨어요.",
+                       "set": f"볼륨 {p.get('amount')}으로 맞췄어요."}[p["dir"]])
+        elif k == "media":
+            actions.media(p["cmd"])
+            self.ui.show("speaking", reply={"next": "다음 곡", "prev": "이전 곡", "play_pause": "재생/일시정지",
+                                            "stop": "정지"}[p["cmd"]])
+        elif k == "reminder":
+            self._set_reminder(p["due"], p["label"], p["kind"])
+        elif k == "reminder_ask":
+            self.pending = {"type": "reminder_ask", "request": p["request"]}
+            self._say("몇 시에, 또는 몇 분 뒤에 알려 드릴까요?")
+        elif k == "reminder_list":
+            items = self.reminders.upcoming()
+            if not items:
+                self._say("맞춰 둔 알림이 없어요.")
+            else:
+                parts = [f"{say_time(datetime.fromisoformat(i['due']))} {i['label']}" for i in items[:3]]
+                more = f" 외 {len(items) - 3}개" if len(items) > 3 else ""
+                self._say(f"알림 {len(items)}개 있어요. " + ", ".join(parts) + more + ".")
+        elif k == "reminder_cancel":
+            n = self.reminders.cancel(p.get("all", False))
+            self._say("지울 알림이 없어요." if n == 0 else f"알림 {n}개 지웠어요.")
+        elif k == "time":
+            now = datetime.now()
+            self._say(f"지금 {say_time(now, now)}이에요.")
+        elif k == "date":
+            now = datetime.now()
+            self._say(f"오늘은 {now.month}월 {now.day}일 {'월화수목금토일'[now.weekday()]}요일이에요.")
+        elif k == "learned":
+            cmd = p["command"]
+            problems = learned_store.run(cmd, apps, self._say)
+            if problems:
+                self._say("일부를 못 했어요. " + problems[0])
+            elif not any(a.get("type") == "say" for a in cmd.get("actions", [])):
+                self._say("했어요.")
+        elif k == "learn":
+            self._draft_learn(p["request"])
+        elif k == "chat":
+            self._chat(text, follow_up)
+        else:
+            self._say("아직 할 줄 모르는 일이에요.")
+
+    def _launch_app(self, app: dict) -> None:
+        if app.get("target"):
+            actions.launch(app["target"])
+            self._say(f"{app['name']} 켤게요.")
+            return
+        found = actions.find_app(app["name"], self.settings.get("apps", []))
+        if found:
+            actions.launch(found[1])
+            self._say(f"{app['name']} 켤게요.")
+        else:
+            self._find_and_launch(app["name"])
+
+    def _find_and_launch(self, spoken: str) -> None:
+        """설정에 없는 프로그램: 이 PC 에서 스스로 찾고, 애매하면 물어보고, 맞추면 기억함."""
+        self.ui.show("thinking", user_text=spoken)
+        found = app_finder.resolve(spoken, self.settings)
+        e = found.entry
+        if e and found.sure:
+            actions.launch(e.target)
+            if found.how != "remembered":
+                app_finder.remember(spoken, e)
+            self._say(f"{e.name} 켤게요.")
+        elif e:
+            self.pending = {"type": "app_confirm", "spoken": spoken, "entry": e.to_dict(), "asked": 0}
+            self._say(f"{e.name} 말씀이세요?")
+        else:
+            self.pending = {"type": "steam_store", "query": spoken}
+            self._say(f"이 컴퓨터에서 {spoken}은 못 찾았어요. 스팀 상점에서 찾아볼까요?")
+
+    def _set_reminder(self, due, label, kind) -> None:
+        self.reminders.add(due, label, kind)
+        now = datetime.now()
+        if kind == "timer":
+            self._say(f"{say_duration(due - now)} 타이머 맞췄어요.")
+        elif (due - now).total_seconds() < 3 * 3600 and due.date() == now.date():
+            self._say(f"{say_duration(due - now)} 뒤, {say_time(due, now)}에 알려 드릴게요.")
+        else:
+            self._say(f"{say_time(due, now)}에 알려 드릴게요.")
+
+    # ------------------------------------------------------------ 되묻기 처리
+    def _handle_pending(self, text: str) -> bool:
+        """처리했으면 True. 상관없는 말이면 대기를 풀고 False."""
+        pd = self.pending
+        self.pending = None
+        typ = pd["type"]
+        if typ == "power":
+            if is_yes(text):
+                actions.power(pd["cmd"])
+                msg = {"shutdown": "10초 뒤에 컴퓨터를 끌게요. 취소하려면 '종료 취소'라고 해 주세요.",
+                       "restart": "10초 뒤에 다시 시작할게요.", "sleep": "절전 모드로 들어갈게요."}[pd["cmd"]]
+                self._say(msg)
+                self._end_conversation(silent=True, keep_ui=True)
+                return True
+            if is_no(text) or pd["asked"] >= 1:
+                self._say("취소했어요.")
+                return True
+            pd["asked"] += 1
+            self.pending = pd
+            self._say("'응' 또는 '아니'로 말씀해 주세요.")
+            return True
+        if typ == "app_confirm":
+            e = app_finder.Entry(**pd["entry"])
+            if is_yes(text):
+                actions.launch(e.target)
+                app_finder.remember(pd["spoken"], e)
+                self._say(f"{e.name} 켤게요. 다음부터는 바로 켤게요.")
+                return True
+            if is_no(text) or pd["asked"] >= 1:
+                self._say("알겠어요. 프로그램 이름을 조금 다르게 다시 말씀해 주세요.")
+                return True
+            pd["asked"] += 1
+            self.pending = pd
+            self._say(f"{e.name} 켤까요? '응' 또는 '아니'로 말씀해 주세요.")
+            return True
+        if typ == "steam_store":
+            if is_yes(text):
+                actions.open_url(app_finder.steam_store_url(pd["query"]))
+                self._say("스팀 상점에서 찾아 놨어요.")
+                return True
+            if is_no(text):
+                self._say("알겠어요.")
+                return True
+            return False
+        if typ == "kakao_topic":
+            if is_no(text):
+                self._say("알겠어요, 안 보낼게요.")
+                return True
+            self._draft_kakao(pd["to"], text)
+            return True
+        if typ == "update_apply":
+            if is_yes(text) or _has_word(text, "적용", "해 줘", "해줘", "지금"):
+                self._say("적용할게요. 잠깐 꺼졌다 켜질게요.")
+                time.sleep(2.5)
+                self.request_update_restart()
+            else:
+                self._say("알겠어요. 쉬고 있을 때 알아서 적용할게요.")
+            return True
+        if typ == "mail_confirm":
+            if time.time() > pd["until"]:
+                self._say("시간이 지나서 보내지 않았어요. 메일 창은 그대로 있어요.")
+                return True
+            if is_no(text):
+                self._say("안 보냈어요. 메일 창은 그대로 둘게요.")
+                return True
+            if is_yes(text) or "보내" in normalize(text):
+                if actions.send_mail_in_browser(pd["app"]):
+                    self._say("메일 보냈어요.")
+                else:
+                    self._say("메일 쓰기 창이 앞에 없어서 보내지 않았어요. 그 창을 띄우고 다시 '보내 줘'라고 해 주세요.")
+                    pd["until"] = time.time() + 30
+                    self.pending = pd
+                return True
+            self._say("보내지 않았어요. 메일 창은 그대로 있어요.")
+            return True
+        if typ == "kakao_confirm":
+            if time.time() > pd["until"]:
+                self._say("시간이 지나서 보내지 않았어요.")
+                return True
+            if is_no(text):
+                self._say("안 보냈어요.")
+                return True
+            if is_yes(text) or "보내" in normalize(text):
+                try:
+                    kakao.send(pd["room"], pd["text"])
+                    self._say(f"{pd['room']} 님께 보냈어요.")
+                except kakao.KakaoError as e:
+                    self._say(kakao.MESSAGES.get(e.code, "보내지 못했어요."))
+                except Exception:  # noqa: BLE001
+                    log.exception("카톡 보내기 실패")
+                    self._say("카톡을 보내지 못했어요.")
+                return True
+            if pd.get("asked", 0) >= 1:
+                self._say("보내지 않았어요.")
+                return True
+            pd["asked"] = pd.get("asked", 0) + 1
+            self.pending = pd
+            self._say("'보내 줘' 또는 '취소'로 말씀해 주세요.")
+            return True
+        if typ == "game_choose":
+            for g in pd["games"]:
+                for n in [g["name"]] + g.get("aliases", []):
+                    if normalize(n) and (normalize(n) in normalize(text) or similarity(n, text) > 0.8):
+                        self._launch_app(g)
+                        return True
+            if is_no(text):
+                self._say("알겠어요.")
+                return True
+            self._find_and_launch(text)
+            return True
+        if typ == "reminder_ask":
+            pr = parse_reminder(text)
+            if pr:
+                label = pr.label if pr.label not in ("알림", "") else (parse_reminder(pd["request"] + " 1분 뒤") or pr).label
+                self._set_reminder(pr.due, label if label != "알림" else pr.label, pr.kind)
+                return True
+            if is_no(text):
+                self._say("알겠어요.")
+                return True
+            return False
+        if typ == "propose_learn":
+            if is_yes(text):
+                self._draft_learn(pd["request"])
+                return True
+            if is_no(text):
+                self._say("알겠어요.")
+                return True
+            return False
+        if typ == "learn_confirm":
+            if is_yes(text):
+                learned_store.add(pd["command"])
+                self._say(f"저장했어요. 이제 {learned_store.describe(pd['command'])}라고 하시면 돼요.")
+                return True
+            self._say("저장하지 않았어요.")
+            return True
+        return False
+
+    # ------------------------------------------------------------ Claude
+    def _no_key(self) -> None:
+        self._say("대답할 AI 가 아직 연결돼 있지 않아요. 설정의 대답 AI 탭에서 Gemini 키를 넣거나 Claude Pro 를 켜 주세요.")
+
+    def _chat(self, text: str, follow_up: bool) -> None:
+        if not self.brain.available:
+            self._no_key()
+            return
+        self.ui.show("thinking", user_text=text)
+        if hasattr(self.brain, "chat_stream"):
+            state: dict = {}
+            filler = self.settings.get("filler_phrase", "잠시만요") or None
+            spoken = self.speaker.say_stream(
+                self.brain.chat_stream(text, follow_up, state),
+                on_sentence=lambda so_far: self.ui.show("speaking", user_text=self._by_label(text, state),
+                                                        reply=so_far),
+                filler=filler, filler_after=float(self.settings.get("filler_after_sec", 1.8)))
+            act = state.get("action", "none")
+            if act == "ignore" and not spoken:
+                log.info("나한테 한 말이 아닌 것 같아서 대화를 끝냄: %r", text)
+                self._timing = None
+                self._end_conversation(silent=True)
+                return
+            self._extend()
+        else:
+            res = self.brain.chat(text, follow_up)
+            act = res.get("action", "none")
+            if act == "ignore":
+                log.info("나한테 한 말이 아닌 것 같아서 대화를 끝냄: %r", text)
+                self._end_conversation(silent=True)
+                return
+            self._say(res.get("speech", ""))
+        if act == "end":
+            self._end_conversation()
+        elif act == "propose_learn":
+            self.pending = {"type": "propose_learn", "request": text}
+
+    @staticmethod
+    def _by_label(text: str, state: dict) -> str:
+        """Claude 가 아닌 AI 가 대답하면 노치의 질문 줄 끝에 작게 표시."""
+        by = state.get("by")
+        return f"{text}  · {by} 답변" if by and by != "Claude" else text
+
+    def _draft_learn(self, request: str) -> None:
+        if not self.brain.available:
+            self._no_key()
+            return
+        self.ui.show("thinking", user_text=request)
+        draft = self.brain.draft_command(request)
+        if not draft:
+            self._say("명령을 만들지 못했어요. 조금 다르게 말씀해 주시겠어요?")
+            return
+        if not draft.get("feasible"):
+            self._say(draft.get("confirm_speech") or "그건 명령으로 만들기 어려워요.")
+            return
+        self.pending = {"type": "learn_confirm", "command": draft}
+        self._say(draft.get("confirm_speech") or "이렇게 저장할까요?")
+
+    # ------------------------------------------------------------ 말하기/대화 상태
+    @staticmethod
+    def _plain_text(topic: str) -> str:
+        """Claude 없이 쓸 때: '오늘 늦는다고' -> '오늘 늦는다'."""
+        t = re.sub(r"(다|라)고$", r"\1", topic.strip())
+        t = re.sub(r"(이)?라고$", "", t).strip()
+        return t
+
+    def _draft(self, kind: str, to: str | None, topic: str) -> dict:
+        draft = None
+        if topic and self.brain.available and hasattr(self.brain, "draft_message"):
+            self.ui.show("thinking", reply="글 쓰는 중")
+            draft = self.brain.draft_message(kind, to, topic)
+        if not draft or not draft.get("body"):
+            draft = {"subject": topic[:30], "body": self._plain_text(topic)}
+        return draft
+
+    def _draft_kakao(self, to: str, topic: str) -> None:
+        room = kakao.resolve_room(to, self.settings.get("kakao_names"))
+        body = self._draft("kakao", to, topic)["body"]
+        if not body:
+            self._say("보낼 내용을 같이 말씀해 주세요.")
+            return
+        sec = float(self.settings.get("kakao_confirm_sec", 40))
+        self.pending = {"type": "kakao_confirm", "room": room, "text": body, "until": time.time() + sec}
+        self._say(f"{room} 님께 이렇게 보낼게요. {body} 보낼까요?",
+                  display=f"카톡 → {room}\n“{body}”\n'보내 줘' 하면 보내요")
+
+    def _compose_mail(self, to: str | None, topic: str) -> None:
+        addr = actions.lookup_contact(to, self.settings.get("contacts")) if to else None
+        d = self._draft("mail", to, topic)
+        actions.compose_mail(addr or "", d["subject"] or (topic[:30] if topic else ""), d["body"],
+                             self.settings.get("mail_app", "gmail"))
+        app = self.settings.get("mail_app", "gmail")
+        if to and addr and app in ("gmail", "outlook") and d["body"]:
+            sec = float(self.settings.get("mail_confirm_sec", 60))
+            self.pending = {"type": "mail_confirm", "app": app, "until": time.time() + sec}
+            self._say(f"{to} 님께 보낼 메일이에요. 제목은 {d['subject']}. {d['body']} 보낼까요?",
+                      display=f"메일 → {to} ({addr})\n제목: {d['subject']}\n'보내 줘' 하면 보내요")
+        elif to and addr:
+            self._say(f"{to} 님께 보낼 메일을 써 뒀어요. 확인하고 보내기만 누르세요.",
+                      display=f"메일 → {to} ({addr})\n확인하고 보내기만 누르세요")
+        elif to:
+            self._say(f"메일을 써 뒀어요. {to} 님 주소가 주소록에 없어서 받는 사람 칸은 비워 뒀어요.")
+        else:
+            self._say("메일을 써 뒀어요. 받는 사람 칸은 비워 뒀어요.")
+
+    def is_idle(self, quiet_sec: float = 60) -> bool:
+        """대화 중이 아니고, 말하는 중도 아니고, 한동안 아무 말도 없었는지."""
+        if self.awake or self.pending or self.speaker.speaking.is_set() or not self._q.empty():
+            return False
+        last = getattr(self.listener, "last_voice", 0) if self.listener else 0
+        return time.time() - max(last, self._last_activity) > quiet_sec
+
+    def _say(self, text: str, keep_ui: str | None = None, display: str | None = None) -> None:
+        if not text:
+            return
+        self.ui.show(keep_ui or "speaking", reply=display or text)
+        self.speaker.say(text)
+        self._extend()
+
+    def _extend(self) -> None:
+        self._last_activity = time.time()
+        self.awake_until = time.time() + float(self.settings.get("conversation_timeout_sec", 25))
+
+    def _end_conversation(self, silent: bool = False, keep_ui: bool = False) -> None:
+        self.awake_until = 0
+        self.pending = None
+        self.brain.reset()
+        if not keep_ui:
+            self.ui.hide()
+
+    def _watch_timeout(self) -> None:
+        while not self._stop.is_set():
+            time.sleep(0.5)
+            if self.awake_until and time.time() > self.awake_until:
+                busy = self.speaker.speaking.is_set() or not self._q.empty()
+                talking = self.listener and (time.time() - self.listener.last_voice) < 2
+                if busy or talking:
+                    self._extend()
+                    continue
+                log.info("조용해서 대화 종료")
+                self._end_conversation()
+            if self.listener:
+                self.ui.set_level(self.listener.level)
+
+    # ------------------------------------------------------------ 알림 울림
+    def _on_reminder(self, item: dict, late: bool = False) -> None:
+        name = self.settings.get("user_name", "")
+        who = f"{name}님, " if name else ""
+        if item["kind"] == "timer":
+            msg = f"{who}{item['label'] if item['label'] != '타이머' else ''} 타이머가 끝났어요.".replace("  ", " ")
+        elif late:
+            msg = f"{who}컴퓨터가 꺼져 있는 동안 지나간 알림이 있어요. {item['label']}."
+        else:
+            msg = f"{who}알림이에요. {item['label']}."
+        self.ui.show("alert", reply=msg)
+        self.speaker.say(msg)
+        time.sleep(1.5)
+        if not self.awake:
+            self.ui.hide()

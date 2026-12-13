@@ -1,0 +1,496 @@
+"""Claude 와 대화하기 (정해진 명령이 아닌 말은 모두 여기로).
+
+API 키는 설정 창에 넣습니다. Claude API 는 사용한 만큼 요금이 나갑니다.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+from datetime import datetime
+
+import fallback_ai as fb
+
+log = logging.getLogger("brain")
+
+ACTION_TYPES = ["open_url", "open_app", "open_path", "hotkey", "type_text", "media", "volume",
+                "say", "wait", "youtube", "search"]
+
+CHAT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "speech": {"type": "string", "description": "소리 내어 읽을 한국어 대답"},
+        "action": {"type": "string", "enum": ["none", "end", "ignore", "propose_learn"]},
+    },
+    "required": ["speech", "action"],
+    "additionalProperties": False,
+}
+
+LEARN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "feasible": {"type": "boolean"},
+        "name": {"type": "string"},
+        "triggers": {"type": "array", "items": {"type": "string"}},
+        "actions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"type": {"type": "string", "enum": ACTION_TYPES}, "value": {"type": "string"}},
+                "required": ["type", "value"],
+                "additionalProperties": False,
+            },
+        },
+        "confirm_speech": {"type": "string"},
+    },
+    "required": ["feasible", "name", "triggers", "actions", "confirm_speech"],
+    "additionalProperties": False,
+}
+
+
+def _system(user_name: str, builtin: str) -> str:
+    user_name = user_name or "사용자"
+    return f"""너는 '클로드'라는 이름의 음성 비서야. {user_name}님의 윈도우 컴퓨터에서 실행되고, 네 대답은 스피커로 읽혀.
+
+대답 규칙
+- 항상 정중한 존댓말 한국어로, 핵심만 1~3문장. 목록·마크다운·이모지·괄호 설명 없이 말하듯이.
+- 숫자와 단위는 읽기 쉽게 쓴다 (예: 3시 30분, 2만 원).
+- 모르는 것은 모른다고 말한다. 지어내지 않는다.
+
+이 프로그램이 이미 할 수 있는 일: {builtin}
+
+action 값
+- none: 평범한 대답.
+- end: {user_name}님이 대화를 끝내려는 말("됐어", "고마워 이제 끝" 등)일 때. speech 는 짧은 인사.
+- ignore: 대화 이어듣기 중인데 그 말이 너에게 한 말이 아닌 것 같을 때(옆 사람과 대화, 통화, 혼잣말). speech 는 빈 문자열.
+- propose_learn: 컴퓨터에서 무언가를 해 달라는 부탁인데 위 목록으로 안 되고, 웹 주소 열기·프로그램 켜기·단축키·글자 입력·미디어/볼륨 조작을 조합하면 될 것 같을 때. speech 에서 "이걸 새 명령으로 배워 둘까요?"라고 묻는다.
+위험하거나 되돌리기 어려운 일(파일 삭제, 결제, 메시지 보내기 등)은 propose_learn 하지 말고 직접 해 달라고 안내한다."""
+
+
+STREAM_RULES = """
+
+말하는 방식 (중요)
+- 대답 맨 앞에 아래 표시 중 하나를 쓰고 한 칸 띄운 뒤 바로 대답을 이어 쓴다.
+  @none 평범한 대답 / @end 대화를 끝내려는 말 / @ignore 나한테 한 말이 아님(그 뒤엔 아무것도 쓰지 않음) / @learn 새 명령으로 배워 둘지 묻기
+- @learn 은 컴퓨터에서 무언가를 해 달라는 부탁인데 위 목록으로 안 되고, 웹 주소 열기·프로그램 켜기·단축키·글자 입력·미디어/볼륨 조작을 조합하면 될 것 같을 때만 쓰고, "이걸 새 명령으로 배워 둘까요?"라고 묻는다. 파일 삭제·결제·메시지 보내기처럼 위험한 일은 @learn 하지 말고 직접 해 달라고 안내한다.
+- 첫 문장은 짧게 써서 바로 읽기 시작할 수 있게 한다. 검색이 필요하면 검색부터 하고 대답한다."""
+
+TAG_RE = re.compile(r"^\s*@(none|end|ignore|learn)\b\s*", re.I)
+SENT_END = re.compile(r"(.+?[.!?。…~])(\s+|$)", re.S)
+
+
+def split_sentences(buf: str, final: bool = False) -> tuple[list[str], str]:
+    """'안녕하세요. 오늘은' -> (['안녕하세요.'], '오늘은')"""
+    out = []
+    while True:
+        m = SENT_END.match(buf)
+        if not m or (not m.group(2) and not final):
+            break
+        out.append(m.group(1).strip())
+        buf = buf[m.end():]
+    if final and buf.strip():
+        out.append(buf.strip())
+        buf = ""
+    # 쉼표에서라도 끊어서 첫 소리를 빨리 냄 (너무 긴 첫 문장)
+    if not out and len(buf) > 40 and "," in buf[10:]:
+        i = buf.index(",", 10) + 1
+        out.append(buf[:i].strip())
+        buf = buf[i:]
+    return out, buf
+
+
+def _tagged_sentences(pieces, state: dict):
+    """글자 조각 -> 문장. 맨 앞 '@none/@end/@ignore/@learn' 표시는 떼어서 state["action"] 에 넣음."""
+    buf, tag_done = "", False
+    for delta in pieces:
+        buf += delta
+        if not tag_done:
+            if len(buf) < 8 and buf.strip().startswith("@") and " " not in buf.strip():
+                continue
+            m = TAG_RE.match(buf)
+            if m:
+                state["action"] = {"learn": "propose_learn"}.get(m.group(1).lower(), m.group(1).lower())
+                buf = buf[m.end():]
+            tag_done = True
+            if state["action"] == "ignore":
+                return
+        sents, buf = split_sentences(buf)
+        yield from sents
+    if state["action"] != "ignore":
+        sents, _ = split_sentences(buf, final=True)
+        yield from sents
+
+
+class Brain:
+    def __init__(self, settings: dict, builtin_desc: str):
+        self.settings = settings
+        self.builtin = builtin_desc
+        self.history: list = []
+        self._client = None
+        self.web_search_ok = True
+        self.gate = fb.ClaudeGate()     # 잔액 부족 등으로 실패하면 한동안 바로 다른 AI 로
+        self.last_by = "Claude"         # 마지막으로 대답한 AI (노치 표시용)
+
+    # ------------------------------------------------------------
+    @property
+    def available(self) -> bool:
+        """Claude 든 다른 AI 든 대답할 수 있는 게 하나라도 있으면 True."""
+        return bool(self.settings.get("anthropic_api_key")) or fb.any_available(self.settings)
+
+    def claude_ok(self) -> bool:
+        return bool(self.settings.get("anthropic_api_key")) and self.gate.usable()
+
+    def client(self):
+        if self._client is None:
+            import anthropic
+            has_backup = fb.any_available(self.settings)
+            # 다른 AI 가 준비돼 있으면 Claude 실패를 빨리 판단하고(재시도 없음) 바로 넘어감
+            self._client = anthropic.Anthropic(
+                api_key=self.settings["anthropic_api_key"],
+                timeout=anthropic.Timeout(60.0, connect=3.0, read=20.0),
+                max_retries=0 if has_backup else 2)
+        return self._client
+
+    def reset(self) -> None:
+        self.history = []
+
+    def warm(self) -> None:
+        """호출어가 들리는 순간 미리 Claude 서버와 연결을 열어 둠 (첫 대답이 빨라짐)."""
+        if not self.claude_ok():
+            return
+
+        def run():
+            try:
+                self.client().models.retrieve(self.settings.get("claude_model", "claude-opus-5-5"))
+            except Exception as e:  # noqa: BLE001
+                log.debug("예열 실패: %s", e)
+        threading.Thread(target=run, daemon=True, name="claude-warm").start()
+
+    def _common(self, max_tokens: int) -> dict:
+        kw = dict(
+            model=self.settings.get("claude_model", "claude-opus-5-5"),
+            max_tokens=max_tokens,
+            # 안전 검사로 거절되면 서버가 다른 모델로 자동으로 다시 시도
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+        )
+        if self.settings.get("claude_fast") and kw["model"] == "claude-opus-5-5":
+            kw["speed"] = "fast"  # 빠른 모드: 요금 2배
+        return kw
+
+    def _request(self, messages, system, schema, tools=None, max_tokens=2048):
+        kwargs = dict(self._common(max_tokens), system=system, messages=messages,
+                      output_config={"effort": self.settings.get("claude_effort", "low"),
+                                     "format": {"type": "json_schema", "schema": schema}})
+        if tools:
+            kwargs["tools"] = tools
+        return self.client().beta.messages.create(**kwargs)
+
+    @staticmethod
+    def _json_from(resp) -> dict | None:
+        texts = [b.text for b in resp.content if getattr(b, "type", "") == "text"]
+        for t in reversed(texts):
+            try:
+                return json.loads(t)
+            except (json.JSONDecodeError, TypeError):
+                continue
+        return None
+
+    # ------------------------------------------------------------
+    def chat(self, text: str, follow_up: bool) -> dict:
+        """돌려주는 값: {"speech": str, "action": str}"""
+        import anthropic
+
+        now = datetime.now()
+        wd = "월화수목금토일"[now.weekday()]
+        note = f"[{now:%Y-%m-%d} {wd}요일 {now:%H:%M}] " + ("(대화 이어듣기 중, 호출어 없이 들은 말) " if follow_up else "")
+        if len(self.history) > 40:  # 너무 길어지면 새 대화로
+            self.history = []
+        messages = self.history + [{"role": "user", "content": note + text}]
+        system = _system(self.settings.get("user_name", ""), self.builtin)
+        tools = None
+        if self.web_search_ok and self.settings.get("claude_web_search", True):
+            tools = [{"type": "web_search_20260318", "name": "web_search", "max_uses": 2,
+                      "user_location": {"type": "approximate", "country": "KR", "timezone": "Asia/Seoul"}}]
+        try:
+            try:
+                resp = self._request(messages, system, CHAT_SCHEMA, tools)
+            except anthropic.BadRequestError as e:
+                if not tools:
+                    raise
+                log.warning("웹 검색 없이 다시 시도: %s", e)
+                self.web_search_ok = False
+                resp = self._request(messages, system, CHAT_SCHEMA)
+        except anthropic.AuthenticationError:
+            return {"speech": "API 키가 맞지 않아요. 설정에서 키를 확인해 주세요.", "action": "none"}
+        except anthropic.RateLimitError:
+            return {"speech": "지금 요청이 많아서 잠시 뒤에 다시 물어봐 주세요.", "action": "none"}
+        except anthropic.APIConnectionError:
+            return {"speech": "인터넷 연결이 안 돼서 대답할 수 없어요.", "action": "none"}
+        except anthropic.APIStatusError as e:
+            log.exception("Claude 오류")
+            return {"speech": f"Claude 쪽에서 오류가 났어요. 코드 {e.status_code}예요.", "action": "none"}
+
+        if resp.stop_reason == "refusal":
+            return {"speech": "그 부탁은 도와드리기 어려워요.", "action": "none"}
+        data = self._json_from(resp)
+        if not data:
+            return {"speech": "죄송해요, 대답을 만들지 못했어요.", "action": "none"}
+        if data.get("action") != "ignore":
+            # 대화 기록은 받은 그대로 이어 붙여야 합니다
+            self.history = messages + [{"role": "assistant", "content": resp.content}]
+        return data
+
+    def _note(self, follow_up: bool) -> str:
+        now = datetime.now()
+        wd = "월화수목금토일"[now.weekday()]
+        return f"[{now:%Y-%m-%d} {wd}요일 {now:%H:%M}] " + ("(대화 이어듣기 중, 호출어 없이 들은 말) " if follow_up else "")
+
+    def _tools(self):
+        if self.web_search_ok and self.settings.get("claude_web_search", True):
+            return [{"type": "web_search_20260318", "name": "web_search", "max_uses": 2,
+                     "user_location": {"type": "approximate", "country": "KR", "timezone": "Asia/Seoul"}}]
+        return None
+
+    def routes(self) -> list[str]:
+        """지금 대답에 쓸 길들 (설정 순서, 준비 안 됐거나 쉬는 중인 길은 뺌)."""
+        out = []
+        for name in fb.route_names(self.settings):
+            if name == "claude_api":
+                if self.claude_ok():
+                    out.append(name)
+            elif fb.ready(name, self.settings):
+                out.append(name)
+        return out[: fb.max_tries(self.settings)]
+
+    def chat_stream(self, text: str, follow_up: bool, state: dict):
+        """문장이 완성되는 대로 하나씩 내놓습니다. 끝나면 state["action"] 에 none/end/ignore/learn,
+        state["by"] 에 대답한 AI 이름 (Claude / Gemini / Claude Pro / GPT / Grok).
+
+        정해진 명령이 아닌 질문에만 씁니다. 대답 전체를 기다리지 않고 첫 문장부터 바로 읽기 시작합니다.
+        설정 순서대로 쓰고, 잔액 부족·로그인 안 됨·한도·오류로 막히면 말하기 전에 다음 길로 넘어갑니다.
+        """
+        state["action"] = "none"
+        state["by"] = "Claude"
+        if len(self.history) > 40:
+            self.history = []
+        user_msg = self._note(follow_up) + text
+        said: list[str] = []
+        routes = self.routes()
+        if not routes:
+            yield self._nothing_speech()
+            return
+        last_err: Exception | None = None
+        last_name = ""
+        for name in routes:
+            state["action"] = "none"
+            try:
+                if name == "claude_api":
+                    state["by"] = "Claude"
+                    gen = self._claude_stream(user_msg, state)
+                else:
+                    prov = fb.get_provider(name, self.settings)
+                    state["by"] = prov.label
+                    gen = self._other_stream(prov, user_msg, state)
+                for sent in gen:
+                    said.append(sent)
+                    yield sent
+            except Exception as e:  # noqa: BLE001
+                if said:  # 이미 말하기 시작했으면 다른 AI 로 바꾸지 않음 (말이 겹침)
+                    log.exception("%s 대답 도중 끊김", state["by"])
+                    yield "연결이 끊겨서 여기까지만 말씀드릴게요."
+                    return
+                if name == "claude_api":
+                    why = fb.classify_claude_error(e)
+                    if why and why[1]:
+                        self.gate.fail(*why)
+                log.warning("%s 실패, 다음 길로 (%s)", state["by"], e)
+                last_err, last_name = e, name
+                continue
+            if name == "claude_api":
+                self.gate.ok()
+            else:
+                fb.GATES.ok(name)
+            self.last_by = state["by"]
+            return
+        state["by"] = "Claude"
+        if last_name == "claude_api" and len(routes) == 1:
+            yield self._claude_error_speech(last_err)
+        else:
+            yield "지금은 어느 AI 도 대답할 수 없어요. 잠시 뒤에 다시 물어봐 주세요."
+
+    def _nothing_speech(self) -> str:
+        if not (self.settings.get("anthropic_api_key") or fb.any_available(self.settings)):
+            return "대답할 AI 가 아직 연결돼 있지 않아요. 설정의 대답 AI 탭에서 연결해 주세요."
+        if self.settings.get("anthropic_api_key") and not fb.any_available(self.settings):
+            return self._gate_speech()
+        return "대답할 AI 가 잠시 쉬는 중이에요. 조금 뒤에 다시 물어봐 주세요."
+
+    def _claude_stream(self, user_msg: str, state: dict):
+        import anthropic
+
+        messages = self.history + [{"role": "user", "content": user_msg}]
+        system = _system(self.settings.get("user_name", ""), self.builtin).split("\naction 값")[0] + STREAM_RULES
+        tools = self._tools()
+
+        def open_stream(with_tools):
+            kw = dict(self._common(1500), system=system, messages=messages,
+                      output_config={"effort": self.settings.get("claude_effort", "low")})
+            if with_tools:
+                kw["tools"] = with_tools
+            return self.client().beta.messages.stream(**kw)
+
+        try:
+            stream = open_stream(tools).__enter__()
+        except anthropic.BadRequestError as e:
+            if not tools or fb.classify_claude_error(e):
+                raise
+            log.warning("웹 검색 없이 다시 시도: %s", e)
+            self.web_search_ok = False
+            stream = open_stream(None).__enter__()
+        try:
+            yield from _tagged_sentences(stream.text_stream, state)
+            if state["action"] != "ignore":
+                final = stream.get_final_message()
+                if final.stop_reason == "refusal":
+                    yield "그 부탁은 도와드리기 어려워요."
+                    return
+                self.history = messages + [{"role": "assistant", "content": final.content}]
+        finally:
+            stream.__exit__(None, None, None)
+
+    def _other_stream(self, prov, user_msg: str, state: dict):
+        """Claude API 가 아닌 길(Gemini, Claude Pro, GPT, Grok)로 대답."""
+        rules = STREAM_RULES
+        if not (prov.kind == "cli" and self.settings.get("claude_pro_web_search", True)):
+            rules = rules.replace("검색이 필요하면 검색부터 하고 대답한다.",
+                                  "인터넷 검색은 할 수 없으니 최신 소식·날씨·시세는 모른다고 짧게 말한다.")
+        system = _system(self.settings.get("user_name", ""), self.builtin).split("\naction 값")[0] + rules
+        plain = []
+        for m in self.history[-12:]:  # 이전 대화는 글자만 넘김
+            c = m.get("content")
+            if not isinstance(c, str):
+                c = " ".join(getattr(b, "text", "") or (b.get("text", "") if isinstance(b, dict) else "")
+                             for b in (c or []))
+            if c.strip():
+                plain.append({"role": m["role"], "content": c})
+        while plain and plain[0]["role"] != "user":
+            plain.pop(0)
+        messages = plain + [{"role": "user", "content": user_msg}]
+        said = []
+        for sent in _tagged_sentences(fb.stream_chat(prov, system, messages, settings=self.settings), state):
+            said.append(sent)
+            yield sent
+        if state["action"] != "ignore" and said:
+            # 대화 기록에 글자로 이어 붙여 둠 (다음에 다른 AI 가 대답해도 흐름이 이어짐)
+            self.history = self.history + [{"role": "user", "content": user_msg},
+                                           {"role": "assistant", "content": " ".join(said)}]
+
+    def _gate_speech(self) -> str:
+        return {"credit": "Claude API 잔액이 부족해요. 설정의 대답 AI 탭에서 Gemini 나 Claude Pro 를 연결해 주세요.",
+                "auth": "Claude API 키가 맞지 않아요. 설정에서 키를 확인해 주세요.",
+                "rate_limit": "지금 요청이 많아서 잠시 뒤에 다시 물어봐 주세요."}.get(
+            self.gate.reason, "Claude 가 잠시 대답할 수 없어요. 조금 뒤에 다시 물어봐 주세요.")
+
+    @staticmethod
+    def _claude_error_speech(e: Exception) -> str:
+        import anthropic
+        if isinstance(e, anthropic.AuthenticationError):
+            return "API 키가 맞지 않아요. 설정에서 키를 확인해 주세요."
+        if isinstance(e, anthropic.RateLimitError):
+            return "지금 요청이 많아서 잠시 뒤에 다시 물어봐 주세요."
+        if isinstance(e, anthropic.APIConnectionError):
+            return "인터넷 연결이 안 돼서 대답할 수 없어요."
+        if isinstance(e, anthropic.APIStatusError):
+            if e.status_code in (400, 402) and "credit" in str(e).lower():
+                return "Claude API 잔액이 부족해요. 설정의 대답 AI 탭에서 Gemini 나 Claude Pro 를 연결해 주세요."
+            return f"Claude 쪽에서 오류가 났어요. 코드 {e.status_code}예요."
+        return "죄송해요, 대답을 만들지 못했어요."
+
+    def draft_message(self, kind: str, to: str | None, topic: str) -> dict | None:
+        """카톡/메일 초안. {'subject': ..., 'body': ...}. 실패하면 None (그때는 말한 내용 그대로 씀)."""
+        import anthropic
+
+        me = self.settings.get("user_name", "") or "나"
+        who = f"{to}" if to else "받는 사람"
+        if kind == "kakao":
+            style = ("카카오톡 메시지. 보내는 사람이 직접 쓴 것처럼 1인칭, 1~2문장, 자연스러운 구어체. "
+                     "받는 사람이 가족·친구로 보이면 반말, 직함(부장, 팀장, 님 등)이면 존댓말. 이모지·인사말·서명 없이. "
+                     "subject 는 빈 문자열.")
+        else:
+            style = (f"업무 메일. 보내는 사람 {me} 이(가) 직접 쓴 것처럼 1인칭 존댓말. 첫 줄 '{who}님, 안녕하세요.' 로 시작, "
+                     f"요점을 첫 문장에, 2~5문장, 마지막 줄에 '{me} 드림'. subject 는 15자 안팎의 제목.")
+        system = (f"너는 음성 비서다. 사용자가 말한 요지로 {style} 사용자가 말하지 않은 약속·사실·숫자·날짜는 지어내지 마라. "
+                  "요지가 비어 있으면 body 도 빈 문자열.")
+        schema = {"type": "object", "properties": {"subject": {"type": "string"}, "body": {"type": "string"}},
+                  "required": ["subject", "body"], "additionalProperties": False}
+        user = f"받는 사람: {who}\n요지: {topic}"
+        data = None
+        if self.claude_ok():
+            try:
+                resp = self._request([{"role": "user", "content": user}], system, schema, max_tokens=1024)
+                if resp.stop_reason == "refusal":
+                    return None
+                data = self._json_from(resp)
+                self.last_by = "Claude"
+            except anthropic.APIError as e:
+                why = fb.classify_claude_error(e)
+                if not why:
+                    log.exception("초안 만들기 실패")
+                    return None
+                if why[1]:
+                    self.gate.fail(*why)
+        if data is None:
+            data, by = fb.complete_json(self.settings, system + ' 출력 형식: {"subject": "...", "body": "..."}', user)
+            if by:
+                self.last_by = by
+        if not data or not isinstance(data.get("body"), str):
+            return None
+        return {"subject": str(data.get("subject", "")).strip(), "body": data["body"].strip()}
+
+    def draft_command(self, request: str) -> dict | None:
+        """'앞으로 작업 모드라고 하면 크롬이랑 카톡 켜줘' -> 새 명령 초안."""
+        import anthropic
+
+        system = f"""너는 음성 비서가 새 음성 명령을 배우도록 돕는다. 사용자의 부탁을 아래 동작 종류만 써서 순서대로 바꿔라.
+- open_url: 웹 주소 (https:// 로 시작)
+- open_app: 프로그램 이름 (예: 크롬, 카카오톡, 포토샵) 또는 exe 경로
+- open_path: 폴더나 파일 경로
+- hotkey: 단축키, '+'로 연결 (예: ctrl+shift+t, win+d, alt+tab)
+- type_text: 입력할 글자
+- media: play_pause / next / prev / stop 중 하나
+- volume: up / down / mute / set:숫자
+- say: 소리 내어 말할 문장
+- wait: 기다릴 초 (숫자)
+- youtube: 유튜브 검색어 (빈 문자열이면 유튜브 첫 화면)
+- search: 구글 검색어
+triggers 는 사용자가 이 명령을 부를 짧은 말 1~4개 (호출어 '클로드'는 빼고).
+파일 삭제, 결제, 메시지 전송처럼 위험하거나 이 동작들로 안 되는 일이면 feasible=false 로 하고 confirm_speech 에 이유를 짧게.
+feasible=true 면 confirm_speech 는 "'작업 모드'라고 하시면 크롬과 카카오톡을 켤게요. 이렇게 저장할까요?" 처럼 존댓말로 한두 문장."""
+        data = None
+        if self.claude_ok():
+            try:
+                resp = self._request([{"role": "user", "content": request}], system, LEARN_SCHEMA, max_tokens=4096)
+                if resp.stop_reason == "refusal":
+                    return None
+                data = self._json_from(resp)
+            except anthropic.APIError as e:
+                why = fb.classify_claude_error(e)
+                if not why:
+                    log.exception("명령 만들기 실패")
+                    return None
+                if why[1]:
+                    self.gate.fail(*why)
+        if data is None:
+            data, _ = fb.complete_json(
+                self.settings, system + '\n출력 형식: {"feasible": true, "name": "", "triggers": [], '
+                '"actions": [{"type": "", "value": ""}], "confirm_speech": ""}', request, max_tokens=1500)
+        if not data:
+            return None
+        # 허용된 동작만 남김
+        data["actions"] = [a for a in data.get("actions", []) if a.get("type") in ACTION_TYPES]
+        data["triggers"] = [t.strip() for t in data.get("triggers", []) if t.strip()][:4]
+        if data.get("feasible") and (not data["actions"] or not data["triggers"]):
+            data["feasible"] = False
+        return data

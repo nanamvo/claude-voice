@@ -1,0 +1,10 @@
+# 클로드 음성비서 필요 패키지 (install.bat 이 자동 설치)
+sounddevice>=0.4.6
+numpy>=1.26
+vosk>=0.3.45
+faster-whisper>=1.0.3
+edge-tts>=6.1.10
+anthropic>=0.70
+pystray>=0.19.5
+pillow>=10.0
+cryptography>=42  # 자동 업데이트 서명 확인

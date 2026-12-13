@@ -1,0 +1,197 @@
+"""말하기. 기본은 edge-tts(마이크로소프트 무료 한국어 목소리, 인터넷 필요).
+인터넷이 안 되면 윈도우 기본 음성(SAPI)으로 대신 말합니다. '띡' 소리는 쓰지 않습니다.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from config import data_dir
+
+log = logging.getLogger("tts")
+IS_WIN = sys.platform == "win32"
+
+
+class Speaker:
+    def __init__(self, voice: str = "ko-KR-SunHiNeural", rate: str = "+10%", volume: float = 0.6):
+        self.voice = voice
+        self.rate = rate
+        self.volume = max(0.05, min(1.0, float(volume)))  # 0~1, 윈도우 전체 볼륨과 따로
+        self.on_start = None  # 첫 소리가 나는 순간 불림 (반응 시간 재기용)
+        self.cache = data_dir() / "tts_cache"
+        self.cache.mkdir(exist_ok=True)
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self.speaking = threading.Event()
+        self.last_spoke_end = 0.0
+
+    # ------------------------------------------------------------ 합성
+    def _cache_file(self, text: str) -> Path:
+        h = hashlib.sha1(f"{self.voice}|{self.rate}|{text}".encode("utf-8")).hexdigest()[:16]
+        return self.cache / f"{h}.mp3"
+
+    def _synth(self, text: str) -> Path | None:
+        path = self._cache_file(text)
+        if path.exists() and path.stat().st_size > 0:
+            return path
+        try:
+            import edge_tts
+
+            async def run():
+                await edge_tts.Communicate(text, self.voice, rate=self.rate).save(str(path))
+
+            asyncio.run(run())
+            if path.exists() and path.stat().st_size > 0:
+                self._trim_cache()
+                return path
+        except Exception as e:  # 인터넷 끊김 등
+            log.warning("edge-tts 실패, 윈도우 음성으로 대신합니다: %s", e)
+        return None
+
+    def _trim_cache(self, keep: int = 300) -> None:
+        files = sorted(self.cache.glob("*.mp3"), key=lambda p: p.stat().st_mtime)
+        for p in files[:-keep]:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+    # ------------------------------------------------------------ 재생
+    def _play_mp3(self, path: Path) -> None:
+        if not IS_WIN:
+            return
+        import ctypes
+        mci = ctypes.windll.winmm.mciSendStringW
+        buf = ctypes.create_unicode_buffer(64)
+        alias = f"tts{int(time.time() * 1000) % 100000}"
+        mci(f'open "{path}" type mpegvideo alias {alias}', None, 0, None)
+        mci(f"setaudio {alias} volume to {int(self.volume * 1000)}", None, 0, None)
+        mci(f"play {alias}", None, 0, None)
+        if self.on_start:
+            try:
+                self.on_start()
+            except Exception:
+                pass
+        try:
+            while not self._stop.is_set():
+                mci(f"status {alias} mode", buf, 64, None)
+                if buf.value in ("stopped", ""):
+                    break
+                time.sleep(0.05)
+        finally:
+            mci(f"stop {alias}", None, 0, None)
+            mci(f"close {alias}", None, 0, None)
+
+    def _sapi(self, text: str) -> None:
+        if not IS_WIN:
+            return
+        safe = text.replace("'", "''")
+        ps = ("Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+              "$v=$s.GetInstalledVoices()|?{$_.VoiceInfo.Culture.Name -eq 'ko-KR'}|select -First 1; "
+              f"if($v){{$s.SelectVoice($v.VoiceInfo.Name)}}; $s.Volume={int(self.volume * 100)}; $s.Speak('" + safe + "')")
+        proc = subprocess.Popen(["powershell", "-NoProfile", "-Command", ps], creationflags=0x08000000)
+        while proc.poll() is None:
+            if self._stop.is_set():
+                proc.kill()
+                break
+            time.sleep(0.05)
+
+    # ------------------------------------------------------------ 바깥에서 쓰는 것
+    def say(self, text: str) -> None:
+        """말이 끝날 때까지 기다립니다. stop() 으로 중간에 끊을 수 있습니다."""
+        text = (text or "").strip()
+        if not text:
+            return
+        with self._lock:
+            self._stop.clear()
+            self.speaking.set()
+            try:
+                log.info("말하기: %s", text)
+                path = self._synth(text)
+                if path:
+                    self._play_mp3(path)
+                else:
+                    self._sapi(text)
+            finally:
+                self.speaking.clear()
+                self.last_spoke_end = time.time()
+
+    def say_stream(self, sentences, on_sentence=None, filler: str | None = None,
+                   filler_after: float = 1.6) -> str:
+        """문장이 하나씩 들어오는 대로 바로 말합니다 (Claude 대답을 끝까지 기다리지 않음).
+
+        sentences: 문장을 하나씩 내놓는 반복자. 다음 문장은 지금 문장을 말하는 동안 미리 만들어 둡니다.
+        filler: 첫 문장이 filler_after 초 안에 안 오면 먼저 할 짧은 말 (예: '잠깐만요').
+        돌려주는 값: 실제로 말한 전체 문장.
+        """
+        import queue as _q
+        ready: _q.Queue = _q.Queue()
+        DONE = object()
+
+        def produce():
+            try:
+                for sent in sentences:
+                    sent = (sent or "").strip()
+                    if not sent:
+                        continue
+                    if self._stop.is_set():
+                        break
+                    ready.put((sent, self._synth(sent)))
+            except Exception:
+                log.exception("문장 받기 실패")
+            finally:
+                ready.put(DONE)
+
+        threading.Thread(target=produce, daemon=True, name="tts-produce").start()
+        spoken: list[str] = []
+        with self._lock:
+            self._stop.clear()
+            self.speaking.set()
+            try:
+                first = True
+                while not self._stop.is_set():
+                    try:
+                        item = ready.get(timeout=filler_after if (first and filler) else 30)
+                    except _q.Empty:
+                        if first and filler:
+                            first = False
+                            fp = self._synth(filler)
+                            if fp:
+                                self._play_mp3(fp)
+                            continue
+                        break
+                    if item is DONE:
+                        break
+                    first = False
+                    sent, path = item
+                    spoken.append(sent)
+                    if on_sentence:
+                        on_sentence(" ".join(spoken))
+                    log.info("말하기: %s", sent)
+                    if path:
+                        self._play_mp3(path)
+                    else:
+                        self._sapi(sent)
+            finally:
+                self.speaking.clear()
+                self.last_spoke_end = time.time()
+        return " ".join(spoken)
+
+    def say_async(self, text: str) -> threading.Thread:
+        th = threading.Thread(target=self.say, args=(text,), daemon=True)
+        th.start()
+        return th
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def warm(self, phrases: list[str]) -> None:
+        """자주 쓰는 짧은 대답을 미리 만들어 두면 반응이 빨라집니다."""
+        for p in phrases:
+            self._synth(p)

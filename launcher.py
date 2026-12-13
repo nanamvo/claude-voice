@@ -1,0 +1,190 @@
+"""클로드 음성비서 시작기.
+
+바로가기와 자동 시작은 이 파일을 켭니다. 하는 일
+1. app/main.py 를 켜고 지켜봄
+2. 받아 둔 새 버전이 있으면 프로그램이 쉬는 동안 바꿔 넣음 (이전 버전은 backup 폴더에 보관)
+3. 새 버전이 1분 안에 죽으면 이전 버전으로 되돌림
+이 파일 자체는 자동 업데이트로 바뀌지 않습니다 (설치하기.bat 으로만 바뀜).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+PROG = Path(__file__).resolve().parent
+BASE = PROG.parent
+STAGE = BASE / "update_staged"
+READY = BASE / "update_ready.json"
+BACKUP = BASE / "update_backup"
+TRIAL = BASE / "update_trial.json"
+LOG = BASE / "update_log.txt"
+SWAP = ("app", "config", "installer", "VERSION", "requirements.txt", "README_사용안내.md")
+EXIT_UPDATE, EXIT_RESTART = 3, 4
+TRIAL_SEC = 60
+
+
+def note(msg: str) -> None:
+    try:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except OSError:
+        pass
+
+
+def _move_set(src: Path, dst: Path) -> None:
+    dst.mkdir(parents=True, exist_ok=True)
+    for name in SWAP:
+        s = src / name
+        if s.exists():
+            d = dst / name
+            if d.exists():
+                shutil.rmtree(d) if d.is_dir() else d.unlink()
+            shutil.move(str(s), str(d))
+
+
+def _req_hash(folder: Path) -> str:
+    p = folder / "requirements.txt"
+    return hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else ""
+
+
+def _pip(python: str) -> bool:
+    exe = Path(python).with_name("python.exe") if os.name == "nt" else Path(python)
+    r = subprocess.run([str(exe), "-m", "pip", "install", "--disable-pip-version-check", "-q", "-r",
+                        str(PROG / "requirements.txt")], capture_output=True, text=True)
+    if r.returncode != 0:
+        note("부품 설치 실패: " + (r.stderr or "")[-400:])
+    return r.returncode == 0
+
+
+def _wait_free(folder: Path, tries: int = 20) -> bool:
+    """설정 창이나 이전 비서가 막 꺼지는 중이면 폴더가 잠겨 있으니 잠깐 기다림."""
+    if not folder.exists():
+        return True
+    probe = folder.with_name(folder.name + "_check")
+    for _ in range(tries):
+        try:
+            folder.rename(probe)
+            probe.rename(folder)
+            return True
+        except OSError:
+            time.sleep(0.5)
+    return False
+
+
+def apply_update(python: str) -> bool:
+    if not (READY.exists() and STAGE.exists()):
+        return False
+    try:
+        info = json.loads(READY.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        info = {}
+    if not _wait_free(PROG / "app"):
+        note("프로그램 폴더를 다른 창이 쓰고 있어서 이번엔 못 바꿨어요 (다음에 켤 때 다시)")
+        return False
+    old_req = _req_hash(PROG)
+    if BACKUP.exists():
+        shutil.rmtree(BACKUP)
+    try:
+        _move_set(PROG, BACKUP)
+        _move_set(STAGE, PROG)
+    except OSError as e:
+        note(f"바꾸기 실패, 되돌림: {e}")
+        rollback()
+        return False
+    shutil.rmtree(STAGE, ignore_errors=True)
+    READY.unlink(missing_ok=True)
+    if _req_hash(PROG) != old_req and not _pip(python):
+        rollback()
+        return False
+    TRIAL.write_text(json.dumps({"version": info.get("version"), "at": time.time()}), encoding="utf-8")
+    note(f"새 버전 {info.get('version')} 적용")
+    return True
+
+
+def rollback() -> None:
+    if not BACKUP.exists():
+        note("되돌릴 이전 버전이 없어요")
+        return
+    tmp = BASE / "update_failed"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    _move_set(PROG, tmp)
+    _move_set(BACKUP, PROG)
+    shutil.rmtree(BACKUP, ignore_errors=True)
+    TRIAL.unlink(missing_ok=True)
+    note("새 버전이 바로 꺼져서 이전 버전으로 되돌렸어요")
+
+
+def run_once(python: str, extra: list[str]) -> tuple[int, float]:
+    env = dict(os.environ, CLAUDE_VOICE_LAUNCHER="1")
+    start = time.time()
+    err = open(BASE / "app_errors.txt", "a", encoding="utf-8", errors="replace")
+    err.write(time.strftime("\n--- %Y-%m-%d %H:%M:%S 시작\n"))
+    err.flush()
+    p = subprocess.Popen([python, str(PROG / "app" / "main.py"), *extra], cwd=str(PROG / "app"), env=env,
+                         stdout=subprocess.DEVNULL, stderr=err)
+    trial_cleared = False
+    while p.poll() is None:
+        time.sleep(1)
+        if not trial_cleared and TRIAL.exists() and time.time() - start > TRIAL_SEC:
+            TRIAL.unlink(missing_ok=True)       # 1분 넘게 잘 돌면 합격
+            trial_cleared = True
+    err.close()
+    return p.returncode, time.time() - start
+
+
+def tell_user() -> None:
+    """계속 꺼질 때 조용히 멈추지 않고 알림 창을 띄우고 기록 폴더를 엶."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(
+            None, "클로드 음성비서가 켜지자마자 계속 꺼져서 멈췄어요.\n\n"
+                  "열리는 폴더의 update_log.txt, app_errors.txt 와\n"
+                  "%APPDATA%\\ClaudeVoice\\logs 폴더의 assistant.log, crash.log 를 보내 주세요.",
+            "클로드 음성비서", 0x40)
+        os.startfile(str(BASE))  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def main() -> None:
+    python = sys.executable
+    if os.name == "nt" and python.lower().endswith("python.exe"):
+        w = Path(python).with_name("pythonw.exe")
+        python = str(w) if w.exists() else python
+    apply_update(python)               # 켤 때 받아 둔 게 있으면 먼저 적용
+    crashes: list[float] = []
+    extra: list[str] = []
+    while True:
+        code, ran = run_once(python, extra)
+        extra = []
+        if code == EXIT_UPDATE:
+            apply_update(python)
+            continue
+        if code == EXIT_RESTART:
+            extra = ["--restart"]
+            continue
+        if code == 0:
+            return
+        note(f"프로그램이 오류로 꺼짐 (코드 {code} / {code & 0xFFFFFFFF:#x}, {ran:.0f}초)")
+        if TRIAL.exists() and ran < TRIAL_SEC:
+            rollback()
+            continue
+        crashes = [t for t in crashes if time.time() - t < 600] + [time.time()]
+        if len(crashes) >= 3:
+            note("10분 안에 3번 꺼져서 다시 켜지 않아요")
+            tell_user()
+            return
+        time.sleep(3)
+
+
+if __name__ == "__main__":
+    main()

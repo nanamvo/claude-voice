@@ -1,0 +1,253 @@
+"""클로드 음성비서 실행 파일. (설치하면 윈도우 시작 시 자동 실행)"""
+from __future__ import annotations
+
+import logging
+import os
+import socket
+import subprocess
+import sys
+import threading
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from config import APP_DIR, data_dir, load_settings, models_dir, save_settings  # noqa: E402
+
+IS_WIN = sys.platform == "win32"
+
+
+def setup_logging() -> Path:
+    log_dir = data_dir() / "logs"
+    log_dir.mkdir(exist_ok=True)
+    handler = RotatingFileHandler(log_dir / "assistant.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, handlers=[handler, logging.StreamHandler()],
+                        format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    return log_dir
+
+
+PORT = 47391
+
+
+def single_instance() -> socket.socket | None:
+    """이미 실행 중이면 None (두 번 켜지지 않게). 재시작 직후를 위해 잠깐 기다려 봄."""
+    import time
+    for _ in range(12):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind(("127.0.0.1", PORT))
+            s.listen(1)
+            return s
+        except OSError:
+            s.close()
+            if "--restart" not in sys.argv:
+                return None
+            time.sleep(0.5)
+    return None
+
+
+def request_restart() -> bool:
+    """설정 창에서 '저장'하면 실행 중인 비서에게 다시 시작하라고 알림."""
+    try:
+        with socket.create_connection(("127.0.0.1", PORT), timeout=1) as c:
+            c.sendall(b"restart")
+        return True
+    except OSError:
+        return False
+
+
+def restart_self() -> None:
+    py = sys.executable
+    subprocess.Popen([py, str(Path(__file__).resolve()), "--restart"])
+
+
+def dpi_aware() -> None:
+    if IS_WIN:
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            pass
+
+
+def open_settings() -> None:
+    py = sys.executable
+    if IS_WIN and py.lower().endswith("python.exe"):
+        py = py[:-10] + "pythonw.exe"
+    subprocess.Popen([py, str(APP_DIR / "settings_gui.py")])
+
+
+def tray_icon_image():
+    from PIL import Image, ImageDraw
+    from pathlib import Path
+    cfg = Path(__file__).resolve().parent.parent / "config"
+    choice = str(load_settings().get("app_icon", "1"))  # ChatGPT 가 그린 시안 1번 / 3번
+    png = cfg / "icons" / f"아이콘{choice}.png"
+    if not png.exists():
+        png = cfg / "claude_voice.png"
+    if png.exists():
+        try:
+            return Image.open(png).convert("RGBA").resize((64, 64), Image.LANCZOS)
+        except Exception:
+            pass
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((2, 14, 62, 50), radius=18, fill=(0, 0, 0, 255), outline=(60, 60, 64, 255), width=2)
+    d.ellipse((12, 24, 28, 40), fill=(217, 119, 87, 255))
+    for i, hgt in enumerate((6, 12, 16, 10, 6)):
+        x = 36 + i * 5
+        d.line((x, 32 - hgt / 2, x, 32 + hgt / 2), fill=(245, 245, 247, 255), width=3)
+    return img
+
+
+def main() -> None:
+    log_dir = setup_logging()
+    log = logging.getLogger("main")
+    lock = single_instance()
+    if lock is None:
+        log.info("이미 실행 중이라 종료합니다")
+        return
+    dpi_aware()
+
+    settings = load_settings()
+    if not (models_dir() / "vosk-model-small-ko-0.22").exists():
+        log.error("음성인식 모델이 없습니다. install.bat 을 다시 실행해 주세요.")
+
+    import tkinter as tk
+
+    from assistant import Assistant
+    from overlay import Overlay
+
+    root = tk.Tk()
+    root.withdraw()
+    overlay = Overlay(root, settings, on_settings=open_settings, save_settings=save_settings)
+    bot = Assistant(ui=overlay, settings=settings)
+    bot.start()
+
+    exit_code = [0]
+    under_launcher = os.environ.get("CLAUDE_VOICE_LAUNCHER") == "1"
+
+    def quit_all(*_):
+        bot.stop()
+        root.after(0, root.destroy)
+
+    # 자동 업데이트: 받아 두었다가 비서가 쉬고 있을 때 바꿔 끼움 (launcher.py 가 교체)
+    import updater
+    pending_update = [updater.ready_version()]
+
+    def on_update_ready(version: str) -> None:
+        pending_update[0] = version
+
+    bot.request_update_restart = lambda: apply_update_now()
+
+    def apply_update_now() -> None:
+        if not under_launcher:
+            return
+        log.info("새 버전 %s 적용을 위해 다시 켭니다", pending_update[0])
+        exit_code[0] = updater.EXIT_UPDATE
+        bot.stop()
+        root.after(0, root.destroy)
+
+    def idle_for_update() -> None:
+        if pending_update[0] and under_launcher and bot.is_idle(60):
+            apply_update_now()
+            return
+        root.after(15000, idle_for_update)
+
+    auto = updater.AutoUpdater(settings, on_update_ready)
+    auto.start()
+    root.after(30000, idle_for_update)
+
+    # 작업 표시줄 오른쪽 아래(트레이) 아이콘
+    try:
+        import pystray
+
+        def toggle_pause(icon, item):
+            bot.set_paused(not bot.paused)
+
+        def popup(icon, item):
+            root.after(0, overlay._show_popup_idle)
+            overlay.mode = "popup"
+
+        def open_logs(icon, item):
+            if IS_WIN:
+                os.startfile(str(log_dir))
+
+        menu = pystray.Menu(
+            pystray.MenuItem("설정 열기", lambda i, it: open_settings(), default=True),
+            pystray.MenuItem("팝업 창으로 보기", popup),
+            pystray.MenuItem("잠시 쉬기 (마이크 끄기)", toggle_pause, checked=lambda it: bot.paused),
+            pystray.MenuItem("기록 폴더 열기", open_logs),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("끄기", lambda i, it: (i.stop(), quit_all())),
+        )
+        icon = pystray.Icon("claude_voice", tray_icon_image(), "클로드 음성비서", menu)
+        icon.run_detached()
+    except Exception:
+        log.exception("트레이 아이콘을 만들지 못했어요")
+
+    # 처음 켰는데 API 키가 없으면 설정 창을 띄움
+    if not settings.get("anthropic_api_key") and not settings.get("_seen_setup"):
+        settings["_seen_setup"] = True
+        save_settings(settings)
+        threading.Timer(2.0, open_settings).start()
+
+    # 마이크 문제를 화면에 알림
+    def check_mic():
+        if bot.listener and bot.listener.error:
+            overlay.show("alert", reply=bot.listener.error)
+        root.after(10000, check_mic)
+    root.after(8000, check_mic)
+
+    def control_server():
+        while True:
+            try:
+                conn, _ = lock.accept()
+                msg = conn.recv(64)
+                conn.close()
+            except OSError:
+                return
+            if msg == b"update":
+                # 설정 창의 '업데이트' 버튼: 받아 둔 새 버전으로 바꾸고 다시 켜기
+                pending_update[0] = updater.ready_version()
+                if not pending_update[0]:
+                    continue
+                log.info("업데이트 버튼으로 새 버전 %s 적용", pending_update[0])
+                lock.close()
+                if under_launcher:
+                    root.after(0, apply_update_now)
+                else:
+                    # 예전 바로가기로 켜져 있었으면: launcher 를 켜 두고 나는 꺼짐 (launcher 가 바꿔 끼움)
+                    updater.start_launcher()
+                    root.after(0, quit_all)
+                return
+            if msg == b"restart":
+                log.info("설정이 바뀌어 다시 시작합니다")
+                bot.stop()
+                lock.close()
+                if under_launcher:
+                    exit_code[0] = updater.EXIT_RESTART   # launcher 가 다시 켬
+                else:
+                    restart_self()
+                root.after(0, root.destroy)
+                return
+    threading.Thread(target=control_server, daemon=True).start()
+
+    root.mainloop()
+    auto.stop()
+    os._exit(exit_code[0])
+
+
+if __name__ == "__main__":
+    # 창 없이(pythonw) 돌 때 오류가 사라지지 않게 기록 파일에 남김
+    import faulthandler
+    (data_dir() / "logs").mkdir(parents=True, exist_ok=True)
+    _crash = open(data_dir() / "logs" / "crash.log", "a", encoding="utf-8")
+    faulthandler.enable(file=_crash)
+    try:
+        main()
+    except SystemExit:
+        raise
+    except BaseException:
+        logging.getLogger("main").exception("시작 중 오류로 꺼짐")
+        os._exit(1)

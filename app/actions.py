@@ -1,0 +1,452 @@
+"""윈도우에서 실제로 일을 하는 부분: 앱 켜기, 키 누르기, 볼륨, 종료 등.
+
+윈도우가 아닌 곳(테스트 환경)에서는 실제 동작 대신 기록만 남깁니다.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import subprocess
+import sys
+import time
+import urllib.parse
+import re
+import webbrowser
+from pathlib import Path
+
+from text_utils import normalize, similarity
+
+log = logging.getLogger("actions")
+IS_WIN = sys.platform == "win32"
+
+# 테스트에서 실제 동작 대신 들여다볼 수 있도록 기록
+performed: list[tuple] = []
+
+
+def _record(*item):
+    performed.append(item)
+    log.info("action: %s", item)
+
+
+# ---------------------------------------------------------------- 웹
+
+def open_url(url: str) -> None:
+    _record("open_url", url)
+    if IS_WIN:
+        os.startfile(url)  # 기본 브라우저
+    elif os.environ.get("CLAUDE_VOICE_DRYRUN") != "1":
+        webbrowser.open(url)
+
+
+def first_youtube_video(query: str, timeout: float = 1.2) -> str | None:
+    """유튜브 검색 결과의 첫 영상 주소. 페이지 글자만 읽고 아무것도 실행하지 않음. 실패하면 None."""
+    if os.environ.get("CLAUDE_VOICE_DRYRUN") == "1":
+        return None
+    import urllib.request
+    url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote(query)
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "ko-KR,ko;q=0.9"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            html = r.read(1_500_000).decode("utf-8", "ignore")
+    except Exception:
+        return None
+    m = re.search(r'"videoRenderer":\{"videoId":"([\w-]{11})"', html) or re.search(r'"videoId":"([\w-]{11})"', html)
+    return "https://www.youtube.com/watch?v=" + m.group(1) if m else None
+
+
+def youtube(query: str | None = None, play: bool = False) -> bool:
+    """play=True 면 첫 영상을 바로 틈. 바로 틀었으면 True."""
+    if query and play:
+        video = first_youtube_video(query)
+        if video:
+            open_url(video)
+            return True
+    if query:
+        open_url("https://www.youtube.com/results?search_query=" + urllib.parse.quote(query))
+    else:
+        open_url("https://www.youtube.com/")
+    return False
+
+
+SEARCH_URLS = {
+    "google": "https://www.google.com/search?q={}",
+    "naver": "https://search.naver.com/search.naver?query={}",
+    "다음": "https://search.daum.net/search?q={}",
+    "쿠팡": "https://www.coupang.com/np/search?q={}",
+    "나무위키": "https://namu.wiki/Search?q={}",
+    "위키백과": "https://ko.wikipedia.org/w/index.php?search={}",
+    "위키피디아": "https://ko.wikipedia.org/w/index.php?search={}",
+    "지도": "https://map.naver.com/p/search/{}",
+    "네이버 지도": "https://map.naver.com/p/search/{}",
+    "구글 지도": "https://www.google.com/maps/search/{}",
+    "네이버 쇼핑": "https://search.shopping.naver.com/search/all?query={}",
+    "지마켓": "https://www.gmarket.co.kr/n/search?keyword={}",
+    "11번가": "https://search.11st.co.kr/Search.tmall?kwd={}",
+}
+
+
+def web_search(query: str, engine: str = "google") -> None:
+    tpl = SEARCH_URLS.get(engine, SEARCH_URLS["google"])
+    open_url(tpl.format(urllib.parse.quote(query)))
+
+
+SHOP_ENGINES = ("쿠팡", "네이버 쇼핑", "지마켓", "11번가")
+
+
+def shop(query: str, engine: str = "쿠팡") -> None:
+    """쇼핑몰에서 상품 검색 결과를 엽니다. 장바구니 담기와 결제는 사용자이 직접 누릅니다."""
+    web_search(query, engine if engine in SHOP_ENGINES else "쿠팡")
+
+
+MAIL_APPS = ("gmail", "outlook", "default")
+
+
+def mail_compose_url(to: str, subject: str, body: str, app: str = "gmail") -> str:
+    """받는 사람·제목·본문을 채운 메일 쓰기 화면 주소. 보내기는 사용자이 누릅니다."""
+    q = urllib.parse.quote
+    body = body[:5000]
+    if app == "outlook":
+        return f"https://outlook.office.com/mail/deeplink/compose?to={q(to)}&subject={q(subject)}&body={q(body)}"
+    if app == "default":
+        return f"mailto:{q(to, safe='@,')}?subject={q(subject)}&body={q(body)}"
+    return f"https://mail.google.com/mail/?view=cm&fs=1&to={q(to, safe='@,')}&su={q(subject)}&body={q(body)}"
+
+
+def compose_mail(to: str, subject: str, body: str, app: str = "gmail") -> str:
+    url = mail_compose_url(to, subject, body, app if app in MAIL_APPS else "gmail")
+    open_url(url)
+    return url
+
+
+def foreground_title() -> str:
+    if not IS_WIN:
+        return _FAKE_TITLE[0]
+    import ctypes
+    u = ctypes.windll.user32
+    h = u.GetForegroundWindow()
+    n = u.GetWindowTextLengthW(h)
+    buf = ctypes.create_unicode_buffer(n + 1)
+    u.GetWindowTextW(h, buf, n + 1)
+    return buf.value
+
+
+_FAKE_TITLE = [""]  # 시험용
+
+
+def send_mail_in_browser(app: str) -> bool:
+    """맨 앞 창이 Gmail/Outlook 메일 창일 때만 Ctrl+Enter(보내기 단축키)를 누릅니다. 아니면 아무것도 안 누름."""
+    title = foreground_title()
+    mark = {"gmail": "Gmail", "outlook": "Outlook"}.get(app)
+    if not mark or mark.lower() not in title.lower():
+        return False
+    hotkey("ctrl", "enter")
+    return True
+
+
+def lookup_contact(name: str, contacts: dict | None) -> str | None:
+    """설정 contacts 에서 이름으로 메일 주소 찾기 (띄어쓰기·대소문자 무시)."""
+    key = (name or "").replace(" ", "").lower()
+    for k, v in (contacts or {}).items():
+        if isinstance(v, str) and "@" in v and k.replace(" ", "").lower() == key:
+            return v.strip()
+    return None
+
+
+# 말로 부르는 이름 → 사이트 (설정의 "sites" 로 더 추가 가능)
+SITES = {
+    "네이버": "https://www.naver.com", "구글": "https://www.google.com", "다음": "https://www.daum.net",
+    "지메일": "https://mail.google.com", "구글 메일": "https://mail.google.com", "네이버 메일": "https://mail.naver.com",
+    "유튜브 뮤직": "https://music.youtube.com", "유튜브뮤직": "https://music.youtube.com",
+    "넷플릭스": "https://www.netflix.com", "디즈니 플러스": "https://www.disneyplus.com", "티빙": "https://www.tving.com",
+    "쿠팡": "https://www.coupang.com", "쿠팡 플레이": "https://www.coupangplay.com", "나무위키": "https://namu.wiki",
+    "인스타": "https://www.instagram.com", "인스타그램": "https://www.instagram.com", "페이스북": "https://www.facebook.com",
+    "엑스": "https://x.com", "트위터": "https://x.com", "깃허브": "https://github.com", "링크드인": "https://www.linkedin.com",
+    "챗지피티": "https://chatgpt.com", "지피티": "https://chatgpt.com", "제미나이": "https://gemini.google.com",
+    "그록": "https://grok.com", "파파고": "https://papago.naver.com", "번역기": "https://papago.naver.com",
+    "구글 번역": "https://translate.google.com", "네이버 지도": "https://map.naver.com", "지도": "https://map.naver.com",
+    "구글 지도": "https://www.google.com/maps", "카카오맵": "https://map.kakao.com", "치지직": "https://chzzk.naver.com",
+    "숲": "https://www.sooplive.co.kr", "아프리카": "https://www.sooplive.co.kr", "트위치": "https://www.twitch.tv",
+    "구글 드라이브": "https://drive.google.com", "드라이브": "https://drive.google.com",
+    "구글 캘린더": "https://calendar.google.com", "캘린더": "https://calendar.google.com", "달력": "https://calendar.google.com",
+    "네이버 웹툰": "https://comic.naver.com", "웹툰": "https://comic.naver.com", "멜론": "https://www.melon.com",
+    "스포티파이": "https://open.spotify.com", "디스코드": "https://discord.com/app", "노션": "https://www.notion.so",
+    "피그마": "https://www.figma.com", "날씨": "https://weather.naver.com",
+}
+_extra_sites: dict[str, str] = {}
+
+
+def set_extra_sites(sites: dict | None) -> None:
+    _extra_sites.clear()
+    for k, v in (sites or {}).items():
+        if isinstance(v, str) and v.startswith(("https://", "http://")):
+            _extra_sites[str(k).strip().lower()] = v
+
+
+def site_url(name: str) -> str | None:
+    n = (name or "").strip().lower()
+    for table in (_extra_sites, SITES):
+        if n in table:
+            return table[n]
+        if n.replace(" ", "") in {k.replace(" ", ""): k for k in table}:
+            key = {k.replace(" ", ""): k for k in table}[n.replace(" ", "")]
+            return table[key]
+    return None
+
+
+def looks_like_app(name: str) -> bool:
+    """사이트도 있고 프로그램도 있을 수 있는 이름 (설치돼 있으면 프로그램을 먼저 켬)."""
+    n = (name or "").replace(" ", "").lower()
+    return n in {"넷플릭스", "스포티파이", "멜론", "디스코드", "노션", "피그마", "카톡", "카카오톡"}
+
+
+# ---------------------------------------------------------------- 앱 찾기/켜기
+
+BUILTIN_ALIASES = {
+    "크롬": ["chrome", "google chrome"], "엣지": ["edge", "microsoft edge"],
+    "카톡": ["kakaotalk", "카카오톡"], "카카오톡": ["kakaotalk"], "디스코드": ["discord"],
+    "스팀": ["steam"], "포토샵": ["photoshop"], "일러스트": ["illustrator"], "일러스트레이터": ["illustrator"],
+    "인디자인": ["indesign"], "프리미어": ["premiere"], "애프터이펙트": ["after effects"],
+    "엑셀": ["excel"], "워드": ["word"], "파워포인트": ["powerpoint"], "피피티": ["powerpoint"],
+    "한글": ["한글", "hwp", "hancom"], "노션": ["notion"], "슬랙": ["slack"], "줌": ["zoom"],
+    "마인크래프트": ["minecraft", "curseforge"], "마크": ["minecraft", "curseforge"],
+    "커스포지": ["curseforge"], "커즈포지": ["curseforge"], "울란지": ["ulanzi"],
+    "브이에스코드": ["visual studio code", "code"], "비주얼 스튜디오 코드": ["visual studio code"],
+    "오비에스": ["obs"], "피그마": ["figma"], "캡컷": ["capcut"], "배틀넷": ["battle.net"],
+    "롤": ["league of legends", "riot client"], "리그 오브 레전드": ["league of legends"],
+    "에픽": ["epic games"], "넷플릭스": ["netflix"], "스포티파이": ["spotify"], "멜론": ["melon"],
+    "설정": ["settings"], "작업 관리자": ["task manager"],
+}
+
+_start_index: list[tuple[str, str]] | None = None
+
+
+def _start_menu_dirs() -> list[Path]:
+    dirs = []
+    for env, sub in (("ProgramData", r"Microsoft\Windows\Start Menu\Programs"),
+                     ("APPDATA", r"Microsoft\Windows\Start Menu\Programs")):
+        base = os.environ.get(env)
+        if base:
+            dirs.append(Path(base) / sub)
+    home = Path.home()
+    for d in (home / "Desktop", home / "OneDrive" / "Desktop", home / "OneDrive" / "바탕 화면",
+              Path(os.environ.get("PUBLIC", "C:/Users/Public")) / "Desktop"):
+        dirs.append(d)
+    return [d for d in dirs if d.exists()]
+
+
+def start_menu_index(refresh: bool = False) -> list[tuple[str, str]]:
+    """시작 메뉴와 바탕화면 바로가기 목록: [(이름, 경로)]."""
+    global _start_index
+    if _start_index is not None and not refresh:
+        return _start_index
+    items = []
+    for d in _start_menu_dirs():
+        try:
+            for p in d.rglob("*"):
+                if p.suffix.lower() in (".lnk", ".url", ".appref-ms"):
+                    name = p.stem.lower()
+                    if "uninstall" in name or "제거" in name:
+                        continue
+                    items.append((name, str(p)))
+        except OSError:
+            continue
+    _start_index = items
+    return items
+
+
+def find_app(spoken: str, apps: list[dict], index: list[tuple[str, str]] | None = None):
+    """말한 이름으로 설정 목록 -> 시작 메뉴 순서로 찾습니다. (표시 이름, 실행 대상) 또는 None."""
+    s = normalize(spoken).replace(" ", "")
+    if not s:
+        return None
+    import app_finder
+    mem = app_finder.remembered(spoken)
+    if mem:
+        return mem.name, mem.target
+    best = None
+    for app in apps:
+        names = [app.get("name", "")] + list(app.get("aliases", []))
+        for n in names:
+            nn = normalize(n).replace(" ", "")
+            if not nn:
+                continue
+            score = 1.0 if nn == s else similarity(nn, s)
+            if score >= 0.8 and (best is None or score > best[0]):
+                best = (score, app)
+    if best:
+        app = best[1]
+        target = app.get("target") or ""
+        if target:
+            return app.get("name"), target
+        # 대상이 비어 있으면 시작 메뉴에서 이름으로 찾음
+        spoken = app.get("name", spoken)
+        s = normalize(spoken).replace(" ", "")
+
+    if index is None:
+        # 시작 메뉴 + 스스로 찾아 둔 목록 (스팀·에픽·스토어 앱)
+        index = start_menu_index() + [(e.name.lower(), e.target) for e in app_finder.index()]
+    keys = {s}
+    for k, vals in BUILTIN_ALIASES.items():
+        if normalize(k).replace(" ", "") == s:
+            keys.update(v.replace(" ", "") for v in vals)
+    found = None
+    for name, path in index:
+        n = name.replace(" ", "")
+        for k in keys:
+            if not k:
+                continue
+            if n == k:
+                score = 1.0
+            elif n.startswith(k) or (len(k) >= 3 and k in n):
+                score = 0.9 - 0.001 * len(n)
+            else:
+                score = similarity(n, k) if not k.isascii() else 0
+            if score >= 0.8 and (found is None or score > found[0]):
+                found = (score, name, path)
+    if found:
+        return found[1], found[2]
+    return None
+
+
+def launch(target: str) -> None:
+    _record("launch", target)
+    if not IS_WIN:
+        return
+    if target.lower().startswith("shell:appsfolder"):
+        subprocess.Popen(["explorer.exe", target], creationflags=0x08000000)
+        return
+    if "://" in target:
+        os.startfile(target)
+        return
+    p = Path(os.path.expandvars(target))
+    if p.exists():
+        os.startfile(str(p))
+    else:
+        # notepad.exe 처럼 경로 없이 이름만 있는 경우
+        subprocess.Popen(["cmd", "/c", "start", "", target], creationflags=0x08000000)
+
+
+def open_path(path: str) -> None:
+    _record("open_path", path)
+    if IS_WIN:
+        os.startfile(os.path.expandvars(path))
+
+
+# ---------------------------------------------------------------- 키보드
+
+VK = {
+    "ctrl": 0x11, "control": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B, "enter": 0x0D,
+    "esc": 0x1B, "tab": 0x09, "space": 0x20, "backspace": 0x08, "delete": 0x2E, "home": 0x24,
+    "end": 0x23, "pageup": 0x21, "pagedown": 0x22, "left": 0x25, "up": 0x26, "right": 0x27,
+    "down": 0x28, "printscreen": 0x2C, "f1": 0x70, "f2": 0x71, "f3": 0x72, "f4": 0x73, "f5": 0x74,
+    "f6": 0x75, "f7": 0x76, "f8": 0x77, "f9": 0x78, "f10": 0x79, "f11": 0x7A, "f12": 0x7B,
+    "volume_mute": 0xAD, "volume_down": 0xAE, "volume_up": 0xAF, "media_next": 0xB0,
+    "media_prev": 0xB1, "media_stop": 0xB2, "media_play_pause": 0xB3,
+}
+_EXTENDED = {0x2E, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28, 0x5B,
+             0xAD, 0xAE, 0xAF, 0xB0, 0xB1, 0xB2, 0xB3}
+
+
+def _vk(key: str) -> int | None:
+    k = key.lower().strip()
+    if k in VK:
+        return VK[k]
+    if len(k) == 1 and (k.isalnum()):
+        return ord(k.upper())
+    return None
+
+
+def _key(vk: int, up: bool) -> None:
+    import ctypes
+    flags = (0x0002 if up else 0) | (0x0001 if vk in _EXTENDED else 0)
+    ctypes.windll.user32.keybd_event(vk, 0, flags, 0)
+
+
+def hotkey(*keys: str) -> None:
+    codes = [_vk(k) for k in keys]
+    if None in codes:
+        raise ValueError(f"모르는 키: {keys}")
+    _record("hotkey", tuple(keys))
+    if not IS_WIN:
+        return
+    for c in codes:
+        _key(c, False)
+        time.sleep(0.02)
+    for c in reversed(codes):
+        _key(c, True)
+        time.sleep(0.02)
+
+
+def press(key: str, times: int = 1) -> None:
+    for _ in range(max(1, times)):
+        hotkey(key)
+
+
+def type_text(text: str) -> None:
+    """한글도 되도록 유니코드로 입력합니다."""
+    _record("type_text", text)
+    if not IS_WIN:
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+    class INPUT(ctypes.Structure):
+        class _U(ctypes.Union):
+            _fields_ = [("ki", KEYBDINPUT), ("pad", ctypes.c_byte * 32)]
+        _anonymous_ = ("u",)
+        _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+
+    for ch in text:
+        for flags in (0x0004, 0x0004 | 0x0002):  # KEYEVENTF_UNICODE, +KEYUP
+            inp = INPUT(type=1)
+            inp.ki = KEYBDINPUT(0, ord(ch), flags, 0, 0)
+            ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+        time.sleep(0.005)
+
+
+# ---------------------------------------------------------------- 볼륨/미디어
+
+def volume(direction: str, amount: int = 10) -> None:
+    """direction: up/down/mute/set. 윈도우 볼륨 키 한 번 = 2%."""
+    if direction == "mute":
+        press("volume_mute")
+    elif direction == "up":
+        press("volume_up", max(1, amount // 2))
+    elif direction == "down":
+        press("volume_down", max(1, amount // 2))
+    elif direction == "set":
+        press("volume_down", 50)
+        press("volume_up", max(0, min(100, amount)) // 2)
+
+
+def media(cmd: str) -> None:
+    press({"play_pause": "media_play_pause", "next": "media_next",
+           "prev": "media_prev", "stop": "media_stop"}[cmd])
+
+
+# ---------------------------------------------------------------- 전원
+
+def power(cmd: str) -> None:
+    """shutdown/restart/sleep/lock/cancel. 종료와 재시작은 10초 여유를 둡니다."""
+    _record("power", cmd)
+    if not IS_WIN:
+        return
+    if cmd == "shutdown":
+        subprocess.Popen(["shutdown", "/s", "/t", "10"], creationflags=0x08000000)
+    elif cmd == "restart":
+        subprocess.Popen(["shutdown", "/r", "/t", "10"], creationflags=0x08000000)
+    elif cmd == "cancel":
+        subprocess.Popen(["shutdown", "/a"], creationflags=0x08000000)
+    elif cmd == "lock":
+        import ctypes
+        ctypes.windll.user32.LockWorkStation()
+    elif cmd == "sleep":
+        subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], creationflags=0x08000000)
+
+
+def screenshot() -> None:
+    hotkey("win", "shift", "s")

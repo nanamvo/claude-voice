@@ -1,0 +1,263 @@
+"""말을 명령으로 바꾸는 부분 (규칙 기반, 인터넷 없이 바로 동작).
+
+여기서 못 알아들은 말은 Claude 에게 넘어갑니다.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from korean_time import korean_number, parse_reminder
+from text_utils import normalize, similarity
+
+
+@dataclass
+class Intent:
+    kind: str
+    params: dict = field(default_factory=dict)
+
+
+_OPEN_VERBS = ["켜 주세요", "켜주세요", "켜 줘", "켜줘", "켜 봐", "켜봐", "켜", "열어 줘", "열어줘", "열어 봐",
+               "열어봐", "열어", "실행해 줘", "실행해줘", "실행시켜 줘", "실행시켜줘", "실행해", "실행",
+               "띄워 줘", "띄워줘", "틀어 줘", "틀어줘", "틀어", "시작해 줘", "시작해줘", "들어가 줘", "들어가줘",
+               "보여 줘", "보여줘", "켜 줄래", "켜줄래", "열어 줄래", "열어줄래"]
+_FILLER = ["좀", "한번", "한 번", "빨리", "지금", "얼른", "나", "그", "저기"]
+
+
+def _strip_verbs(text: str, verbs: list[str]) -> tuple[str, bool]:
+    t = text.strip()
+    for v in sorted(verbs, key=len, reverse=True):
+        if t.endswith(v):
+            return t[: -len(v)].strip(), True
+    return t, False
+
+
+def _strip_filler(text: str) -> str:
+    words = [w for w in text.split(" ") if w and w not in _FILLER]
+    t = " ".join(words)
+    t = re.sub(r"(을|를|좀)$", "", t).strip()
+    return t
+
+
+def _has(text: str, *words: str) -> bool:
+    return any(w in text for w in words)
+
+
+def match_learned(text: str, learned: list[dict]) -> dict | None:
+    """배운 명령 중 말과 맞는 것을 찾습니다."""
+    n = normalize(text).replace(" ", "")
+    if not n:
+        return None
+    best = None
+    for cmd in learned:
+        for trig in cmd.get("triggers", []):
+            tn = normalize(trig).replace(" ", "")
+            if not tn:
+                continue
+            if tn == n or (len(tn) >= 3 and tn in n):
+                score = 1.0
+            else:
+                score = similarity(tn, n)
+            if score >= 0.85 and (best is None or score > best[0]):
+                best = (score, cmd)
+    return best[1] if best else None
+
+
+def _split_message(t: str, channel_re: str) -> tuple[str | None, str]:
+    """'민수한테 카톡으로 오늘 늦는다고 보내줘' -> ('민수', '오늘 늦는다고')."""
+    t = re.sub(channel_re, " ", t)
+    to = None
+    m = re.search(r"(\S+?)\s*(?:한테|에게|께|님께|님한테)(?:\s|$)", t)
+    if m:
+        to = re.sub(r"님$", "", m.group(1)) or None
+        t = t[:m.start()] + " " + t[m.end():]
+    t = re.sub(r"\s*(보내 ?줘|보내 ?줄래|보내 ?봐|보내 ?주세요|보내|전해 ?줘|전해|남겨 ?줘|남겨|"
+               r"써 ?줘|써 ?줄래|써 ?주세요|써|작성해 ?줘|작성해|작성|답장해 ?줘|답장)\s*", " ", t)
+    topic = re.sub(r"\s+", " ", t).strip()
+    topic = re.sub(r"^(좀|하나)\s*|\s*(좀|하나)$", "", topic).strip()
+    return to, topic
+
+
+def parse(text: str, learned: list[dict] | None = None) -> Intent:
+    raw = text
+    t = normalize(text)
+    if not t:
+        return Intent("empty")
+    # 말끝 존댓말·반말 꼬리 정리 ("틀어줘요" -> "틀어줘", "찾아 줘라" -> "찾아 줘", "줄래요" -> "줄래")
+    t = re.sub(r"(줘|봐|줄래|해|켜|틀어|열어|찾아)\s*(요|라|용)$", r"\1", t)
+
+    # 0) 배운 명령이 먼저
+    if learned:
+        cmd = match_learned(t, learned)
+        if cmd:
+            return Intent("learned", {"command": cmd})
+
+    # 1) 새 명령 배우기
+    if (_has(t, "명령") and _has(t, "배워", "만들어", "추가", "등록", "가르쳐")) or \
+            re.search(r"앞으로\s.*(라고|하면)\s", t):
+        return Intent("learn", {"request": raw})
+
+    # 2) 전원
+    if _has(t, "종료 취소", "끄지 마", "끄지마", "종료하지 마", "꺼지지 마"):
+        return Intent("power", {"cmd": "cancel"})
+    if re.search(r"(컴퓨터|컴|피씨|pc|피시|전원|시스템)\s*(좀\s*)?(꺼|끄|종료|셧다운)", t) or t in ("셧다운", "시스템 종료"):
+        return Intent("power", {"cmd": "shutdown", "confirm": True})
+    if _has(t, "재부팅", "재시작", "다시 시작", "리부트"):
+        return Intent("power", {"cmd": "restart", "confirm": True})
+    if _has(t, "절전", "잠자기", "슬립 모드", "슬립모드"):
+        return Intent("power", {"cmd": "sleep", "confirm": True})
+    if _has(t, "화면 잠가", "화면 잠금", "화면잠금", "컴퓨터 잠가", "잠금 화면", "pc 잠가"):
+        return Intent("power", {"cmd": "lock"})
+
+    # 시간 묻기 ("시간 알려줘")는 알림보다 먼저
+    if _has(t, "시간 알려", "현재 시간", "지금 시간") or re.search(r"(지금\s*)?몇\s*시(야|에요|예요|지|니|냐|인지)", t):
+        return Intent("time")
+
+    # 3) 알림/타이머 목록·취소
+    if _has(t, "알림", "알람", "타이머", "리마인드") and _has(t, "목록", "뭐 있", "뭐있", "몇 개", "확인", "남았"):
+        return Intent("reminder_list")
+    if _has(t, "알림", "알람", "타이머") and _has(t, "취소", "지워", "삭제", "꺼", "없애"):
+        return Intent("reminder_cancel", {"all": _has(t, "전부", "다", "모두", "전체")})
+
+    # 4) 알림/타이머 맞추기
+    if _has(t, "알려", "알림", "알람", "타이머", "깨워", "리마인드"):
+        pr = parse_reminder(t)
+        if pr:
+            return Intent("reminder", {"due": pr.due, "label": pr.label, "kind": pr.kind})
+        return Intent("reminder_ask", {"request": raw})
+
+    # 5) 저장
+    if _has(t, "다른 이름으로 저장"):
+        return Intent("hotkey", {"keys": ["ctrl", "shift", "s"], "say": "다른 이름으로 저장 창을 열었어요"})
+    if re.search(r"(^|\s)(저장|세이브)(해|좀|하자|해줘|해 줘|부탁|$)", t) or t in ("저장", "저장해", "세이브"):
+        return Intent("hotkey", {"keys": ["ctrl", "s"], "say": "저장했어요"})
+
+    # 6) 캡처
+    if _has(t, "캡처", "캡쳐", "스크린샷", "화면 찍어"):
+        return Intent("hotkey", {"keys": ["win", "shift", "s"], "say": "캡처 도구를 열었어요"})
+
+    # 7) 볼륨
+    if _has(t, "볼륨", "소리", "음량", "사운드"):
+        m = re.search(r"(\d+|[가-힣]+)\s*(?:퍼센트|%)?\s*(?:으로|로)\s*(?:맞춰|해|바꿔|설정)", t)
+        if m:
+            n = korean_number(m.group(1))
+            if n is not None:
+                return Intent("volume", {"dir": "set", "amount": max(0, min(100, n))})
+        if _has(t, "음소거", "뮤트", "꺼", "끄", "없애"):
+            return Intent("volume", {"dir": "mute"})
+        if _has(t, "올려", "키워", "크게", "높여", "업"):
+            big = _has(t, "많이", "확", "엄청", "더 크게")
+            return Intent("volume", {"dir": "up", "amount": 20 if big else 10})
+        if _has(t, "내려", "줄여", "작게", "낮춰", "다운"):
+            big = _has(t, "많이", "확", "엄청")
+            return Intent("volume", {"dir": "down", "amount": 20 if big else 10})
+
+    # 8) 음악/영상 조작
+    if _has(t, "다음 곡", "다음 노래", "다음 영상", "다음 거", "넘겨"):
+        return Intent("media", {"cmd": "next"})
+    if _has(t, "이전 곡", "이전 노래", "전 곡", "이전 영상"):
+        return Intent("media", {"cmd": "prev"})
+    if re.fullmatch(r"(일시 ?정지|멈춰|정지|스톱|잠깐 멈춰|다시 틀어|재생|계속 틀어)(해|해줘|해 줘)?", t):
+        return Intent("media", {"cmd": "play_pause"})
+
+    # 7-9) 업데이트
+    if _has(t, "업데이트") and _has(t, "확인", "있어", "해 줘", "해줘", "해봐", "해 봐", "찾아", "받아"):
+        return Intent("update_check")
+    if re.search(r"(지금|너|비서|프로그램)?\s*(몇 버전|버전 (뭐|알려|몇))", t):
+        return Intent("version")
+
+    # 8-0) 비서 창 말로 다루기, 스크롤
+    if re.search(r"(팝업|창으로|따로)\s*(으로|로)?\s*(빼|띄워|떼|분리)", t):
+        return Intent("ui", {"action": "popup"})
+    if re.search(r"(노치|위에|위로|원래대로)\s*(로|으로|에)?\s*(붙여|돌아가|넣어|돌려)", t):
+        return Intent("ui", {"action": "notch"})
+    m = re.search(r"(맨 ?위로|맨 ?아래로|맨 ?밑으로|위로|아래로|밑으로)?\s*(스크롤|화면)\s*(좀)?\s*(맨 ?위로|맨 ?아래로|맨 ?밑으로|위로|아래로|밑으로)?\s*(내려|올려|가)", t)
+    if m and _has(t, "스크롤") or re.fullmatch(r"(좀 )?(더 )?(내려|올려)( ?줘| ?봐)?", t):
+        d = "up" if "올려" in t or "위" in t else "down"
+        if "맨" in t:
+            d = "top" if d == "up" else "bottom"
+        return Intent("ui", {"action": "scroll", "dir": d, "times": 1})
+
+    # 8-1) 카톡 보내기 ("민수한테 카톡으로 오늘 늦는다고 보내줘") - 보내기 전에 꼭 확인받음
+    if _has(t, "카톡", "카카오톡") and re.search(r"(보내|전해|남겨|써)", t):
+        to, topic = _split_message(t, r"(카카오톡|카톡)\s*(으로|로|에)?")
+        return Intent("kakao", {"to": to, "topic": topic})
+
+    # 8-2) 메일 쓰기 ("민수한테 회의 자료 보낸다고 메일 써줘") - 보내기는 사용자이 누름
+    if re.search(r"(메일|이메일|email)", t) and re.search(r"(써|작성|보내|답장)", t) and \
+            not re.search(r"(메일|이메일)\s*(확인|읽어|와 ?있|온 ?거|열어|켜)", t):
+        to, topic = _split_message(t, r"(이메일|메일|email)\s*(으로|로)?")
+        return Intent("mail", {"to": to, "topic": topic})
+
+    # 8-3) 쇼핑 ("쿠팡에서 생수 찾아서 장바구니에 넣어줘", "생수 주문해줘") - 결제는 절대 안 누름
+    if re.search(r"(장바구니|주문해|주문 좀|사고 싶어|살래|사 ?줘|구매)", t):
+        m = re.search(r"(쿠팡|네이버 쇼핑|지마켓|11번가)\s*(?:에서|에)?", t)
+        engine = m.group(1) if m else ""
+        q = re.sub(r"(쿠팡|네이버 쇼핑|지마켓|11번가)\s*(에서|에)?", " ", t)
+        q = re.sub(r"(찾아서|검색해서|골라서|골라|찾아)?\s*장바구니\s*(에|에다|에다가)?\s*(넣어|담아|추가해)?\s*(줘|줄래|봐|주세요)?", " ", q)
+        q = re.sub(r"\s*(주문해 ?줘|주문해|주문 좀 해 ?줘|사고 싶어|살래|사 ?줘|구매해 ?줘|구매)\s*$", " ", q)
+        q = re.sub(r"\s*(을|를|좀|하나|한 개|한개)\s*$", "", re.sub(r"\s+", " ", q).strip()).strip()
+        q = re.sub(r"\s*(을|를|좀)$", "", q).strip()
+        if q:
+            return Intent("shop", {"query": q, "engine": engine})
+
+    # 9) 유튜브 (뮤직은 사이트로)
+    if _has(t, "유튜브", "유투브", "youtube") and not _has(t, "유튜브 뮤직", "유튜브뮤직"):
+        play = bool(re.search(r"(틀어|재생|플레이|들려|보여|켜 ?줘|켜줘|켜)\s*(줘|줄래|봐|주세요)?\s*$", t))
+        q = re.sub(r"(크롬|인터넷)\s*(에서|으로|로)?\s*", " ", t)
+        q = re.sub(r"(유튜브|유투브|youtube)\s*(앱|어플)?\s*(에서|에|로|으로)?", " ", q)
+        q, _ = _strip_verbs(q.strip(), _OPEN_VERBS + ["검색해 줘", "검색해줘", "검색해", "검색", "찾아 줘",
+                                                     "찾아줘", "찾아", "보여줘", "보고 싶어", "보자", "볼래",
+                                                     "틀어 줄래", "틀어줄래", "줄래"])
+        q = re.sub(r"\s*(검색|영상|동영상)$", "", q.strip())
+        q = re.sub(r"\s*(을|를|좀)$", "", _strip_filler(q)).strip()
+        if q and re.search(r"(검색|찾아)", t):
+            play = False  # '검색해줘'는 결과 목록만
+        return Intent("youtube", {"query": q or None, "play": bool(q) and play})
+
+    # 9-1) 사이트에서 검색 ("쿠팡에서 생수 검색해줘", "나무위키에서 ○○ 찾아줘")
+    m = re.search(r"^(쿠팡|나무위키|네이버 지도|지도|구글 지도|다음|네이버 쇼핑|지마켓|11번가|위키백과|위키피디아)\s*(?:에서|에)\s*(.+?)\s*"
+                  r"(?:검색해 ?줘|검색해|검색 좀|검색|찾아 ?줘|찾아 ?봐|찾아|보여 ?줘|알려 ?줘)?$", t)
+    if m and m.group(2).strip():
+        q = _strip_filler(m.group(2))
+        if q:
+            return Intent("search", {"query": q, "engine": m.group(1)})
+
+    # 9-2) 웹 주소 ("naver.com 열어줘")
+    m = re.search(r"([a-z0-9-]+(?:\s[a-z0-9-]+)*\s(?:com|net|org|kr|co kr|io|ai|app|dev|me|tv))\s*(?:열어|켜|들어가|접속)", t)
+    if m:
+        return Intent("open_site", {"name": m.group(1), "url": "https://" + m.group(1).replace(" ", ".")})
+
+    # 10) 웹 검색
+    t2 = re.sub(r"^(크롬|인터넷|웹|브라우저|엣지)\s*(에서|으로|로)?\s+", "", t)
+    m = re.search(r"(?:(구글|네이버)\s*(?:에서|에|으로|로)?\s*)?(.+?)\s*"
+                  r"(?:검색해 ?줘|검색해 ?봐|검색해 ?주세요|검색해|검색 좀 해 ?줘|검색 좀|찾아 ?봐|인터넷에서 찾아 ?줘|검색)$", t2)
+    if m and m.group(2).strip():
+        engine = "naver" if m.group(1) == "네이버" else "google"
+        q = re.sub(r"\s*(을|를)$", "", _strip_filler(m.group(2))).strip()
+        if q:
+            return Intent("search", {"query": q, "engine": engine})
+
+    # 11) 시간/날짜
+    if re.search(r"(지금\s*)?몇\s*시(야|에요|예요|지|니|냐)?$", t) or _has(t, "시간 알려", "현재 시간"):
+        return Intent("time")
+    if _has(t, "며칠", "몇 월 며칠", "무슨 요일", "오늘 날짜"):
+        return Intent("date")
+
+    # 12) 게임/프로그램 켜기
+    obj, had_verb = _strip_verbs(t, _OPEN_VERBS)
+    if had_verb:
+        obj = _strip_filler(obj)
+        obj = re.sub(r"\s*(을|를)$", "", obj)
+        if obj in ("게임", "겜", "게임 하나", "게임 좀"):
+            return Intent("game_choose")
+        obj = re.sub(r"\s*(게임|프로그램|앱|어플)$", "", obj).strip()
+        obj = re.sub(r"\s*(사이트|홈페이지|웹사이트)$", "", obj).strip()
+        if obj:
+            from actions import site_url, looks_like_app
+            url = site_url(obj)
+            if url and not looks_like_app(obj):
+                return Intent("open_site", {"name": obj, "url": url})
+            return Intent("open_app", {"name": obj})
+
+    return Intent("chat", {"text": raw})

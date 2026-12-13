@@ -1,0 +1,429 @@
+"""노치·팝업 그림 그리기 (Pillow).
+
+Tk 기본 도형은 윈도우에서 가장자리가 계단처럼 보여서, 한 장의 투명 그림을 2배 크기로
+그린 뒤 줄여서(부드러운 가장자리) 화면에 올립니다. 미리보기 그림도 같은 코드로 만듭니다.
+"""
+from __future__ import annotations
+
+import math
+import os
+import sys
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+# ---------------------------------------------------------------- 색 (검정 바탕 + Claude 코랄 한 가지)
+BLACK = (0, 0, 0, 255)
+CARD = (17, 17, 19, 255)  # 아하: #111113
+CARD_LINE = (42, 42, 46, 255)  # 아하: #2A2A2E
+FG = (244, 244, 245, 255)  # 아하: #F4F4F5
+SUB = (161, 161, 170, 255)  # 아하: #A1A1AA (상태 글자 조금 더 밝게)
+DIM = (99, 99, 102, 255)
+CORAL = (217, 119, 87, 255)
+CORAL_HI = (250, 176, 145, 255)  # GPT 목업: 하이라이트 +12%
+AMBER = (242, 184, 75, 255)  # 아하: 알림 #F2B84B
+BUBBLE = (44, 44, 48, 255)
+
+SS = 2  # 도형 2배로 그려서 줄임
+
+STATE_LABEL = {"listening": "듣고 있어요", "thinking": "생각 중", "speaking": "말하는 중", "alert": "알림",
+               "idle": "\"클로드\"라고 불러 주세요"}
+
+
+# ---------------------------------------------------------------- 글꼴
+def _font_files() -> list[tuple[str, str]]:
+    """(보통, 굵게) 후보. Pretendard 가 깔려 있으면 우선."""
+    win = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    local = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "Windows" / "Fonts"
+    here = Path(__file__).resolve().parent.parent / "assets" / "fonts"
+    cands = []
+    for base in (here, local, win):
+        cands.append((base / "Pretendard-Regular.otf", base / "Pretendard-SemiBold.otf"))
+    cands += [
+        (win / "malgun.ttf", win / "malgunbd.ttf"),
+        (Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
+         Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")),
+        (Path("/System/Library/Fonts/AppleSDGothicNeo.ttc"), Path("/System/Library/Fonts/AppleSDGothicNeo.ttc")),
+    ]
+    return [(str(a), str(b)) for a, b in cands if a.exists()]
+
+
+@lru_cache(maxsize=64)
+def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
+    files = _font_files()
+    if files:
+        reg, bd = files[0]
+        path = bd if bold and Path(bd).exists() else reg
+        try:
+            idx = 1 if path.endswith(".ttc") and "CJK" in path else 0  # Noto CJK: 1번이 한국어
+            return ImageFont.truetype(path, size, index=idx)
+        except OSError:
+            pass
+    return ImageFont.load_default()
+
+
+def text_w(text: str, f: ImageFont.FreeTypeFont) -> float:
+    return f.getlength(text)
+
+
+def wrap(text: str, f, width: float, max_lines: int) -> list[str]:
+    return list(_wrap(text, f, round(width), max_lines))
+
+
+@lru_cache(maxsize=256)
+def _wrap(text: str, f, width: float, max_lines: int) -> tuple:
+    """글자 단위 줄바꿈 (한국어는 띄어쓰기가 적어서), 넘치면 … 처리."""
+    words = text.replace("\n", " ").split(" ")
+    lines, cur = [], ""
+    for wd in words:
+        cand = (cur + " " + wd).strip()
+        if text_w(cand, f) <= width:
+            cur = cand
+            continue
+        if cur:
+            lines.append(cur)
+            cur = ""
+        # 단어 자체가 길면 글자 단위로
+        for ch in wd:
+            if text_w(cur + ch, f) > width:
+                lines.append(cur)
+                cur = ch
+            else:
+                cur += ch
+    if cur:
+        lines.append(cur)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        last = lines[-1]
+        while last and text_w(last + "…", f) > width:
+            last = last[:-1]
+        lines[-1] = last.rstrip() + "…"
+    return tuple(lines)
+
+
+# ---------------------------------------------------------------- 상태
+@dataclass
+class View:
+    mode: str = "notch"          # notch | popup
+    state: str = "listening"     # listening | thinking | speaking | alert | idle
+    w: float = 200               # 지금(움직이는 중) 크기, 논리 픽셀
+    h: float = 36
+    user_text: str = ""
+    reply: str = ""
+    level: float = 0.0           # 마이크/말소리 크기 0~1
+    t: float = 0.0               # 애니메이션 시간(초)
+    text_alpha: float = 1.0      # 글자 나타나기
+    history: list = field(default_factory=list)  # [(사용자, 대답)]
+    scale: float = 1.0           # 화면 배율 (125% = 1.25)
+
+
+# ---------------------------------------------------------------- 크기 규칙 (overlay 가 목표 크기로 씀)
+NOTCH_W, NOTCH_H = 196, 40  # GPT 목업은 46, '작게'를 지키려고 40
+EXP_W = 460
+POP_W, POP_H = 352, 260
+SHADOW = 18  # 팝업 그림자 여백
+
+
+def notch_target(v: View) -> tuple[float, float]:
+    if v.state in ("hidden", "hiding"):
+        return NOTCH_W * 0.6, 0
+    body = v.reply or (v.user_text if v.state == "thinking" else "")
+    if body:
+        n = len(wrap(body, font(16), EXP_W - 52, 3))
+        quote = 22 if (v.user_text and v.reply) else 0
+        return EXP_W, NOTCH_H + 6 + quote + n * 24 + 18
+    if v.state == "alert":
+        return 300, NOTCH_H + 4
+    return NOTCH_W, NOTCH_H
+
+
+# ---------------------------------------------------------------- 작은 부품
+@lru_cache(maxsize=128)
+def _glow(rgba: tuple, gr: float, blur: float) -> Image.Image:
+    pad = int(gr + blur * 3 + 2)
+    g = Image.new("RGBA", (pad * 2, pad * 2), (0, 0, 0, 0))
+    ImageDraw.Draw(g).ellipse([pad - gr, pad - gr, pad + gr, pad + gr], fill=rgba)
+    return g.filter(ImageFilter.GaussianBlur(blur))
+
+
+def _orb(d: ImageDraw.ImageDraw, layer: Image.Image, cx: float, cy: float, v: View, r: float = 7.0) -> None:
+    """왼쪽 코랄 구슬. 듣기=숨쉬기, 생각=점 3개 물결, 말하기=소리에 맞춰 커짐, 알림=주황."""
+    s = SS * v.scale
+    t = v.t
+    if v.state == "thinking":
+        for i in range(3):
+            a = (math.sin(t * 7 - i * 0.8) + 1) / 2
+            x = cx - 7 + i * 7
+            y = cy - a * 3.5
+            rr = 2.3 + a * 0.5
+            col = tuple(int(CORAL[k] + (CORAL_HI[k] - CORAL[k]) * a) for k in range(3)) + (255,)
+            d.ellipse([(x - rr) * s, (y - rr) * s, (x + rr) * s, (y + rr) * s], fill=col)
+        return
+    base = AMBER if v.state == "alert" else CORAL
+    if v.state == "speaking":
+        pulse = 0.35 + 0.65 * min(1.0, v.level)
+    elif v.state in ("listening", "alert", "idle"):
+        pulse = (math.sin(t * 2.6) + 1) / 2
+    else:
+        pulse = 0.3
+    # 은은한 빛 (작은 조각만 흐리게 해서 빠르게)
+    gr = (r + 5 + round(pulse * 8) / 2) * s   # 0.5px 단위로 맞춰서 그림을 재사용
+    glow = _glow(base[:3] + (int(70 + 60 * round(pulse * 8) / 8),), gr, 5 * s)
+    pad = glow.width // 2
+    layer.alpha_composite(glow, (int(cx * s) - pad, int(cy * s) - pad))
+    rr = (r + pulse * 0.8) * s
+    d.ellipse([cx * s - rr, cy * s - rr, cx * s + rr, cy * s + rr], fill=base)
+    # 위쪽 하이라이트 (불투명한 밝은 색으로 - 투명 구멍 방지)
+    hi = tuple(min(255, int(c + (255 - c) * 0.35)) for c in base[:3]) + (255,)
+    hr = rr * 0.42
+    d.ellipse([cx * s - hr - rr * 0.2, cy * s - hr - rr * 0.32, cx * s + hr - rr * 0.2, cy * s + hr - rr * 0.32], fill=hi)
+    d.ellipse([cx * s - rr * 0.55, cy * s - rr * 0.35, cx * s + rr * 0.55, cy * s + rr * 0.75], fill=base)
+
+
+def _bars(d: ImageDraw.ImageDraw, x_right: float, cy: float, v: View) -> None:
+    """오른쪽 소리 막대 5개 (둥근 끝)."""
+    s = SS * v.scale
+    t = v.t
+    if v.state == "listening":
+        lvl = 0.12 + 0.88 * min(1.0, v.level * 1.4)
+    elif v.state == "speaking":
+        lvl = 0.45 + 0.35 * min(1.0, v.level)
+    else:
+        lvl = 0.06
+    for i in range(5):
+        wob = (math.sin(t * 8.5 + i * 1.25) + 1) / 2
+        hgt = 4 + 15 * lvl * (0.35 + 0.65 * wob) * (1 - abs(i - 2) * 0.16)
+        x = x_right - (4 - i) * 6.5
+        col = FG if v.state in ("listening", "speaking") else DIM
+        if v.state == "speaking" and i in (1, 2, 3):
+            col = CORAL_HI
+        w = 3.2
+        d.rounded_rectangle([(x - w / 2) * s, (cy - hgt / 2) * s, (x + w / 2) * s, (cy + hgt / 2) * s],
+                            radius=w / 2 * s, fill=col)
+
+
+def _notch_shape(d: ImageDraw.ImageDraw, w: float, h: float, s: float, ear: float = 9.0) -> None:
+    """화면 위 끝에 붙은 노치. 위쪽 양옆은 바깥으로 휘어지는 '어깨', 아래는 크게 둥글게."""
+    r = min(h / 2, 20)
+    ew = ear
+    # 몸통 (어깨 폭만큼 안쪽)
+    d.rounded_rectangle([ew * s, -r * s, (w - ew) * s, h * s], radius=r * s, fill=BLACK)
+    # 어깨: 위 모서리 바깥쪽 오목한 곡선
+    for x0, flip in ((0, False), (w - ew, True)):
+        sq = [x0 * s, 0, (x0 + ew) * s, ew * s]
+        d.rectangle(sq, fill=BLACK)
+        cx = x0 if not flip else x0 + ew
+        d.ellipse([(cx - ew) * s, 0, (cx + ew) * s, 2 * ew * s], fill=(0, 0, 0, 0))
+
+
+# ---------------------------------------------------------------- 노치
+def render_notch(v: View) -> Image.Image:
+    s = SS * v.scale
+    W, H = max(1, int(v.w * s)), max(1, int(v.h * s))
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    if v.h < 2:
+        return img.resize((max(1, int(v.w * v.scale)), 1))
+    d = ImageDraw.Draw(img)
+    _notch_shape(d, v.w, v.h, s)
+    ear = 9.0
+    if v.h >= 20:
+        cy = min(NOTCH_H / 2 + 1, v.h / 2)
+        _orb(d, img, ear + 18, cy, v)
+        d = ImageDraw.Draw(img)
+        _bars(d, v.w - ear - 16, cy, v)
+    out = img.resize((max(1, int(v.w * v.scale)), max(1, int(v.h * v.scale))), Image.LANCZOS)
+    _notch_text(out, v)
+    return out
+
+
+def _fade(col, a: float):
+    return col[:3] + (int(col[3] * max(0.0, min(1.0, a))),)
+
+
+def _notch_text(img: Image.Image, v: View) -> None:
+    sc = v.scale
+    d = ImageDraw.Draw(img)
+    ear = 9.0
+    cy = min(NOTCH_H / 2 + 1, v.h / 2)
+    label = STATE_LABEL.get(v.state, "")
+    a = v.text_alpha
+    if v.h < NOTCH_H + 8:
+        # 작은 노치: 가운데 상태 글자
+        if label and v.w > 170 and v.h > 24:
+            f = font(int(12 * sc))
+            tw = text_w(label, f)
+            d.text((img.width / 2 - tw / 2, cy * sc), label, font=f, fill=_fade(SUB, a), anchor="lm")
+        return
+    ft = font(int(14 * sc), True)
+    x0 = (ear + 34) * sc
+    d.text((x0, cy * sc), "클로드", font=ft, fill=_fade(FG, a), anchor="lm")
+    if label:
+        d.text((x0 + text_w("클로드", ft) + 8 * sc, cy * sc), label, font=font(int(12 * sc)),
+               fill=_fade(SUB, a), anchor="lm")
+    y = (NOTCH_H + 6) * sc
+    inner = (v.w - 52) * sc
+    px = (ear + 18) * sc  # GPT 목업: 안쪽 여백 18
+    if v.user_text and v.reply:
+        fq = font(int(12 * sc))
+        q = wrap("“" + v.user_text + "”", fq, inner, 1)
+        if q:
+            d.text((px, y), q[0], font=fq, fill=_fade(SUB, a))
+        y += 22 * sc
+    body = v.reply or v.user_text
+    fb = font(int(16 * sc))
+    for line in wrap(body, fb, inner, 3):
+        if y + 19 * sc > img.height:
+            break
+        d.text((px, y), line, font=fb, fill=_fade(FG if v.reply else SUB, a))
+        y += 24 * sc
+
+
+# ---------------------------------------------------------------- 팝업
+@lru_cache(maxsize=4)
+def _popup_shadow(scale: float) -> Image.Image:
+    s = SS * scale
+    W, H = int((POP_W + 2 * SHADOW) * s), int((POP_H + 2 * SHADOW) * s)
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([SHADOW * s, (SHADOW + 6) * s, (SHADOW + POP_W) * s,
+                                          (SHADOW + POP_H + 6) * s], radius=28 * s, fill=(0, 0, 0, 150))
+    sh = sh.filter(ImageFilter.GaussianBlur(12 * s))
+    return sh.resize((int((POP_W + 2 * SHADOW) * scale), int((POP_H + 2 * SHADOW) * scale)), Image.LANCZOS)
+
+
+def render_popup(v: View) -> Image.Image:
+    """그림자 포함 크기: (POP_W + 2*SHADOW) x (POP_H + 2*SHADOW)."""
+    sc = v.scale
+    s = SS * sc
+    card = Image.new("RGBA", (int(POP_W * s), int(POP_H * s)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(card)
+    d.rounded_rectangle([0, 0, POP_W * s - 1, POP_H * s - 1], radius=28 * s, fill=CARD, outline=CARD_LINE,
+                        width=max(1, int(s)))
+    _orb(d, card, 26, 26, v, r=6.5)
+    d = ImageDraw.Draw(card)
+    _bars(d, POP_W - 48, 26, v)
+    # 닫기(노치로 돌아가기) 버튼
+    cx, cy, cr = POP_W - 22, 26, 11
+    d.ellipse([(cx - cr) * s, (cy - cr) * s, (cx + cr) * s, (cy + cr) * s], fill=(40, 40, 44, 255))
+    k = 3.6
+    for a1, b1, a2, b2 in ((-k, -k, k, k), (-k, k, k, -k)):
+        d.line([(cx + a1) * s, (cy + b1) * s, (cx + a2) * s, (cy + b2) * s], fill=SUB, width=int(1.6 * s))
+    # 손잡이 (끌 수 있다는 표시)
+    d.rounded_rectangle([(POP_W / 2 - 16) * s, 7 * s, (POP_W / 2 + 16) * s, 10 * s], radius=2 * s,
+                        fill=(58, 58, 62, 255))
+    card = card.resize((int(POP_W * sc), int(POP_H * sc)), Image.LANCZOS)
+    out = _popup_shadow(sc).copy()
+    out.alpha_composite(card, (int(SHADOW * sc), int(SHADOW * sc)))
+    ox, oy = SHADOW, SHADOW
+
+    # 글자
+    d = ImageDraw.Draw(out)
+    ft = font(int(14 * sc), True)
+    d.text(((ox + 42) * sc, (oy + 26) * sc), "클로드", font=ft, fill=FG, anchor="lm")
+    st = v.state if v.state not in ("hidden", "hiding") else "idle"
+    lab = STATE_LABEL.get(st, "")
+    if st != "idle":
+        d.text(((ox + 42) * sc + text_w("클로드", ft) + 8 * sc, (oy + 26) * sc), lab, font=font(int(12 * sc)),
+               fill=SUB, anchor="lm")
+    d.line([(ox + 16) * sc, (oy + 48) * sc, (ox + POP_W - 16) * sc, (oy + 48) * sc], fill=(34, 34, 38, 255),
+           width=max(1, int(sc)))
+
+    items = list(v.history)
+    if v.user_text and (not items or items[-1][0] != v.user_text):
+        items.append((v.user_text, v.reply))
+    fb, fu = font(int(15 * sc)), font(int(13 * sc))
+    y = (oy + POP_H - 16) * sc
+    top = (oy + 58) * sc
+    inner = (POP_W - 48) * sc
+    for user, reply in reversed(items[-6:]):
+        rl = wrap(reply, fb, inner, 4) if reply else []
+        ul = wrap(user, fu, inner * 0.8, 2) if user else []
+        rh = len(rl) * 21 * sc
+        uh = (len(ul) * 18 + 14) * sc if ul else 0
+        block = rh + uh + 12 * sc  # GPT 목업: 요소 간격 12
+        if y - block < top:
+            break
+        y -= block
+        yy = y
+        if ul:
+            bw = max(text_w(line, fu) for line in ul) + 22 * sc
+            bx1 = (ox + POP_W - 16) * sc
+            d.rounded_rectangle([bx1 - bw, yy, bx1, yy + uh - 4 * sc], radius=12 * sc, fill=BUBBLE)
+            ty = yy + 5 * sc
+            for line in ul:
+                d.text((bx1 - bw + 11 * sc, ty), line, font=fu, fill=FG)
+                ty += 18 * sc
+            yy += uh
+        for line in rl:
+            d.text(((ox + 18) * sc, yy), line, font=fb, fill=FG)
+            yy += 21 * sc
+    if not items:
+        msg = "“클로드”라고 부르면 여기에 대화가 보여요"
+        f = font(int(12.5 * sc))
+        d.text(((ox + POP_W / 2) * sc, (oy + POP_H / 2 + 16) * sc), msg, font=f, fill=SUB, anchor="mm")
+        f2 = font(int(11 * sc))
+        d.text(((ox + POP_W / 2) * sc, (oy + POP_H - 20) * sc), "맨 위로 끌어 올리면 다시 노치가 돼요",
+               font=f2, fill=DIM, anchor="mm")
+    return out
+
+
+# ---------------------------------------------------------------- 미리보기 그림 (설명서용)
+def _desktop(w: int, h: int) -> Image.Image:
+    """밝은 바탕화면 비슷한 배경 (그라데이션)."""
+    bg = Image.new("RGB", (w, h))
+    px = bg.load()
+    for y in range(h):
+        for x in range(0, w):
+            t = x / w
+            u = y / h
+            r = int(70 + 60 * t + 30 * u)
+            g = int(90 + 40 * (1 - t) + 20 * u)
+            b = int(140 + 60 * (1 - u))
+            px[x, y] = (r, g, b)
+    return bg.convert("RGBA")
+
+
+def preview_sheet(path: str) -> None:
+    """상태별 노치와 팝업을 한 장에 모은 미리보기."""
+    scale = 1.0
+    states = [
+        ("부르는 순간 (듣는 중)", View(state="listening", level=0.6, t=0.4)),
+        ("생각 중", View(state="thinking", user_text="내일 서울 날씨 어때?", t=0.3)),
+        ("대답하는 중 (아래로 펼쳐짐)", View(state="speaking", user_text="내일 서울 날씨 어때?", level=0.5, t=0.7,
+                                    reply="내일 서울은 맑고 낮 기온은 4도까지 올라가요. 아침엔 영하 6도라 따뜻하게 입으세요.")),
+        ("알림", View(state="alert", reply="민수님, 알림이에요. 빨래 꺼내기.", t=0.2)),
+    ]
+    W = 1280
+    rows = []
+    for title, v in states:
+        v.scale = scale
+        v.w, v.h = notch_target(v)
+        rows.append((title, render_notch(v)))
+    pv = View(mode="popup", state="speaking", level=0.4, t=0.6, scale=scale,
+              history=[("유튜브 켜줘", "유튜브 열었어요."), ("볼륨 좀 줄여줘", "소리 줄였어요.")],
+              user_text="5분 뒤에 라면 알려줘", reply="5분 뒤, 오후 2시 35분에 알려 드릴게요.")
+    pop = render_popup(pv)
+    H = 60 + sum(max(110, r.height + 70) for _, r in rows) + 40
+    H = max(H, pop.height + 160)
+    sheet = _desktop(W, H)
+    d = ImageDraw.Draw(sheet)
+    d.text((40, 24), "클로드 음성비서 - 화면 미리보기", font=font(22, True), fill=(255, 255, 255, 255))
+    y = 80
+    for title, im in rows:
+        # 화면 위쪽 끝을 흉내 내는 검은 띠 없이, 화면 맨 위에 붙은 모습처럼 보이게 얇은 선 표시
+        cx = 420
+        d.line([(cx - 300, y), (cx + 300, y)], fill=(255, 255, 255, 70), width=1)
+        d.text((cx - 300, y - 22), title, font=font(14, True), fill=(255, 255, 255, 230))
+        sheet.alpha_composite(im, (int(cx - im.width / 2), y))
+        y += max(110, im.height + 70)
+    px, py = 860, 90
+    d.text((px + SHADOW, py - 30), "끌어 내리면 팝업 창", font=font(14, True), fill=(255, 255, 255, 230))
+    sheet.alpha_composite(pop, (px - 10, py))
+    sheet.convert("RGB").save(path, quality=95)
+
+
+if __name__ == "__main__":
+    out = sys.argv[1] if len(sys.argv) > 1 else "preview.png"
+    preview_sheet(out)
+    print("saved", out)

@@ -1,0 +1,143 @@
+{
+  "user_name": "",
+  "wake_words": [
+    "클로드"
+  ],
+  "wake_sensitivity": 0.75,
+  "wake_reply": "네",
+  "conversation_timeout_sec": 25,
+  "end_silence_sec": 0.8,
+  "end_phrases": [
+    "오케이 됐어",
+    "됐어",
+    "수고했어",
+    "들어가 봐",
+    "들어가봐",
+    "끝",
+    "그만",
+    "고마워 끝",
+    "이제 됐어"
+  ],
+  "mic_device": null,
+  "stt_engine": "whisper",
+  "whisper_model": "small",
+  "tts_voice": "ko-KR-SunHiNeural",
+  "tts_rate": "+10%",
+  "tts_volume": 0.6,
+  "filler_phrase": "잠시만요",
+  "filler_after_sec": 1.8,
+  "show_overlay": true,
+  "overlay_mode": "notch",
+  "popup_pos": null,
+  "anthropic_api_key": "",
+  "claude_model": "claude-opus-5-5",
+  "claude_effort": "low",
+  "claude_web_search": true,
+  "claude_fast": false,
+  "app_icon": "1",
+  "webcam_gestures": false,
+  "webcam_index": 0,
+  "sites": {
+    "회사 메일": "https://mail.naver.com"
+  },
+  "apps": [
+    {
+      "name": "마인크래프트",
+      "aliases": [
+        "마크",
+        "마인크래프트",
+        "커스포지",
+        "커즈포지",
+        "curseforge"
+      ],
+      "target": "",
+      "type": "game"
+    },
+    {
+      "name": "스팀",
+      "aliases": [
+        "스팀",
+        "steam"
+      ],
+      "target": "steam://open/main",
+      "type": "app"
+    },
+    {
+      "name": "크롬",
+      "aliases": [
+        "크롬",
+        "chrome",
+        "구글 크롬"
+      ],
+      "target": "",
+      "type": "app"
+    },
+    {
+      "name": "카카오톡",
+      "aliases": [
+        "카톡",
+        "카카오톡"
+      ],
+      "target": "",
+      "type": "app"
+    },
+    {
+      "name": "메모장",
+      "aliases": [
+        "메모장"
+      ],
+      "target": "notepad.exe",
+      "type": "app"
+    },
+    {
+      "name": "계산기",
+      "aliases": [
+        "계산기"
+      ],
+      "target": "calc.exe",
+      "type": "app"
+    },
+    {
+      "name": "파일 탐색기",
+      "aliases": [
+        "탐색기",
+        "파일 탐색기",
+        "내 pc",
+        "내 컴퓨터"
+      ],
+      "target": "explorer.exe",
+      "type": "app"
+    }
+  ],
+  "overlay_smooth": true,
+  "shop_default": "쿠팡",
+  "mail_app": "gmail",
+  "mail_confirm_sec": 60,
+  "contacts": {
+    "예시 이름": "example@example.com"
+  },
+  "kakao_names": {
+    "예시 이름": "카톡에 보이는 채팅방 이름"
+  },
+  "kakao_confirm_sec": 40,
+  "ai_order": [
+    "gemini",
+    "claude_pro",
+    "claude_api",
+    "gpt",
+    "grok"
+  ],
+  "ai_max_tries": 3,
+  "ai_models": {
+    "gemini": "gemini-3.8-flash",
+    "gpt": "gpt-6-luna",
+    "grok": "grok-4.7"
+  },
+  "claude_pro_enabled": true,
+  "claude_pro_model": "haiku",
+  "claude_pro_effort": "low",
+  "claude_pro_web_search": true,
+  "claude_pro_path": "",
+  "auto_update": true,
+  "update_check_hours": 6
+}
