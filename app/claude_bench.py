@@ -23,7 +23,7 @@ def say(s: str) -> None:
 
 def run(args: list[str], stdin: str = "", timeout: float = 90.0) -> tuple[float, str, str]:
     t0 = time.time()
-    kw = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    kw = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE,
               cwd=str(fb._cli_workdir()), env=fb._cli_env())
     if sys.platform == "win32":
         kw["creationflags"] = 0x08000000
@@ -102,6 +102,13 @@ def main() -> None:
         say("  " + n)
     import shared_context as sc
     from config import load_settings
+    t1 = time.time()
+    td = sc.discover(load_settings())
+    say(f"구글 읽기 도구 찾기 {time.time() - t1:.1f}초: 전체 {td.get('all_count')}개 중 읽기 {len(td.get('read') or [])}개")
+    for n in (td.get("read") or [])[:20]:
+        say("  읽기 허용: " + n)
+    for m in (td.get("servers") or [])[:10]:
+        say(f"  연결: {m}")
     t1 = time.time()
     ok, msg = sc.refresh(load_settings())
     d = sc.load()

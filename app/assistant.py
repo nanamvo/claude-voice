@@ -188,6 +188,11 @@ class Assistant:
         threading.Thread(target=self._watch_timeout, daemon=True, name="timeout").start()
         self._prewarm_ai()
         try:
+            import health
+            health.start()   # 속도·연결 상태를 PC 안 logs\\health.json 에 숫자로만 남김
+        except Exception:  # noqa: BLE001
+            log.exception("상태 기록을 시작하지 못함")
+        try:
             import shared_context
             shared_context.start(self.settings)
         except Exception:  # noqa: BLE001

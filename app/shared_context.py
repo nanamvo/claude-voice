@@ -20,12 +20,94 @@ import fallback_ai as fb
 
 log = logging.getLogger("shared")
 
+# 2026-12-14 PC 확인: 이 PC 의 Claude Code 에는 구글 도구가 'plugin:small-business:gmail / google-calendar /
+# google-drive' 와 'claude.ai Google Docs / Sheets' 이름으로 붙어 있음 (claude.ai Calendar·Gmail 은 없음).
+# 그래서 이름을 짐작해 적지 않고, 켤 때 실제 도구 목록을 받아서(discover) 읽기 도구만 골라 씀.
 CAL = "mcp__claude_ai_Google_Calendar__"
 GMAIL = "mcp__claude_ai_Gmail__"
 DRIVE = "mcp__claude_ai_Google_Drive__"
 READ_TOOLS = [CAL + "list_events", CAL + "list_calendars", CAL + "search_events", CAL + "get_event",
               DRIVE + "read_file_content", DRIVE + "get_file_metadata"]
 MAIL_TOOLS = [GMAIL + "search_threads"]
+
+_GOOGLE = re.compile(r"(google|gmail|calendar|drive|docs)", re.I)
+_READ = re.compile(r"^(list|get|read|search|query|fetch)_")
+_WRITEY = re.compile(r"(send|create|update|delete|trash|modify|draft|label|share|copy|move|respond|upload|write|"
+                     r"append|insert|clear|batch|download|permission|access|suggest|spam|forward|reply|import)", re.I)
+
+
+def split_tools(names: list[str], mail: bool = True) -> tuple[list[str], list[str]]:
+    """실제 도구 이름들 -> (허용할 구글 읽기 도구, 막을 나머지 MCP 도구)."""
+    read, block = [], []
+    for n in names:
+        if not isinstance(n, str) or not n.startswith("mcp__") or n.count("__") < 2:
+            continue
+        server, short = n[5:].rsplit("__", 1)
+        ok = bool(_GOOGLE.search(server)) and bool(_READ.match(short)) and not _WRITEY.search(short)
+        if ok and not mail and "gmail" in server.lower():
+            ok = False
+        (read if ok else block).append(n)
+    return read, block
+
+
+def _tools_path():
+    from config import data_dir
+    return data_dir() / "shared_tools.json"
+
+
+def discover(settings: dict, timeout: float = 90.0) -> dict:
+    """이 PC 의 Claude Code 가 가진 도구 이름을 받아 옴 (말은 안 시키고, 시작 정보만 받고 바로 끔)."""
+    exe = fb.claude_code_path(settings)
+    if not exe:
+        return {}
+    args = [exe, "-p", "--model", "haiku", "--tools", "", "--setting-sources", "user", "--no-session-persistence",
+            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+    proc = fb._popen_raw(args)
+    names: list[str] = []
+    servers: list = []
+    t0 = time.time()
+    try:
+        proc.stdin.write(fb.user_line("ok"))
+        proc.stdin.flush()
+        while time.time() - t0 < timeout:
+            ln = proc.stdout.readline()
+            if not ln:
+                break
+            try:
+                o = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(o, dict) and o.get("type") == "system" and o.get("subtype") == "init":
+                names = [str(x) for x in (o.get("tools") or [])]
+                servers = [{"name": str(m.get("name", ""))[:60], "status": str(m.get("status", ""))[:20]}
+                           for m in (o.get("mcp_servers") or []) if isinstance(m, dict)]
+                break
+    except Exception as e:  # noqa: BLE001
+        log.warning("도구 목록 받기 실패: %s", e)
+    finally:
+        fb._kill(proc)
+    read, block = split_tools(names, settings.get("shared_mail", True))
+    d = {"at": time.time(), "read": read, "block": block,
+         "servers": [m for m in servers if _GOOGLE.search(m["name"])], "all_count": len(names)}
+    if names:
+        try:
+            _tools_path().write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+    log.info("구글 읽기 도구 %d개 찾음 (%.1f초): %s", len(read), time.time() - t0, read)
+    return d
+
+
+def tools(settings: dict, fresh: bool = False) -> dict:
+    if not fresh:
+        try:
+            d = json.loads(_tools_path().read_text(encoding="utf-8"))
+            if time.time() - float(d.get("at", 0)) < 86400 and d.get("read"):
+                return d
+        except (OSError, ValueError):
+            pass
+    return discover(settings)
+
 
 _lock = threading.Lock()
 _state = {"running": False, "last_try": 0.0}
@@ -67,18 +149,27 @@ def _prompt(settings: dict) -> str:
     return "\n".join(parts)
 
 
-def refresh(settings: dict, timeout: float = 150.0) -> tuple[bool, str]:
+def refresh(settings: dict, timeout: float = 150.0, fresh_tools: bool = False) -> tuple[bool, str]:
     """지금 새로 읽어 옴 (몇십 초 걸림). (성공 여부, 한 줄 설명)"""
     exe = fb.claude_code_path(settings)
     if not exe:
         return False, "이 PC 에서 Claude Code 를 찾지 못했어요"
-    tools = list(READ_TOOLS) + (MAIL_TOOLS if settings.get("shared_mail", True) else [])
-    tools += [t for t in (settings.get("shared_extra_tools") or []) if isinstance(t, str) and "__" in t
-              and re.search(r"__(list|get|read|search)_", t)]
+    td = tools(settings, fresh=fresh_tools)
+    allow = list(td.get("read") or [])
+    allow += [t for t in (settings.get("shared_extra_tools") or []) if isinstance(t, str)
+              and t in split_tools([t], settings.get("shared_mail", True))[0]]
+    if not allow:
+        return False, "구글 읽기 도구를 찾지 못했어요 (Claude Code 에 구글 연결이 없거나 꺼져 있음)"
+    # 구글 연결이 사용자 설정(플러그인)에 있어서 user 설정은 읽되, 읽기 아닌 MCP 도구는 모두 막음
+    # (사용자 설정에 '모두 허용' 같은 게 있어도 --disallowedTools 가 이김). 기본 도구(파일·명령)는 --tools "" 로 없음.
     args = [exe, "-p", "--model", settings.get("shared_model", "haiku"), "--effort", "low",
-            "--tools", "", "--setting-sources", "", "--no-session-persistence",
-            "--allowedTools", *tools, "--output-format", "json"]
-    sysf = fb._write_system("너는 자료를 읽어서 JSON 으로 정리만 하는 도우미야. 읽기 도구만 쓴다.")
+            "--tools", "", "--setting-sources", "user", "--no-session-persistence",
+            "--allowedTools", *allow]
+    if td.get("block"):
+        args += ["--disallowedTools", *td["block"]]
+    args += ["--output-format", "json"]
+    sysf = fb._write_system("너는 자료를 읽어서 JSON 으로 정리만 하는 도우미야. 읽기 도구만 쓴다. "
+                            "캘린더·지메일·구글 드라이브/문서 도구 중 이름이 list/get/read/search 로 시작하는 것만 쓸 수 있다.")
     args += ["--system-prompt-file", str(sysf)]
     t0 = time.time()
     proc = fb._popen_raw(args)
