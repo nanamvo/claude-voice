@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.41",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.41.zip",
-  "notes": "대답할 때 방금 PC에서 한 일(틀어 준 노래 등)을 알고 '이 가수 누구야'에 답함, 군말 없이 답부터",
-  "sha256": "6a43332a3c32761733011c2e9724ee345ead887ea11ccd1da510485a91219036",
-  "size": 789161,
-  "sig": "oR0pzIpmUbqLN1wWVIUmgILa6dbmILb5yQrKBcCAHUtixLr1lNFzdRQxkUmXs88UxxQ2RgBrzwS6FgZ9sZsgCg=="
+  "version": "2026.12.13.42",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.42.zip",
+  "notes": "대답: 첫 문장에 결론과 이유, '그럼 더 싼 건?' 같은 이어 묻기를 앞 주제로 이해, 대상이 빠지면 한 가지만 되묻기",
+  "sha256": "b2f4ec284e0c06a56682cca86663bd255c29ad2d50de6e3de22f7b1cc52aea22",
+  "size": 789382,
+  "sig": "GSorq2r/nwqNfEknxNCg5bAGcpnmOK2TezJxP+XL7enuH3w+AjSpb9+A2sSGcibnMgI8Dd+Cgj7TOzpY93gnBw=="
 }
