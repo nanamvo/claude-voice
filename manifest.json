@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.27",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.27.zip",
-  "notes": "노치 상태 색을 색약 친화 색으로 바꿈 (듣기 파랑, 생각 은빛, 말하기 금빛, 오류 다홍+느낌표+멈춘 선). 상태마다 움직임과 왼쪽 표시 모양도 다르게 (생각 = 도는 호, 말하기 = 퍼지는 고리).",
-  "sha256": "18e5c65d0da0f51df48c8b78db20e6326fcf142a1582b25836ace33f6b22766e",
-  "size": 750529,
-  "sig": "rV3F6qaeTxaKNoBPUKq6NwwdliFn8HaR2gUxPdf/5KbNNcjryjdEScRcJv7RI/57rer02cWtXR5WeNALik34CQ=="
+  "version": "2026.12.13.28",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.28.zip",
+  "notes": "노치 빛 실을 지난 시안 모양 그대로 되돌림. 생각 중 색은 초록.",
+  "sha256": "06afd1987c38f2d58c1fd9ae1d3f2106205ceb2595203962da87dc938fa2e831",
+  "size": 750360,
+  "sig": "LKFVUlUKLPS3mIYtKhrGtxuJNFKlh39RYR9BdEpZBXguLb5HkM7HjYv0dP2UxUOkyocNuezVPiTLFPPNW1YFBg=="
 }
