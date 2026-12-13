@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.16",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.16.zip",
-  "notes": "박수 두 번으로 부르기(설정에서 켜기), 혼자 깨어나는 받아쓰기 거르기 강화, 노치 한 번 누르면 말 멈춤",
-  "sha256": "51f191f7a47cb0e13920ed937a67b3a4118465409d54a786686d42c49de257c3",
-  "size": 678295,
-  "sig": "lNCqrpKCmBozq4/lVj7/AFZ/61jINaEG1jlM1lT1TjglaRDEh/r6BA/Yh2xLf6b0W8HnUk5IAsQ5XMqs7OTIDQ=="
+  "version": "2026.12.13.17",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.17.zip",
+  "notes": "박수로 부르기 기능과 설정 스위치를 뺐어요",
+  "sha256": "b544d14c764f3f852f29be910e56fd44c9ccdc6276df1c35859e1f7555df5845",
+  "size": 677034,
+  "sig": "jiuO/qMoUlwuQ5pO58lS2xIulexvFXw8Nqyk54wuiDoYkMQo1C1H1NZpqWyIfGZo5qZaywlC9/5G3qvQmBPpBg=="
 }
