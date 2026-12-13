@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.8",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.8.zip",
-  "notes": "받아쓰기 엔진 비교 기능: '클로드, 받아쓰기 비교해줘'로 스몰·터보·한국어 터보를 이 컴퓨터에서 직접 재고, 제일 나은 걸로 바꿀 수 있어요.",
-  "sha256": "50275342372a25cdfd85bd7022302b9ec7b3d9f539e5425e62d81387890a5403",
-  "size": 630083,
-  "sig": "Wqcy7zptXIykhHrJekN/kQzArXw1Wcsf5oAukdfPDT3rN4J7YDrYj78q7IadfumvBYeLg+opSPNoXUiWaVusAA=="
+  "version": "2026.12.13.9",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.9.zip",
+  "notes": "유튜브 일시정지·다시 재생·다음 영상을 검색 대신 바로 조작해요. '1시정지', '일수장시' 같은 받아쓰기 실수도 알아들어요.",
+  "sha256": "b59fc700c9b518882214ead1d45287b5393a356ad8a697223e245d2f0fe1a4d2",
+  "size": 631357,
+  "sig": "Y55yvFfsprXMhs556K5F1u75/nzbWC3Qv9dX5D2PUi0oRRCqL0zNodIetmzju6t+bbXLP2CKTWhOzSF2OojeAw=="
 }
