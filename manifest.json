@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.26",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.26.zip",
-  "notes": "노치 기본 모양을 빛 실로 (주선 하나만 밝게, 생각 중엔 빛이 흘러감). 다른 모양은 설정에서 그대로 고를 수 있음",
-  "sha256": "947b780d43202d064d3c0bd2d00a2eb3e3e014c78c981dc6e057521b6be70673",
-  "size": 749540,
-  "sig": "ENjhtc3fO2MrF8GbcGCabZavmi6k17keOn+UNoA3FHnKZcB0mtS0zH/qlg2qdL29OzrYEWgm5Sl0YL2f1z+lAQ=="
+  "version": "2026.12.13.27",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.27.zip",
+  "notes": "노치 상태 색을 색약 친화 색으로 바꿈 (듣기 파랑, 생각 은빛, 말하기 금빛, 오류 다홍+느낌표+멈춘 선). 상태마다 움직임과 왼쪽 표시 모양도 다르게 (생각 = 도는 호, 말하기 = 퍼지는 고리).",
+  "sha256": "18e5c65d0da0f51df48c8b78db20e6326fcf142a1582b25836ace33f6b22766e",
+  "size": 750529,
+  "sig": "rV3F6qaeTxaKNoBPUKq6NwwdliFn8HaR2gUxPdf/5KbNNcjryjdEScRcJv7RI/57rer02cWtXR5WeNALik34CQ=="
 }
