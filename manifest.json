@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.29",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.29.zip",
-  "notes": "사진 미리보기 새 모양: 노치 바로 아래 큰 사진 1장 + 작은 사진 2장, 매끈한 모서리와 은은한 그림자, 흰 굵은 설명. 누르거나 15초 지나면 닫힘.",
-  "sha256": "931ceaab4ec16d46871846ea4e25713e7b20282e2c2115758eef6bcfc8f2a340",
-  "size": 752182,
-  "sig": "i95AvB00803RAsBlyIimw3Tj/nzxuJ8Uhu7gSHf9GJEZ09ts6C7vTE1BCDKIDo8yoUAtHcXtOcTQQIqrLvxWBw=="
+  "version": "2026.12.13.30",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.30.zip",
+  "notes": "설정 창을 노치와 같은 검정+은빛으로 바꿈. 로고는 빛 실(열 때 잠깐 일렁임), 저장 버튼만 흰색, 생각 중 설명을 초록으로 고침",
+  "sha256": "c42f58bb728e4405ff261d28ccf4bc5ff2914e98e23e8856685ed7f82fe8f3d9",
+  "size": 753371,
+  "sig": "3A+ORYm1RiCa8dgWwWUMjMgd8bs7KZ06nyUHCrWRzmLuJJ9uQdlzcvTGy1Nkq5d6+XGRziLK+qlMHUcn5PbyBQ=="
 }
