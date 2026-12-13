@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.22",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.22.zip",
-  "notes": "노치 빨간 깜빡임 없앰(구슬 고정, 목소리는 막대만), 알림=종·오류=느낌표, 노치 색 3가지, 설정 버튼 모양 통일(캡슐/윈도우11)",
-  "sha256": "1432359c66d3c33eb4490581428cc33931acafc41f5431de486bceb67d3a6edf",
-  "size": 734508,
-  "sig": "N3N9Zk9MqGJkkJ4qjY03dopvp/Q6Arz6DeUjDI2dhzNGnw9P95zC4dXyQ2fKt4Z6efqacTK8dL141Q99huSUAA=="
+  "version": "2026.12.13.23",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.23.zip",
+  "notes": "노치를 목소리에 반응하는 빛(별빛 구·빛 고리·빛 실)으로 새로 디자인, 부르고 한 말을 '저한테 하신 말씀 아닌 줄' 하고 넘기던 문제 고침, 고른 목소리 대신 다른 목소리가 나오면 이유를 한 번 알리고 설정에 실제 목소리 표시",
+  "sha256": "3723af41733603d34b8696fc448e12c3e95f600cd7351eb1327beac1a54b15f5",
+  "size": 742965,
+  "sig": "hXqnRfFBNZ4aVNLe2CAgwAvdY7JInTm5SJtFXjAg3cEAcPzVtp4wkNZN2L2CXHHrE+jCw5g7IZBquEXEtSSYDA=="
 }
