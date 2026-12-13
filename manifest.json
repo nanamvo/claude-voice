@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.11",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.11.zip",
-  "notes": "검색 대답이 늦어도 멈추지 않음(8초 안내, 30초면 브라우저로), 검색해서 알려주기, 사진 띄우기, 받아쓰기 바로잡기",
-  "sha256": "0d07a7678d9290c60daa2c0d4309023e1c457bea29903a243288c465b45cb22a",
-  "size": 660046,
-  "sig": "rPHarMGqoA060+kAxQZsCaWpJOhrw36XxjirpwTs+CSISYtHpPJVTOtu87I9WDMy4qajOYL8y+X9gaHHeZDBDg=="
+  "version": "2026.12.13.12",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.12.zip",
+  "notes": "Deepgram 받아쓰기(안 되면 PC 받아쓰기로 자동 전환), 고쳐 말하면 배우기, 녹음 모으기(동의할 때만)",
+  "sha256": "a0163b9df49d3361ed4d19e28c09c38752924463e94df0eb978fcea1471d9715",
+  "size": 670594,
+  "sig": "r/xrAWVoM3R1gLoTHNmGQW/8k5OruxpfzQ7hXJLdC/AyOiGbSbLfhXAEkuE/qPDcquWNMLMYzlPSrTZ9nLfwCw=="
 }
