@@ -79,3 +79,10 @@
 견적서 파일 열어줘|find_file
 어제 받은 엑셀 파일 찾아줘|find_file
 엑셀 켜줘|open_app
+30초 뒤로|yt_key
+1.5배속|yt_speed
+자막 켜줘|yt_key
+처음부터 다시|yt_key
+새 탭 열어|hotkey
+새로고침|hotkey
+복사해|hotkey

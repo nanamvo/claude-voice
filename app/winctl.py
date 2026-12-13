@@ -179,6 +179,23 @@ def close(w: Win) -> None:
     ctypes.windll.user32.PostMessageW(w.hwnd, 0x0010, 0, 0)  # WM_CLOSE
 
 
+STILL_OPEN: set[int] = set()   # 시험용: 닫히지 않은 척할 창
+
+
+def still_open(wins: list, wait: float = 0.8) -> list:
+    """닫으라고 한 창 중 아직 남아 있는 것 (저장할지 묻는 창이 뜬 경우 등)."""
+    if FAKE_WINDOWS is not None or _dry():
+        return [w for w in wins if w.hwnd in STILL_OPEN]
+    import ctypes
+    u = ctypes.windll.user32
+    end = time.time() + wait
+    left = list(wins)
+    while left and time.time() < end:
+        time.sleep(0.15)
+        left = [w for w in left if u.IsWindow(w.hwnd) and u.IsWindowVisible(w.hwnd)]
+    return left
+
+
 def close_tab(w: Win) -> None:
     """브라우저 안의 그 탭만 닫기 (앞으로 가져와서 Ctrl+W)."""
     actions._record("win_close_tab", w.title)
@@ -425,3 +442,28 @@ def now_playing() -> str:
             if name and name.lower() not in ("youtube", "spotify", "spotify free", "spotify premium", "멜론"):
                 return name[:80]
     return ""
+
+
+def own_focus() -> bool:
+    """지금 키보드 입력이 비서 자신(노치·설정 창)에 가 있는지."""
+    if FAKE_WINDOWS is not None or _dry():
+        return False
+    import ctypes
+    u = ctypes.windll.user32
+    pid = ctypes.c_ulong()
+    u.GetWindowThreadProcessId(u.GetForegroundWindow(), ctypes.byref(pid))
+    return pid.value == os.getpid()
+
+
+VIDEO_TITLES = ("youtube", "유튜브")
+
+
+def video_window() -> Win | None:
+    """키를 보낼 영상 창: 맨 앞이 유튜브면 그 창, 아니면 열린 유튜브 창 중 맨 위."""
+    front = foreground()
+    if front and front.exe in BROWSERS and any(v in front.title.lower() for v in VIDEO_TITLES):
+        return front
+    for w in windows():
+        if w.exe in BROWSERS and any(v in w.title.lower() for v in VIDEO_TITLES):
+            return w
+    return None

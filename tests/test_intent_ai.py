@@ -325,3 +325,71 @@ def test_slow_ai_on_clear_order_asks_instead_of_chatting(monkeypatch):
     a2 = make()
     a2.handle_segment(seg("클로드 오늘 할 일 정리하는 방법 알려줘"))
     assert a2.brain.calls
+
+
+def test_close_reports_truthfully_when_window_stays():
+    winctl.FAKE_WINDOWS = [winctl.Win(7, "제목 없음 - 메모장", "notepad.exe")]
+    winctl.STILL_OPEN.add(7)
+    try:
+        a = make()
+        a.handle_segment(seg("클로드 메모장 닫아줘"))
+        assert "아직 안 닫혔어요" in a.said[-1]
+    finally:
+        winctl.FAKE_WINDOWS = None
+        winctl.STILL_OPEN.clear()
+
+
+def test_video_seek_speed_and_captions_go_to_youtube_window():
+    winctl.FAKE_WINDOWS = [winctl.Win(2, "메모장", "notepad.exe"), winctl.Win(1, "고양이 - YouTube - Chrome", "chrome.exe")]
+    try:
+        a = make()
+        actions.performed.clear()
+        a.handle_segment(seg("클로드 30초 뒤로"))
+        assert ("win_focus", "고양이 - YouTube - Chrome") in actions.performed
+        assert actions.performed.count(("hotkey", ("j",))) == 3
+        assert "30초 뒤로" in a.said[-1]
+        actions.performed.clear()
+        a.handle_segment(seg("되돌려 줘"))
+        assert actions.performed.count(("hotkey", ("l",))) == 3
+        actions.performed.clear()
+        a.handle_segment(seg("클로드 1.5배속으로 해줘"))
+        assert actions.performed.count(("hotkey", ("shift", ","))) == 7
+        assert actions.performed.count(("hotkey", ("shift", "."))) == 4
+        actions.performed.clear()
+        a.handle_segment(seg("클로드 자막 켜줘"))
+        assert ("hotkey", ("c",)) in actions.performed
+    finally:
+        winctl.FAKE_WINDOWS = None
+
+
+def test_video_keys_without_youtube_says_so():
+    winctl.FAKE_WINDOWS = [winctl.Win(2, "메모장", "notepad.exe")]
+    try:
+        a = make()
+        actions.performed.clear()
+        a.handle_segment(seg("클로드 10초 앞으로"))
+        assert not [x for x in actions.performed if x[0] == "hotkey"]
+        assert "유튜브 영상 창을 못 찾았어요" in a.said[-1]
+    finally:
+        winctl.FAKE_WINDOWS = None
+
+
+def test_browser_and_edit_keys():
+    from commands import parse
+    cases = {"새 탭 열어": ("ctrl", "t"), "탭 닫아": ("ctrl", "w"), "뒤로 가기": ("alt", "left"),
+             "새로고침": ("f5",), "맨 위로": ("home",), "확대해줘": ("ctrl", "="), "글자 작게": ("ctrl", "-"),
+             "복사해": ("ctrl", "c"), "붙여넣어": ("ctrl", "v"), "전부 선택해": ("ctrl", "a")}
+    for text, keys in cases.items():
+        i = parse(text)
+        assert i.kind == "hotkey" and tuple(i.params["keys"]) == keys, text
+    for k in ("ctrl", "=", "-", "shift", ".", ","):
+        assert actions._vk(k) is not None
+    assert parse("소리 크게").kind == "volume"
+    assert parse("엑셀 켜줘").kind != "hotkey"
+
+
+def test_ctrl_z_when_nothing_to_undo_but_user_says_execute_undo():
+    a = make()
+    actions.performed.clear()
+    a.handle_segment(seg("클로드 실행 취소"))
+    assert ("hotkey", ("ctrl", "z")) in actions.performed

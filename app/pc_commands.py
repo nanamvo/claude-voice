@@ -40,7 +40,7 @@ def is_undo(t: str) -> bool:
 
 def parse_pc(t: str, raw: str):
     if is_undo(t):
-        return "undo", {}
+        return "undo", {"ctrlz": "실행" in t}
     # 소리 조금 더 ('좀 더 크게', '더 줄여', '음소거 풀어')
     if re.fullmatch(r"(소리|볼륨)?\s*(좀\s*)?(조금\s*)?더\s*(크게|키워|올려)\s*(해|틀어)?" + _TAIL, t):
         return "volume", {"dir": "up", "amount": 10}
@@ -64,6 +64,12 @@ def parse_pc(t: str, raw: str):
     fq = _file_query(t)
     if fq:
         return "find_file", fq
+    v = parse_video(t)
+    if v:
+        return v
+    k = parse_keys(t)
+    if k:
+        return k
     # 지금 보고 있는 것 닫기 ('이거 꺼 줘', '지금 보는 거 닫아')
     if re.fullmatch(r"(이거|이것|얘|지금\s*(보는|켜진|켜져\s*있는|열린|열려\s*있는|틀어\s*놓은)\s*(거|것|창|탭)|이\s*탭|앞에\s*있는\s*(거|창))"
                     r"\s*(좀\s*)?(닫아|꺼|종료\s*해|종료)\s*(버려)?" + _TAIL, t):
@@ -167,3 +173,73 @@ def _file_query(t: str):
         return None
     act = "find" if m.group("act") in ("찾아", "어디") else "open"
     return {"words": words[:4], "kind": kind, "when": when, "act": act}
+
+
+# ---- 영상(유튜브) 조작: 유튜브 창을 앞으로 가져와서 단축키
+_NUM = {"한": 1, "하나": 1, "두": 2, "둘": 2, "세": 3, "셋": 3, "네": 4, "넷": 4, "다섯": 5, "여섯": 6,
+        "일곱": 7, "여덟": 8, "아홉": 9, "열": 10, "스무": 20, "이십": 20, "삼십": 30, "사십": 40, "오십": 50,
+        "육십": 60, "십": 10, "일": 1, "이": 2, "삼": 3, "사": 4, "오": 5}
+
+
+def _secs(s: str | None, unit: str | None) -> int:
+    if not s:
+        return 10
+    s = s.strip()
+    n = int(s) if s.isdigit() else _NUM.get(s, 10)
+    return n * 60 if unit and unit.startswith("분") else n
+
+
+def parse_video(t: str):
+    m = re.fullmatch(r"(?:영상\s*)?(?:(\d+|[가-힣]{1,2})\s*(초|분)\s*)?(?:만\s*)?(뒤로|되감아|되감기|뒤로\s*감아|뒤로\s*돌려|앞으로\s*감아|앞으로\s*감기|빨리\s*감아|빨리\s*감기|앞으로|건너뛰어|넘겨)"
+                     r"\s*(가|가\s*줘|해|줘|해\s*줘|감아\s*줘|돌려\s*줘)?\s*(줘|요)?", t)
+    if m and (m.group(1) or not re.fullmatch(r"(앞으로|넘겨|건너뛰어)", m.group(3))):
+        back = m.group(3).startswith(("뒤", "되"))
+        n = max(1, min(30, round(_secs(m.group(1), m.group(2)) / 10)))
+        return "yt_key", {"keys": ["j" if back else "l"], "times": n,
+                          "say": f"{n * 10}초 {'뒤로' if back else '앞으로'} 갔어요."}
+    if re.fullmatch(r"(영상\s*)?(처음부터|맨\s*처음부터)\s*(다시)?\s*(틀어|봐|재생)?" + _TAIL, t):
+        return "yt_key", {"keys": ["0"], "times": 1, "say": "처음부터 틀었어요."}
+    if re.fullmatch(r"(영상\s*)?자막\s*(좀\s*)?(켜|꺼|보여|없애|띄워)" + _TAIL, t):
+        return "yt_key", {"keys": ["c"], "times": 1, "say": "자막을 바꿨어요."}
+    m = re.fullmatch(r"(영상\s*)?(?:재생\s*)?(?:속도|배속)?\s*(?:좀\s*)?(빠르게|느리게|올려|내려|높여|낮춰)\s*(해|틀어)?" + _TAIL, t)
+    if m and re.search(r"(속도|배속|빠르게|느리게)", t):
+        up = m.group(2) in ("빠르게", "올려", "높여")
+        return "yt_key", {"keys": ["shift", "." if up else ","], "times": 1,
+                          "say": "조금 빠르게 했어요." if up else "조금 느리게 했어요."}
+    m = re.fullmatch(r"(?:영상\s*)?(?:속도\s*)?(0|1|2|영|일|이|한|두|보통|원래)\s*(?:(?:점|\s)\s*(25|5|75|이오|오|칠오))?\s*(배속|배|속도)\s*(으로|로)?\s*(해|틀어|바꿔|맞춰)?" + _TAIL, t)
+    if m:
+        head = {"영": "0", "일": "1", "이": "2", "한": "1", "두": "2", "보통": "1", "원래": "1"}.get(m.group(1), m.group(1))
+        tail = {"이오": "25", "오": "5", "칠오": "75"}.get(m.group(2) or "", m.group(2) or "")
+        v = head + ("." + tail if tail else "")
+        if m.group(1) in ("보통", "원래") or m.group(3) != "속도" or tail:
+            steps = {"0.5": 1, "0.75": 2, "1": 3, "1.25": 4, "1.5": 5, "1.75": 6, "2": 7}.get(v)
+            if steps is not None:
+                return "yt_speed", {"steps": steps, "say": f"{v}배속으로 했어요." if v != "1" else "보통 속도로 했어요."}
+    return None
+
+
+# ---- 브라우저·편집 단축키 (지금 앞에 있는 창에)
+_KEYS = [
+    (r"(새\s*탭|탭\s*하나\s*더|새\s*창)\s*(좀\s*)?(열어|띄워|만들어|켜)", ["ctrl", "t"], "새 탭을 열었어요."),
+    (r"(이\s*)?탭\s*(좀\s*)?(닫아|꺼|없애)", ["ctrl", "w"], "탭을 닫았어요."),
+    (r"(닫은\s*탭|방금\s*닫은\s*탭)\s*(다시\s*)?(열어|살려|복구)", ["ctrl", "shift", "t"], "닫은 탭을 다시 열었어요."),
+    (r"(뒤로\s*가기|뒤로\s*가|이전\s*페이지(로)?(\s*가)?|전\s*페이지(로)?(\s*가)?)", ["alt", "left"], "이전 페이지로 갔어요."),
+    (r"(앞으로\s*가기|다음\s*페이지(로)?(\s*가)?)", ["alt", "right"], "다음 페이지로 갔어요."),
+    (r"(새로\s*고침|새로\s*고쳐|페이지\s*새로\s*불러)\s*(해)?", ["f5"], "새로 고쳤어요."),
+    (r"(맨\s*위로|제일\s*위로|위로\s*끝까지)\s*(가|올려|올라가)?", ["home"], "맨 위로 갔어요."),
+    (r"(맨\s*아래로|맨\s*밑으로|제일\s*아래로|끝까지\s*내려)\s*(가|내려|내려가)?", ["end"], "맨 아래로 갔어요."),
+    (r"(화면|글자|글씨|페이지)?\s*(좀\s*)?(확대|크게)\s*(해|키워)?", ["ctrl", "="], "크게 했어요."),
+    (r"(화면|글자|글씨|페이지)?\s*(좀\s*)?(축소|작게)\s*(해|줄여)?", ["ctrl", "-"], "작게 했어요."),
+    (r"(화면|글자|글씨|페이지)\s*(원래\s*크기|원래대로\s*크기)(로)?", ["ctrl", "0"], "원래 크기로 했어요."),
+    (r"(이거|이걸|선택한\s*거)?\s*(좀\s*)?복사\s*(해|하기)?", ["ctrl", "c"], "복사했어요."),
+    (r"(여기에?\s*)?(붙여\s*넣어|붙여\s*넣기|붙여\s*줘|붙여)", ["ctrl", "v"], "붙여 넣었어요."),
+    (r"(전부|전체|다|모두)\s*(선택|골라)\s*(해)?", ["ctrl", "a"], "전부 선택했어요."),
+    (r"(이\s*페이지|이거|여기)?\s*(에서)?\s*(찾기|검색창)\s*(열어|띄워)?", ["ctrl", "f"], "찾기 창을 열었어요."),
+]
+
+
+def parse_keys(t: str):
+    for pat, keys, say in _KEYS:
+        if re.fullmatch(pat + _TAIL, t):
+            return "hotkey", {"keys": keys, "say": say}
+    return None

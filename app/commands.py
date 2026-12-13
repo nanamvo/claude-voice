@@ -189,7 +189,7 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("recipe_forget", {"all": True})
     import pc_commands as _pcu
     if _pcu.is_undo(t):
-        return Intent("undo")
+        return Intent("undo", {"ctrlz": "실행" in t})
     import history as _history
     rc = _history.parse(t)
     if rc:

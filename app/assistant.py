@@ -81,7 +81,15 @@ def _deepgram_key() -> str:
 
 
 PC_KINDS = {"close_app", "switch_window", "window", "open_settings", "open_folder", "open_recent_download",
-            "clipboard_read", "clipboard_ask", "type_text", "hush", "recycle_empty", "undo", "find_file", "repeat", "now_playing", "thanks"}
+            "clipboard_read", "clipboard_ask", "type_text", "hush", "recycle_empty", "undo", "find_file", "repeat", "now_playing", "thanks", "yt_key", "yt_speed"}
+
+
+def _iga(word: str) -> str:
+    """받침 있으면 '이', 없으면 '가'."""
+    c = (word or " ")[-1]
+    if "가" <= c <= "힣":
+        return "이" if (ord(c) - 0xAC00) % 28 else "가"
+    return "이"
 
 
 def _euro(word: str) -> str:
@@ -818,6 +826,12 @@ class Assistant:
             else:
                 self._say("이 컴퓨터에서 게임을 아직 못 찾았어요. 켤 게임 이름을 말씀해 주세요.")
         elif k == "hotkey":
+            import winctl
+            if winctl.own_focus():
+                front = winctl.foreground()
+                if front:
+                    winctl.focus(front)
+                    time.sleep(0.15)
             actions.hotkey(*p["keys"])
             self._say(p.get("say", "눌렀어요."))
         elif k == "power":
@@ -1055,6 +1069,10 @@ class Assistant:
             else:
                 for w in wins[:6]:
                     winctl.close(w)
+                if winctl.still_open(wins[:6]):
+                    # 저장할지 묻는 창 같은 게 떠서 안 닫혔으면 사실대로 말함
+                    self._say(f"{p['name']}{_iga(p['name'])} 저장할지 묻고 있어서 아직 안 닫혔어요. 화면에서 골라 주세요.")
+                    return
                 name_ = p["name"]
                 self._set_undo(f"{name_} 다시 켜기", lambda: self.run_intent(Intent("open_app", {"name": name_}),
                                                                          name_ + " 켜줘", False), "close")
@@ -1095,7 +1113,10 @@ class Assistant:
                 else:
                     winctl.close(fg)
                     self._undo = None
-                    self._say("창을 닫았어요.")
+                    if winctl.still_open([fg]):
+                        self._say("저장할지 묻는 창이 떠서 아직 안 닫혔어요.")
+                    else:
+                        self._say("창을 닫았어요.")
             else:
                 winctl.show(fg, op)
                 self._set_undo("창 크기 되돌리기", lambda: winctl.show(fg, "restore"))
@@ -1151,8 +1172,14 @@ class Assistant:
             self._say(f"지금 {t_} 나오고 있어요." if t_ else "지금 재생 중인 노래 창을 못 찾았어요.")
         elif k == "find_file":
             self._find_file(p)
+        elif k in ("yt_key", "yt_speed"):
+            self._video_keys(k, p)
         elif k == "undo":
             u = getattr(self, "_undo", None)
+            if (not u or time.time() - u[3] > 600) and p.get("ctrlz"):
+                actions.hotkey("ctrl", "z")
+                self._say("실행 취소했어요.")
+                return
             if not u or time.time() - u[3] > 600:
                 self._say("되돌릴 수 있는 게 없어요.")
                 return
@@ -1166,6 +1193,35 @@ class Assistant:
         elif k == "recycle_empty":
             self.pending = {"type": "recycle_empty"}
             self._say("휴지통을 비우면 되돌릴 수 없어요. 비울까요?")
+
+    def _video_keys(self, k: str, p: dict) -> None:
+        """유튜브 영상 조작: 유튜브 창을 앞으로 가져와 단축키를 누름."""
+        import winctl
+        w = winctl.video_window()
+        if not w:
+            self._say("유튜브 영상 창을 못 찾았어요. 먼저 영상을 틀어 주세요.")
+            return
+        front = winctl.foreground()
+        if winctl.own_focus() or not front or front.hwnd != w.hwnd:
+            winctl.focus(w)
+            time.sleep(0.2)
+        if k == "yt_speed":
+            for _ in range(7):
+                actions.hotkey("shift", ",")
+                time.sleep(0.04)
+            for _ in range(max(0, p["steps"] - 1)):
+                actions.hotkey("shift", ".")
+                time.sleep(0.04)
+        else:
+            keys = p["keys"]
+            for _ in range(max(1, int(p.get("times", 1)))):
+                actions.hotkey(*keys)
+                time.sleep(0.05)
+            back = {"j": "l", "l": "j"}.get(keys[0]) if len(keys) == 1 else None
+            if back:
+                n = max(1, int(p.get("times", 1)))
+                self._set_undo("원래 자리로 되돌려", lambda: [actions.hotkey(back) for _ in range(n)])
+        self._say(p.get("say", "했어요."))
 
     def _launch_app(self, app: dict) -> None:
         if app.get("target"):
