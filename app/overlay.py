@@ -212,6 +212,12 @@ class Overlay:
         if not ctypes.windll.user32.SetWindowRgn(self._hwnd(), rgn, True):
             ctypes.windll.gdi32.DeleteObject(rgn)
 
+    def _peek_top(self) -> int:
+        """사진 카드는 노치 바로 아래 (팝업 모드면 화면 위쪽 고정)."""
+        from image_peek import peek_top
+        h = self.h if self.mode == "notch" and self.state not in ("hidden",) else 0.0
+        return peek_top(h, self.scale)
+
     def _screen_top_center(self) -> int:
         return self.root.winfo_screenwidth() // 2
 
@@ -244,7 +250,7 @@ class Overlay:
                     if self._peek is None:
                         from image_peek import Peek
                         self._peek = Peek(self.root)
-                    self._peek.show(msg[1], msg[2], self.scale, int(170 * self.scale), msg[3])
+                    self._peek.show(msg[1], msg[2], self.scale, self._peek_top(), msg[3])
                 except Exception:  # noqa: BLE001
                     import logging
                     logging.getLogger("overlay").exception("사진 띄우기 실패")
@@ -309,6 +315,8 @@ class Overlay:
                     x = self._screen_top_center() - img.width // 2
                     self._present(img, x, 0, notch=True)
                     delay = self.FPS_ACTIVE
+                if self._peek is not None and self._peek.visible:
+                    self._peek.move(self._peek_top())   # 노치가 커지고 작아지는 대로 바로 아래 붙어 따라감
                 if moving:
                     delay = 16
             else:

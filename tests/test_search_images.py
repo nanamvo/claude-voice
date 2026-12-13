@@ -193,9 +193,34 @@ def test_image_not_found_opens_browser(monkeypatch):
 
 
 def test_render_peek_card():
-    from image_peek import render_peek
+    from image_peek import render_peek, shadow_margin
     img = render_peek([_png(), _png((10, 200, 10)), _png((0, 0, 0))], caption="기린", scale=1.0)
-    assert img.width > 300 and img.height > 150
+    mg = shadow_margin(1.0)
+    assert img.mode == "RGBA"
+    # 큰 사진 300 + 작은 사진 150 + 여백, 사진 높이 225 + 설명 줄
+    assert img.width - mg * 2 >= 470 and img.height - mg * 2 >= 280
+    assert img.getpixel((0, 0))[3] == 0                       # 바깥은 투명
+    assert img.getpixel((mg, mg))[3] < 200                    # 카드 모서리도 둥글게 (계단 없음)
+    assert 0 < img.getpixel((img.width // 2, img.height - mg // 2))[3] < 255   # 아래 그림자
+
+
+def test_render_peek_layout_follows_count():
+    from image_peek import render_peek, shadow_margin
+    mg = shadow_margin(1.0)
+    one = render_peek([_png()], caption="기린")
+    two = render_peek([_png(), _png((0, 200, 0))], caption="기린")
+    three = render_peek([_png(), _png((0, 200, 0)), _png((0, 0, 200))], caption="기린")
+    assert one.width - mg * 2 < 340 < two.width - mg * 2 == three.width - mg * 2
+    # 사진 세 장이면 오른쪽 위·아래가 다른 사진
+    x = mg + 14 + 300 + 8 + 75
+    top, bottom = three.getpixel((x, mg + 40)), three.getpixel((x, mg + 200))
+    assert top[:3] != bottom[:3]
+    assert render_peek([b"not an image"]) is None
+
+
+def test_peek_sits_right_under_notch():
+    from image_peek import peek_top, shadow_margin
+    assert peek_top(100, 1.25) + shadow_margin(1.25) == int(110 * 1.25)
 
 
 def test_web_lookup_parses_news(monkeypatch):
