@@ -92,6 +92,10 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
         if cmd:
             return Intent("learned", {"command": cmd})
 
+    # 0-1) 받아쓰기 엔진 비교
+    if _has(t, "받아쓰기", "음성 인식", "음성인식", "인식") and _has(t, "비교", "테스트", "시험", "재 봐", "재봐", "측정"):
+        return Intent("stt_bench")
+
     # 1) 새 명령 배우기
     if (_has(t, "명령") and _has(t, "배워", "만들어", "추가", "등록", "가르쳐")) or \
             re.search(r"앞으로\s.*(라고|하면)\s", t):

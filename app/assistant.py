@@ -13,10 +13,11 @@ import actions
 import app_finder
 import kakao
 import learned as learned_store
+import stt_bench
 from audio import Listener, Segment
 from brain import Brain
 from commands import Intent, parse
-from config import data_dir, load_settings, models_dir
+from config import data_dir, load_settings, models_dir, save_settings
 from korean_time import parse_reminder, say_duration, say_time
 from reminders import Reminders
 from stt import WhisperSTT
@@ -61,6 +62,7 @@ class Assistant:
         self.reminders = Reminders(self._on_reminder)
         self.awake_until = 0.0
         self.pending: dict | None = None
+        self.bench: stt_bench.Session | None = None
         self._last_activity = time.time()
         self.request_update_restart = None   # main.py 가 연결 (launcher 아래에서만)
         self._q: queue.Queue[Segment] = queue.Queue()
@@ -226,6 +228,9 @@ class Assistant:
     def handle_segment(self, seg: Segment) -> None:
         if self.paused:
             return
+        if self.bench and not self.bench.running:
+            self._bench_segment(seg)
+            return
         if not self.awake:
             w = find_wake(seg.text, self._wake_words(), self._threshold())
             if not w:
@@ -340,6 +345,8 @@ class Assistant:
         elif k == "version":
             import updater
             self._say(f"지금 버전은 {updater.current_version()}이에요.")
+        elif k == "stt_bench":
+            self._start_bench()
         elif k == "update_check":
             import updater
             self._say("새 버전이 있는지 확인해 볼게요.")
@@ -631,6 +638,17 @@ class Assistant:
             self.pending = pd
             self._say("'보내 줘' 또는 '취소'로 말씀해 주세요.")
             return True
+        if typ == "stt_switch":
+            if is_yes(text) or "바꿔" in normalize(text):
+                self._switch_stt(pd["size"])
+                return True
+            if is_no(text) or pd.get("asked", 0) >= 1:
+                self._say("그대로 둘게요.")
+                return True
+            pd["asked"] = pd.get("asked", 0) + 1
+            self.pending = pd
+            self._say("'응' 또는 '아니'로 말씀해 주세요.")
+            return True
         if typ == "game_choose":
             for g in pd["games"]:
                 for n in [g["name"]] + g.get("aliases", []):
@@ -778,6 +796,87 @@ class Assistant:
         else:
             self._say("메일을 써 뒀어요. 받는 사람 칸은 비워 뒀어요.")
 
+    # ------------------------------------------------------------ 받아쓰기 비교
+    def _start_bench(self) -> None:
+        if self.bench and self.bench.running:
+            self._say("받아쓰기 비교는 지금 재는 중이에요. 끝나면 알려 드릴게요.")
+            return
+        self.pending = None
+        self.bench = stt_bench.Session()
+        n = len(self.bench.sentences)
+        self._say(f"받아쓰기 비교를 시작할게요. 제가 읽는 문장 {n}개를 하나씩 따라 말해 주세요. "
+                  "그만하려면 '그만'이라고 하세요.")
+        self._bench_ask()
+
+    def _bench_ask(self, again: bool = False) -> None:
+        b = self.bench
+        if not b:
+            return
+        line = f"한 번 더 또렷하게 말해 주세요. {b.current()}" if again else b.prompt()
+        b.asked_at = time.time()
+        self._say(line, keep_ui="listening", display=f"따라 말하기 {b.index + 1}/{len(b.sentences)}\n{b.current()}")
+        b.asked_at = time.time()
+
+    def _bench_segment(self, seg: Segment) -> None:
+        b = self.bench
+        self._extend()
+        if any(w in normalize(seg.text) for w in stt_bench.STOP_WORDS) and len(normalize(seg.text)) <= 8:
+            self.bench = None
+            self._say("받아쓰기 비교를 그만둘게요.")
+            return
+        if not b.add(seg.audio):
+            self._bench_ask(again=True)
+            return
+        if not b.done:
+            self._bench_ask()
+            return
+        b.running = True
+        self._say("다 받았어요. 이제 받아쓰기 모델들로 재 볼게요. 처음 쓰는 모델은 파일을 받느라 몇 분 걸릴 수 있어요. "
+                  "그동안 다른 일 시키셔도 돼요.")
+        self._end_conversation(silent=True)
+        threading.Thread(target=self._run_bench, args=(b,), daemon=True, name="stt-bench").start()
+
+    def _run_bench(self, b) -> None:
+        current = self.settings.get("whisper_model", "small") if self.stt else None
+        reuse = {current: self.stt} if self.stt and self.stt.ready.is_set() else {}
+        out = data_dir() / "stt_bench"
+        try:
+            out.mkdir(parents=True, exist_ok=True)
+            for i, (_, audio) in enumerate(b.clips, 1):
+                stt_bench.save_wav(out / f"clip_{i}.wav", audio)
+            results = stt_bench.run(b.clips, stt_bench.candidates(current), out, reuse=reuse)
+            best = stt_bench.pick_best(results)
+            line = stt_bench.summary_line(results, best, current)
+        except Exception:  # noqa: BLE001
+            log.exception("받아쓰기 비교 실패")
+            self.bench = None
+            self._say("받아쓰기 비교를 하다가 오류가 났어요.")
+            return
+        self.bench = None
+        if best and best.size != current:
+            self.pending = {"type": "stt_switch", "size": best.size}
+        self._say(line, display=line + "\n자세한 결과: stt_bench 폴더의 stt_benchmark.csv")
+        if self.pending:
+            self.ui.show("listening")
+        else:
+            self._end_conversation(silent=True, keep_ui=True)
+
+    def _switch_stt(self, size: str) -> None:
+        self.settings["stt_engine"], self.settings["whisper_model"] = "whisper", size
+        try:
+            save_settings(self.settings)
+        except Exception:  # noqa: BLE001
+            log.exception("설정 저장 실패")
+        self._say(f"{stt_bench.euro(stt_bench.label(size))} 바꿀게요. 준비되는 동안은 지금 것으로 들어요.")
+
+        def load():
+            new = WhisperSTT(size)
+            new.load()
+            if new.ready.is_set():
+                self.stt = new
+                log.info("받아쓰기 모델을 %s(으)로 바꿈", size)
+        threading.Thread(target=load, daemon=True, name="stt-switch").start()
+
     def is_idle(self, quiet_sec: float = 60) -> bool:
         """대화 중이 아니고, 말하는 중도 아니고, 한동안 아무 말도 없었는지."""
         if self.awake or self.pending or self.speaker.speaking.is_set() or not self._q.empty():
@@ -812,6 +911,13 @@ class Assistant:
                 talking = self.listener and (time.time() - self.listener.last_voice) < 2
                 if busy or talking:
                     self._extend()
+                    continue
+                if self.bench and not self.bench.running:
+                    if time.time() - self.bench.asked_at < 45:
+                        self._extend()
+                        continue
+                    self.bench = None
+                    self._say("한동안 말씀이 없어서 받아쓰기 비교를 멈췄어요.")
                     continue
                 log.info("조용해서 대화 종료")
                 self._end_conversation()

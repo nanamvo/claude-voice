@@ -25,7 +25,9 @@ VOCAB_REFRESH = 300    # 5분마다 설치된 게임·프로그램 이름을 다
 
 # 설정 창의 이름 -> 실제 모델 (faster-whisper 버전과 상관없이 받을 수 있게 저장소 이름으로)
 MODEL_IDS = {"large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
-             "turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo"}
+             "turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+             # 한국어 Zeroth 자료로 더 학습한 터보 (처음 한 번 약 3.2GB 받음)
+             "large-v3-turbo-ko": "ghost613/faster-whisper-large-v3-turbo-korean"}
 
 
 def model_id(size: str) -> str:
