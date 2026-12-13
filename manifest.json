@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.56",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.56.zip",
-  "notes": "구글 읽기 도구를 PC에서 직접 찾아 읽기만 허용, 비서 상태를 PC 안 파일(health.json)에 숫자로만 기록, 속도 측정 도구 오류 고침",
-  "sha256": "a0738f641a7f551ffcabfc93a54c56f7b079ff8a6998fa0d19cc640ca0935630",
-  "size": 813371,
-  "sig": "0myhgG0q2JHNho1kVf32iirBDi87Loz6dksSxY9aPATGZMwoxl2MD+/72BhdDvIUIxYun4kLlliFzvY2HycECg=="
+  "version": "2026.12.13.57",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.57.zip",
+  "notes": "앱 아이콘을 설정 창 로고와 같은 금빛 빛 실로 바꿈(바탕화면·시작 메뉴·작업표시줄·트레이·설정 창). 노치·설정 로고 선을 매끈하게.",
+  "sha256": "aebe3e837eb036c96cf46d9b5499c769197adff31c213fff1021b310be2ad298",
+  "size": 898735,
+  "sig": "YqWn9eyOq0neAYKBTF/AGXvrhKUkky0nEiGmcNhBZE+VuDdtTthKKAGSYdD8cFVukWGZd8V7k6mF8+7fIOg8Aw=="
 }
