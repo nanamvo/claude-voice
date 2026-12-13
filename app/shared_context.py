@@ -55,17 +55,46 @@ def _tools_path():
     return data_dir() / "shared_tools.json"
 
 
-def discover(settings: dict, timeout: float = 90.0) -> dict:
-    """이 PC 의 Claude Code 가 가진 도구 이름을 받아 옴 (말은 안 시키고, 시작 정보만 받고 바로 끔)."""
-    exe = fb.claude_code_path(settings)
-    if not exe:
-        return {}
-    args = [exe, "-p", "--model", "haiku", "--tools", "", "--setting-sources", "user", "--no-session-persistence",
-            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
-    proc = fb._popen_raw(args)
+# 도구 목록 받는 방법 몇 가지 (설정 묶음, 배경 통신 끄기 유지 여부). 앞에서부터 해 보고 구글 도구가 나오는 걸 씀.
+# 2026-12-14 PC: 첫 방법(user 설정)은 0.1초 만에 꺼져서 0개 → 다른 방법도 해 보고, 꺼진 이유(stderr 앞부분)를 남김.
+VARIANTS = (("", False), ("user", False), ("", True), ("user", True))
+_SECRETISH = re.compile(r"(sk-[A-Za-z0-9_\-]{6,}|[A-Za-z0-9_\-]{32,})")
+
+
+def _env(keep_quiet: bool) -> dict:
+    env = fb._cli_env()
+    if not keep_quiet:
+        # claude.ai 에 연결된 구글 커넥터를 받아 오는 것도 '필수 아닌 통신' 으로 막힐 수 있어서 이때만 풂
+        env.pop("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", None)
+    return env
+
+
+def _args(exe: str, sources: str) -> list[str]:
+    return [exe, "-p", "--model", "haiku", "--tools", "", "--setting-sources", sources, "--no-session-persistence"]
+
+
+def _popen(args: list[str], env: dict):
+    import subprocess
+    import sys
+    kw = dict(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+              cwd=str(fb._cli_workdir()), env=env)
+    if sys.platform == "win32":
+        kw["creationflags"] = 0x08000000
+    return subprocess.Popen(args, **kw)  # noqa: S603 (고정 인자)
+
+
+def _try_init(exe: str, sources: str, keep_quiet: bool, timeout: float) -> tuple[list[str], list, dict]:
+    """시작 정보(init)에서 도구 이름과 MCP 서버 목록만 받고 바로 끔. 실패하면 이유를 짧게."""
+    args = _args(exe, sources) + ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+    t0 = time.time()
+    info = {"sources": sources, "quiet": keep_quiet}
     names: list[str] = []
     servers: list = []
-    t0 = time.time()
+    try:
+        proc = _popen(args, _env(keep_quiet))
+    except OSError as e:
+        info["err"] = f"실행 실패: {e}"[:200]
+        return names, servers, info
     try:
         proc.stdin.write(fb.user_line("ok"))
         proc.stdin.flush()
@@ -83,18 +112,52 @@ def discover(settings: dict, timeout: float = 90.0) -> dict:
                            for m in (o.get("mcp_servers") or []) if isinstance(m, dict)]
                 break
     except Exception as e:  # noqa: BLE001
-        log.warning("도구 목록 받기 실패: %s", e)
+        info["err"] = f"{type(e).__name__}: {e}"[:200]
     finally:
         fb._kill(proc)
-    read, block = split_tools(names, settings.get("shared_mail", True))
-    d = {"at": time.time(), "read": read, "block": block,
-         "servers": [m for m in servers if _GOOGLE.search(m["name"])], "all_count": len(names)}
-    if names:
+    if not names:
         try:
-            _tools_path().write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
-        except OSError:
-            pass
-    log.info("구글 읽기 도구 %d개 찾음 (%.1f초): %s", len(read), time.time() - t0, read)
+            err = proc.stderr.read(800).decode("utf-8", "ignore").strip()
+        except Exception:  # noqa: BLE001
+            err = ""
+        info["rc"] = proc.poll()
+        if err:
+            info["stderr"] = _SECRETISH.sub("***", " ".join(err.split()))[:240]
+    info["secs"] = round(time.time() - t0, 1)
+    info["tools"] = len(names)
+    return names, servers, info
+
+
+def discover(settings: dict, timeout: float = 90.0) -> dict:
+    """이 PC 의 Claude Code 가 가진 도구 이름을 받아 옴 (말은 안 시키고, 시작 정보만 받고 바로 끔)."""
+    exe = fb.claude_code_path(settings)
+    if not exe:
+        return {}
+    t0 = time.time()
+    tries = []
+    best = None
+    for sources, quiet in VARIANTS:
+        names, servers, info = _try_init(exe, sources, quiet, timeout)
+        read, block = split_tools(names, settings.get("shared_mail", True))
+        info["read"] = len(read)
+        tries.append(info)
+        log.info("도구 목록 (설정 %r, 통신 %s): 전체 %d개, 구글 읽기 %d개, %.1f초%s", sources,
+                 "줄임" if quiet else "보통", len(names), len(read), info["secs"],
+                 f", 이유: {info.get('err') or info.get('stderr') or ''}" if not names else "")
+        if read:
+            best = {"at": time.time(), "read": read, "block": block, "sources": sources, "quiet": quiet,
+                    "servers": [m for m in servers if _GOOGLE.search(m["name"])], "all_count": len(names)}
+            break
+        if best is None and names:
+            best = {"at": 0, "read": [], "block": block, "sources": sources, "quiet": quiet,
+                    "servers": [m for m in servers if _GOOGLE.search(m["name"])], "all_count": len(names)}
+    d = best or {"at": 0, "read": [], "block": [], "servers": [], "all_count": 0}
+    d["tries"] = tries
+    try:
+        _tools_path().write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+    log.info("구글 읽기 도구 %d개 찾음 (%.1f초): %s", len(d["read"]), time.time() - t0, d["read"])
     return d
 
 
@@ -104,6 +167,8 @@ def tools(settings: dict, fresh: bool = False) -> dict:
             d = json.loads(_tools_path().read_text(encoding="utf-8"))
             if time.time() - float(d.get("at", 0)) < 86400 and d.get("read"):
                 return d
+            if not d.get("read") and time.time() - _tools_path().stat().st_mtime < 7200:
+                return d   # 방금(2시간 안) 못 찾았으면 30분마다 다시 여러 번 켜 보지 않음
         except (OSError, ValueError):
             pass
     return discover(settings)
@@ -163,7 +228,7 @@ def refresh(settings: dict, timeout: float = 150.0, fresh_tools: bool = False) -
     # 구글 연결이 사용자 설정(플러그인)에 있어서 user 설정은 읽되, 읽기 아닌 MCP 도구는 모두 막음
     # (사용자 설정에 '모두 허용' 같은 게 있어도 --disallowedTools 가 이김). 기본 도구(파일·명령)는 --tools "" 로 없음.
     args = [exe, "-p", "--model", settings.get("shared_model", "haiku"), "--effort", "low",
-            "--tools", "", "--setting-sources", "user", "--no-session-persistence",
+            "--tools", "", "--setting-sources", str(td.get("sources", "")), "--no-session-persistence",
             "--allowedTools", *allow]
     if td.get("block"):
         args += ["--disallowedTools", *td["block"]]
@@ -172,7 +237,10 @@ def refresh(settings: dict, timeout: float = 150.0, fresh_tools: bool = False) -
                             "캘린더·지메일·구글 드라이브/문서 도구 중 이름이 list/get/read/search 로 시작하는 것만 쓸 수 있다.")
     args += ["--system-prompt-file", str(sysf)]
     t0 = time.time()
-    proc = fb._popen_raw(args)
+    try:
+        proc = _popen(args, _env(bool(td.get("quiet", False))))
+    except OSError as e:
+        return False, f"Claude Code 실행 실패: {e}"[:120]
     try:
         out, err = proc.communicate(_prompt(settings).encode("utf-8"), timeout=timeout)
     except Exception:  # noqa: BLE001

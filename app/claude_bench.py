@@ -109,6 +109,8 @@ def main() -> None:
         say("  읽기 허용: " + n)
     for m in (td.get("servers") or [])[:10]:
         say(f"  연결: {m}")
+    for tr in td.get("tries") or []:
+        say(f"  시도 {tr}")
     t1 = time.time()
     ok, msg = sc.refresh(load_settings())
     d = sc.load()

@@ -186,6 +186,7 @@ class Assistant:
             app_finder.start_background()  # 설치된 프로그램·게임 목록을 스스로 모음
         threading.Thread(target=self._worker, daemon=True, name="worker").start()
         threading.Thread(target=self._watch_timeout, daemon=True, name="timeout").start()
+        threading.Thread(target=self._feed_level, daemon=True, name="level").start()
         self._prewarm_ai()
         def _icons():
             try:
@@ -1050,7 +1051,7 @@ class Assistant:
             r = recipes.match(text)
             if r:
                 self._start_recipe(r, text)
-            else:
+            elif not self._launch_instead(text):
                 self._start_agent(p.get("goal") or text, text)
         elif k == "booking_toggle":
             self.settings["allow_booking"] = bool(p["on"])
@@ -1910,7 +1911,7 @@ class Assistant:
         elif act == "computer":
             if _ASK_RE.search(text):
                 log.info("검색·질문이라 화면 조작으로 보내지 않음: %r", text)
-            else:
+            elif not self._launch_instead(text):
                 self._start_agent(text, text, announced=bool((spoken or "").strip()))
         elif act == "propose_learn":
             self.pending = {"type": "propose_learn", "request": text}
@@ -2135,6 +2136,33 @@ class Assistant:
         if self.settings.get("control_gemini_ok") is False:
             routes = [r for r in routes if r != "gemini"]
         return routes
+
+    def _launch_instead(self, text: str) -> bool:
+        """화면을 뒤지기 전에: 이 PC 에 설치된 프로그램·게임·CurseForge 인스턴스 이름이 분명하면 바로 켬.
+        (지훈 2026-12-14 '더지랜드' 를 시작 메뉴·탐색기로 찾아다님 -> 앱 목록에서 먼저 찾기)"""
+        import commands as _cmds
+        name, had_verb = _cmds._strip_verbs(normalize(text), _cmds._OPEN_VERBS)
+        name = re.sub(r"\s*(을|를|좀)$", "", _cmds._strip_filler(name)).strip()
+        if not name or (not had_verb and len(name.split()) > 3) or len(name) > 30:
+            return False
+        try:
+            found = app_finder.resolve(name, self.settings, use_ai=False)
+        except Exception:  # noqa: BLE001
+            log.exception("앱 목록에서 찾기 실패")
+            return False
+        e = found.entry
+        if not e or not found.sure:
+            return False
+        log.info("화면 조작 대신 바로 켬: %r -> %s (%s)", text, e.name, found.how)
+        ok = actions.launch(e.target)
+        if ok is False:
+            return False
+        if found.how != "remembered":
+            app_finder.remember(name, e)
+        self._remember("open_app", name, app_finder.say_name(e), str(e.target))
+        self._say(app_finder.launch_line(e, True))
+        self._quiet_if_game(e.target)
+        return True
 
     def _start_agent(self, goal: str, phrase: str, recipe: dict | None = None, announced: bool = False,
                      hint: str = "", done_steps: list | None = None) -> None:
@@ -2429,13 +2457,17 @@ class Assistant:
         else:
             self._say(f"'{r['phrase']}' 하던 순서를 잊었어요. 다음엔 화면을 보고 새로 할게요.")
 
-    def is_idle(self, quiet_sec: float = 60) -> bool:
-        """대화 중이 아니고, 말하는 중도 아니고, 한동안 아무 말도 없었는지."""
+    def is_idle(self, quiet_sec: float = 60, ignore_sound: bool = False) -> bool:
+        """대화 중이 아니고, 말하는 중도 아니고, 한동안 아무 말도 없었는지.
+        ignore_sound: 영상·음악처럼 계속 들리는 소리는 무시하고, 비서와 주고받은 게 없었는지만 봄
+        (방에 소리가 계속 나면 '조용한 1분'이 안 와서 업데이트가 몇 시간씩 밀리던 문제)."""
         if self.awake or self.pending or self.speaker.speaking.is_set() or not self._q.empty():
             return False
         if self._game_on():
             return False   # 게임 중엔 업데이트로 다시 켜지도 않음
         last = getattr(self.listener, "last_voice", 0) if self.listener else 0
+        if ignore_sound:
+            return time.time() - last > 2 and time.time() - self._last_activity > quiet_sec
         return time.time() - max(last, self._last_activity) > quiet_sec
 
     def _say(self, text: str, keep_ui: str | None = None, display: str | None = None) -> None:
@@ -2470,9 +2502,18 @@ class Assistant:
                 self._timeout_tick()
             except Exception:  # noqa: BLE001
                 log.exception("대화 시간 확인 실패")
-            if self.listener:
-                self.ui.set_level(self.listener.level)
             self._notes_tick()
+
+    def _feed_level(self) -> None:
+        """마이크 소리 크기를 초당 30번 노치에 넘김 (예전엔 0.5초마다라서 듣는 중에 가만히 있어 보였음)."""
+        while not self._stop.is_set():
+            lst = self.listener
+            if lst is not None:
+                try:
+                    self.ui.set_level(lst.level)
+                except Exception:  # noqa: BLE001
+                    pass
+            time.sleep(0.033)
 
     def _work_watch(self, now: float) -> None:
         """부탁을 처리하는 데 오래 걸리면 노치를 '하는 중'으로 붙잡아 두고, 아무 말이 없으면 상황을 알려 줌."""

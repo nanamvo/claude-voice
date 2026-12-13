@@ -159,7 +159,9 @@ def draw(look: str, state: str, level: float, t: float, size: float, col=None, b
     lvl = max(0.0, min(1.0, level))
     if state == "speaking":
         lvl = 0.25 + 0.75 * lvl
-    elif state not in ("listening",):
+    elif state == "listening":
+        lvl = min(1.0, (lvl ** 0.6) * 1.2)   # 작은 말소리도 눈에 띄게 (지훈 2026-12-14 '이퀄라이저처럼 번쩍번쩍')
+    else:
         lvl = 0.0
     pop = 1.0 + 0.32 * math.exp(-born * 7.0) * math.cos(born * 9.0) if born < 0.9 else 1.0
     W = H = max(4, int(size * ss * 1.5))   # 퍼지는 빛을 위해 여유
@@ -285,6 +287,11 @@ def _strands(img, cx, cy, R, state, lvl, t, hi, deep, spread=0.0, thick=1.0):
     sp = spread * (1 - lvl) ** 2      # 조용할수록 벌리고, 말소리가 크면 예전과 거의 같게
     amp = R * (0.16 + sp + 0.62 * lvl)   # 조용히 들을 때도 살짝 물결
     speed = 2.4 + SPIN.get(state, 0.5) * 2
+    eq = state == "listening"
+    if eq:
+        # 듣는 중: 말소리 크기만큼 크게 출렁이고, 가닥마다 박자가 달라 이퀄라이저처럼 번쩍임
+        amp = R * (0.14 + 0.5 * lvl)
+        speed += 3.0 * lvl
     lw = max(AA, int(round(R / 13 * AA * thick)))   # thick: 아주 작은 아이콘에서만 선을 굵게
     n = 160
     for s_i in range(3):
@@ -294,15 +301,25 @@ def _strands(img, cx, cy, R, state, lvl, t, hi, deep, spread=0.0, thick=1.0):
             u = k / n * 2 - 1                     # -1..1
             env = (1 - u * u) ** 1.4              # 양 끝은 가늘게 모임
             wave = math.sin(u * 4.2 + t * speed + ph) * (0.75 + 0.25 * math.sin(t * 1.7 + s_i))
+            if eq and lvl > 0.05:
+                # 짧은 마디마다 높이가 따로 튀는 막대 느낌 (말소리가 클수록 세게)
+                bar = 0.5 + 0.5 * math.sin(t * (13 + 3 * s_i) + u * 9.0 + ph * 2)
+                wave *= 1.0 + 0.75 * lvl * bar
             x = (cx + u * span) * AA
             y = (cy + wave * amp * env) * AA
             depth = (math.cos(u * 4.2 + t * speed + ph) + 1) / 2   # 꼬일 때 앞에 오는 가닥이 밝게
             if prev:
                 c = _mix(deep, hi, depth)
-                d.line([prev[0], prev[1], x, y], fill=_rgba(c, 0.25 + 0.7 * depth * env), width=lw, joint="curve")
+                if eq:
+                    c = _mix(c, (255, 255, 255), 0.35 * lvl * depth)   # 큰 소리엔 하얗게 번쩍
+                d.line([prev[0], prev[1], x, y], fill=_rgba(c, 0.25 + 0.7 * depth * env + (0.2 * lvl if eq else 0)),
+                       width=lw + (int(AA * 0.6 * lvl) if eq else 0), joint="curve")
             prev = (x, y)
     layer = _shrink(big, (W, H))
-    out = _glow_pass(layer, R / 13 * (1 - 0.35 * min(1.0, sp * 4)), 1.5 - 0.5 * min(1.0, sp * 4))   # 벌릴 땐 번짐을 줄여 선이 또렷하게
+    glow = 1.5 - 0.5 * min(1.0, sp * 4)
+    if eq:
+        glow += 1.2 * lvl          # 말할 때 빛이 크게 번짐
+    out = _glow_pass(layer, R / 13 * (1 - 0.35 * min(1.0, sp * 4)) * (1 + 0.6 * lvl if eq else 1), glow)   # 벌릴 땐 번짐을 줄여 선이 또렷하게
     img.alpha_composite(out)
 
 

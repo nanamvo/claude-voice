@@ -307,7 +307,11 @@ class Overlay:
         delay = self.FPS_CALM
         try:
             self._drain()
-            self._lvl = self._lvl * 0.6 + self.level * 0.4
+            # 빨리 오르고 천천히 내려감 (말소리 막대처럼 튀어 보이게)
+            if self.level > self._lvl:
+                self._lvl = self._lvl * 0.25 + self.level * 0.75
+            else:
+                self._lvl = self._lvl * 0.82 + self.level * 0.18
             if self.mode == "notch":
                 v = self._view()
                 tw, th = R.notch_target(v)

@@ -243,7 +243,7 @@ class AutoUpdater:
     def _run(self) -> None:
         if self._stop.wait(self.first_delay):
             return
-        hours = max(1.0, float(self.settings.get("update_check_hours", 6)))
+        hours = max(0.25, float(self.settings.get("update_check_hours", 0.5)))   # 작은 manifest 만 확인 (30분마다)
         while not self._stop.is_set():
             try:
                 v = check_and_stage()

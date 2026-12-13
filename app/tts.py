@@ -140,8 +140,19 @@ class Speaker:
             async def run():
                 await edge_tts.Communicate(text, voice, rate=self.rate, pitch=self.pitch).save(str(path))
 
-            # 마이크로소프트 서버가 늦으면 오래 기다리지 않고 PC 목소리로 (대답이 멈춰 있지 않게)
-            asyncio.run(asyncio.wait_for(run(), timeout=self.synth_timeout))
+            # 마이크로소프트 서버가 늦으면 오래 기다리지 않고 PC 목소리로 (대답이 멈춰 있지 않게).
+            # 연결이 바로 끊긴 경우(늦은 게 아니라)는 한 번 더 시도해서 고른 목소리를 지킴
+            t0 = time.time()
+            try:
+                asyncio.run(asyncio.wait_for(run(), timeout=self.synth_timeout))
+            except asyncio.TimeoutError:
+                raise
+            except Exception as first:  # noqa: BLE001
+                if time.time() - t0 > 3:
+                    raise
+                log.info("edge-tts 한 번 실패, 다시 시도: %s", first or type(first).__name__)
+                path.unlink(missing_ok=True)
+                asyncio.run(asyncio.wait_for(run(), timeout=self.synth_timeout))
             if path.exists() and path.stat().st_size > 0:
                 self._trim_cache()
                 self._note_used(voice, reason)

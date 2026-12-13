@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -169,7 +170,11 @@ def main() -> None:
     import updater
     pending_update = [updater.ready_version()]
 
+    ready_at = [time.time() if pending_update[0] else 0.0]
+
     def on_update_ready(version: str) -> None:
+        if version != pending_update[0]:
+            ready_at[0] = time.time()
         pending_update[0] = version
 
     bot.request_update_restart = lambda: apply_update_now()
@@ -187,7 +192,11 @@ def main() -> None:
             # 지난번에 못 바꿔 끼웠으면 1분마다 다시 꺼졌다 켜지지 않고, 다음에 켤 때 다시 해 봄
             root.after(15 * 60 * 1000, idle_for_update)
             return
-        if pending_update[0] and under_launcher and bot.is_idle(60):
+        if not ready_at[0] and pending_update[0]:
+            ready_at[0] = time.time()
+        # 받은 지 10분이 지나면 주변 소리(영상·음악)는 무시하고, 비서와 1분 동안 주고받은 게 없으면 바꿔 끼움
+        loose = bool(ready_at[0]) and time.time() - ready_at[0] > 600
+        if pending_update[0] and under_launcher and bot.is_idle(60, ignore_sound=loose):
             apply_update_now()
             return
         root.after(15000, idle_for_update)

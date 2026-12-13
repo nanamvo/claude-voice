@@ -20,6 +20,8 @@ TOOLS = ["mcp__plugin_small-business_google-calendar__list_events", "mcp__plugin
          "mcp__plugin_small-business_gmail__search_threads", "mcp__plugin_small-business_gmail__send_message",
          "mcp__plugin_small-business_google-drive__read_file_content", "mcp__plugin_small-business_google-drive__trash_file",
          "mcp__claude_ai_Google_Docs__read_doc", "mcp__claude_ai_Google_Docs__update_doc", "mcp__Notion__notion-search"]
+if "--system-prompt-file" not in args and "--setting-sources" in args and "user" not in args:
+    sys.stderr.write("Error: pretend this way fails sk-ant-secret1234567890\n"); sys.exit(1)
 if "--allowedTools" not in args and "user" in args:
     print(json.dumps({"type": "system", "subtype": "init", "tools": TOOLS,
                       "mcp_servers": [{"name": "plugin:small-business:gmail", "status": "connected"}]}), flush=True)
@@ -120,6 +122,10 @@ def test_shared_context_reads_only(fake):
                                       "mcp__claude_ai_Google_Docs__read_doc"])
     assert "mcp__plugin_small-business_gmail__send_message" in blocked and "mcp__Notion__notion-search" in blocked
     assert args[args.index("--tools") + 1] == ""   # 파일·명령 도구 없음
+    assert args[args.index("--setting-sources") + 1] == "user"   # 도구를 찾은 방법 그대로 씀
+    td = json.loads((tmp / "data" / "shared_tools.json").read_text(encoding="utf-8"))
+    assert td["tries"][0]["tools"] == 0 and "pretend" in td["tries"][0]["stderr"]
+    assert "sk-ant" not in json.dumps(td)            # 키처럼 생긴 건 남기지 않음
     # 메일 끄면 gmail 도 막힘
     r, b = sc.split_tools(["mcp__plugin_x_gmail__search_threads", "mcp__x_google-calendar__get_event"], mail=False)
     assert r == ["mcp__x_google-calendar__get_event"] and b == ["mcp__plugin_x_gmail__search_threads"]

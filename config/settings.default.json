@@ -139,7 +139,7 @@
   "claude_pro_web_search": true,
   "claude_pro_path": "",
   "auto_update": true,
-  "update_check_hours": 6,
+  "update_check_hours": 0.5,
   "computer_control": true,
   "allow_booking": false,
   "remember_actions": true,
