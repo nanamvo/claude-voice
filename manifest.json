@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.18",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.18.zip",
-  "notes": "화면 보고 답하기(이거 뭐야·번역·요약·에러), 최근 기록 기억(아까 보던 영상 다시·기록 지워)",
-  "sha256": "7b97c373092f483ca7dd8eae89df955b41a92003298f07a0234280acbf4d52b8",
-  "size": 690562,
-  "sig": "ffcR1CCW+89Sym7xlemMIa1wVtzVSw7Nh9QEPfyQoNtozy7YROa+sU+QQaWj6Qb5ZadrN9E8/+SJl6AbTmTtCw=="
+  "version": "2026.12.13.19",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.19.zip",
+  "notes": "대답 도중 '클로드, 그만'으로 멈추기, 설정창 새 디자인, '잠시만요' 하고 사라지지 않게 고침",
+  "sha256": "0cdc7dffdf1ad23042e3ff8bd25746750716c5800c212af66d3f5a988c7c053d",
+  "size": 710929,
+  "sig": "qEh82njTPu04JTtEmYFjvtKwc+zKAyPHvc9s/FfNcKXP04B/7Oob55fA06IA87h2JZkClApgwy1G8xs9iHcwCA=="
 }
