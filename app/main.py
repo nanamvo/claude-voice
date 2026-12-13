@@ -152,6 +152,7 @@ def main() -> None:
     root.withdraw()
     overlay = Overlay(root, settings, on_settings=open_settings, save_settings=save_settings)
     bot = Assistant(ui=overlay, settings=settings)
+    overlay.on_tap = lambda: bot.on_gesture("stop")  # 노치 한 번 누르기 = 말 멈추기
     bot.start()
 
     exit_code = [0]

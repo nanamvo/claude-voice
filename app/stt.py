@@ -17,7 +17,33 @@ log = logging.getLogger("stt")
 
 # 조용할 때 Whisper 가 지어내는 대표적인 문장들
 HALLUCINATIONS = ("시청해 주셔서 감사합니다", "구독과 좋아요", "감사합니다.", "MBC 뉴스", "자막 제공",
-                  "다음 영상에서 만나요", "시청해주셔서 감사합니다", "구독 좋아요")
+                  "다음 영상에서 만나요", "시청해주셔서 감사합니다", "구독 좋아요", "좋아요와 구독",
+                  "구독 부탁", "한글자막", "자막 by", "자막제공", "다음 시간에 뵙겠습니다",
+                  "오늘도 시청", "끝까지 시청", "KBS 뉴스", "SBS 뉴스", "YTN 뉴스", "Thank you for watching")
+
+
+def looks_made_up(text: str, segs=()) -> bool:
+    """조용하거나 TV 소리만 있을 때 Whisper 가 지어낸 문장인지 (혼자 깨어나는 문제 막기).
+
+    segs 는 (no_speech_prob, avg_logprob, compression_ratio) 묶음들.
+    """
+    t = (text or "").strip()
+    if not t or any(h in t for h in HALLUCINATIONS):
+        return True
+    words = t.replace(".", " ").replace(",", " ").split()
+    # 같은 말을 계속 되풀이 ('네 네 네 네 네', '감사합니다 감사합니다 …')
+    if len(words) >= 4 and len(set(words)) <= max(1, len(words) // 4):
+        return True
+    segs = [x for x in segs if x]
+    if segs:
+        # 모든 조각이 '말소리 아님' 쪽이거나 자신 없는 받아쓰기면 버림
+        if all(ns > 0.6 and lp < -0.8 for ns, lp, _ in segs):
+            return True
+        if all(lp < -1.5 for _, lp, _ in segs):  # 너무 세게 잡으면 작은 목소리 명령도 버려짐
+            return True
+        if any(cr > 2.6 for _, _, cr in segs):  # 같은 글자 반복으로 부풀려진 결과
+            return True
+    return False
 
 HINT = "클로드, 유튜브 켜줘, 일시정지, 다시 재생, 다음 영상, 게임 켜줘, 열어줘, 틀어줘, 저장해줘, 컴퓨터 꺼줘, 알림 맞춰줘, 볼륨 올려줘."
 VOCAB_CHARS = 130      # 받아쓰기 힌트에 넣을 이름 글자 수 (너무 길면 느려지고 지어내기 쉬움)
@@ -105,9 +131,14 @@ class WhisperSTT:
                 condition_on_previous_text=False, initial_prompt=prompt, vad_filter=False,
                 without_timestamps=True)
             t = time.time()
-            text = " ".join(s.text.strip() for s in segments).strip()
+            segs = list(segments)
+            text = " ".join(s.text.strip() for s in segs).strip()
             self.last_ms = int((time.time() - t) * 1000)
-        if not text or any(h in text for h in HALLUCINATIONS) or text == HINT:
+        stats = [(getattr(x, "no_speech_prob", 0.0) or 0.0, getattr(x, "avg_logprob", 0.0) or 0.0,
+                  getattr(x, "compression_ratio", 0.0) or 0.0) for x in segs]
+        if not text or looks_made_up(text, stats) or text == HINT:
+            if text:
+                log.info("지어낸 것 같은 받아쓰기 버림: %s", text[:40])
             return None
         if len(text) >= 12 and text.rstrip(".") in prompt:  # 힌트를 그대로 따라 적은 것
             return None

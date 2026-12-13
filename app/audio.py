@@ -22,6 +22,55 @@ BLOCK = 800  # 0.05초 단위 (말 끝을 더 촘촘히 확인)
 PRE_ROLL = 8  # 말 시작 앞 0.4초도 같이 보냄
 
 
+def high_ratio(samples: np.ndarray, rate: int = RATE, cut: float = 1000.0) -> float:
+    """소리 에너지 중 cut(Hz) 이상이 차지하는 비율 (0~1)."""
+    if samples.size < 16:
+        return 0.0
+    spec = np.abs(np.fft.rfft(samples)) ** 2
+    freqs = np.fft.rfftfreq(samples.size, 1.0 / rate)
+    total = float(spec.sum()) or 1.0
+    return float(spec[freqs >= cut].sum()) / total
+
+
+class ClapDetector:
+    """박수 두 번(짝짝)을 알아챔. 내 컴퓨터 안에서 소리 크기만 보고, 아무것도 저장하지 않음.
+
+    박수는 갑자기 커졌다가 0.1초 안에 바로 작아지는 소리라서, 길게 이어지는 말소리와 구별됩니다.
+    """
+
+    def __init__(self, gap_min: float = 0.12, gap_max: float = 0.6, cooldown: float = 2.0):
+        self.gap_min, self.gap_max, self.cooldown = gap_min, gap_max, cooldown
+        self._prev = 0.0
+        self._peak = 0.0          # 확인 중인 큰 소리의 크기
+        self._peak_at = 0.0
+        self._wait = 0            # 큰 소리 뒤 몇 칸째인지
+        self._last_clap = 0.0
+        self._fired = -1e9
+
+    def feed(self, rms: float, noise: float, now: float, bright: float = 1.0) -> bool:
+        """bright: 큰 소리 중 1kHz 이상 높은 소리 비율. 박수는 높고, 책상 두드림·문 닫힘은 낮음."""
+        loud = max(noise * 10, 2500.0)
+        fired = False
+        if self._peak:
+            self._wait += 1
+            if rms < self._peak * 0.35:  # 금방 작아짐 = 박수
+                if self._last_clap and self.gap_min <= self._peak_at - self._last_clap <= self.gap_max \
+                        and now - self._fired > self.cooldown:
+                    fired = True
+                    self._fired = now
+                    self._last_clap = 0.0
+                else:
+                    self._last_clap = self._peak_at
+                self._peak = 0.0
+            elif self._wait >= 3:        # 0.15초 넘게 큰 소리 = 말소리나 음악
+                self._peak = 0.0
+                self._last_clap = 0.0
+        elif rms > loud and rms > self._prev * 2.5 and bright >= 0.45:
+            self._peak, self._peak_at, self._wait = rms, now, 0
+        self._prev = rms
+        return fired
+
+
 @dataclass
 class Segment:
     text: str           # Vosk 가 들은 글자
@@ -35,8 +84,10 @@ class Listener(threading.Thread):
     """문장이 끝날 때마다 on_segment(Segment), 말하는 도중 on_partial(str) 을 부릅니다."""
 
     def __init__(self, model_path: str, on_segment, on_partial=None, device=None, is_muted=None,
-                 end_silence: float = 0.8):
+                 end_silence: float = 0.8, on_clap=None):
         super().__init__(daemon=True, name="listener")
+        self.on_clap = on_clap
+        self._clap = ClapDetector()
         self.model_path = model_path
         self.on_segment = on_segment
         self.on_partial = on_partial
@@ -129,6 +180,12 @@ class Listener(threading.Thread):
                                 in_speech = False
                             last_partial = ""
                             continue
+                        if self.on_clap and self._clap.feed(rms, self._noise, now,
+                                                            high_ratio(samples) if rms > 2500 else 1.0):
+                            try:
+                                self.on_clap()
+                            except Exception:  # noqa: BLE001
+                                log.exception("박수 호출 처리 실패")
                         voiced = rms > self._noise * 2.5 and rms > 300
                         if voiced:
                             self.last_voice = now

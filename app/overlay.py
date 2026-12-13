@@ -104,6 +104,7 @@ class Overlay:
         self.settings = settings
         self.on_settings = on_settings
         self.save_settings = save_settings
+        self.on_tap = None   # 말하는 중·생각 중에 노치를 한 번 누르면 바로 멈춤
         self._q: queue.Queue = queue.Queue()
         self.state = "hidden"
         self.user_text = ""
@@ -378,6 +379,12 @@ class Overlay:
             return
         moved = self._drag[4]
         self._drag = None
+        if not moved and self.on_tap and self.state in ("speaking", "thinking"):
+            try:
+                self.on_tap()
+            except Exception:  # noqa: BLE001
+                pass
+            return
         if self.mode == "popup":
             if moved and self.y <= 6:
                 self._dock()  # 화면 맨 위로 올리면 다시 노치로

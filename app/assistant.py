@@ -127,7 +127,8 @@ class Assistant:
             model = models_dir() / "vosk-model-small-ko-0.22"
             self.listener = Listener(str(model), self._q.put, self._on_partial,
                                      device=self.settings.get("mic_device"), is_muted=self._muted,
-                                     end_silence=float(self.settings.get("end_silence_sec", 0.8)))
+                                     end_silence=float(self.settings.get("end_silence_sec", 0.8)),
+                                     on_clap=self.on_clap if self.settings.get("clap_wake") else None)
             self.listener.start()
             app_finder.set_curseforge_dir(self.settings.get("curseforge_instances_dir"))
             app_finder.start_background()  # 설치된 프로그램·게임 목록을 스스로 모음
@@ -184,6 +185,16 @@ class Assistant:
         elif action == "wake":
             self._extend()
             self.ui.show("listening")
+
+    def on_clap(self) -> None:
+        """박수 두 번 = '클로드' 라고 부른 것과 같음 (설정에서 켰을 때만)."""
+        if self.paused or self.awake or self.pending or self.speaker.speaking.is_set():
+            return
+        log.info("박수 두 번으로 깨어남")
+        self._extend()
+        reply = self.settings.get("wake_reply", "네")
+        self.ui.show("listening", reply=reply)
+        self._say(reply, keep_ui="listening")
 
     # ------------------------------------------------------------ 소리 들어옴
     def _on_partial(self, text: str) -> None:
