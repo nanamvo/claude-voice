@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.36",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.36.zip",
-  "notes": "방금 한 일 되돌리기, '이거 꺼 줘', PC 파일 찾아 열기",
-  "sha256": "25c674ffa9cb4dcf3b4372662ca4f6d98cb127cbf92e4195441ee4d9d30a8a25",
-  "size": 779835,
-  "sig": "7uMnBSD2hUovG8OaI2qsggcWeYeB6jPVyRxz7zI5Oe3pWEMGYRrnB+5cVvgnoy2ZPavEY8l4dn4cegiMvKdKAA=="
+  "version": "2026.12.13.37",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.37.zip",
+  "notes": "'크롬 말고 엣지' 말 바꾸기, '좀 더 크게'·'뭐라고'·'이 노래 뭐야', AI 늦으면 되묻기",
+  "sha256": "a2367a6e099a276470bf8f813beec3c835d0b9fc71160be6ca0b2f4b64120066",
+  "size": 781991,
+  "sig": "gKTK5q5GyON2YHVn9iQQ1jE5McoV237WiTp9EQFw47+fYwr98q3Cr/yqupFpIBJHF0cD6wx/3z1nZFGNmZH1Dw=="
 }
