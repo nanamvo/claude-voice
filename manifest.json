@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.37",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.37.zip",
-  "notes": "'크롬 말고 엣지' 말 바꾸기, '좀 더 크게'·'뭐라고'·'이 노래 뭐야', AI 늦으면 되묻기",
-  "sha256": "a2367a6e099a276470bf8f813beec3c835d0b9fc71160be6ca0b2f4b64120066",
-  "size": 781991,
-  "sig": "gKTK5q5GyON2YHVn9iQQ1jE5McoV237WiTp9EQFw47+fYwr98q3Cr/yqupFpIBJHF0cD6wx/3z1nZFGNmZH1Dw=="
+  "version": "2026.12.13.38",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.38.zip",
+  "notes": "유튜브 '30초 뒤로'·'1.5배속'·'자막 켜줘', 새 탭·새로고침·복사 같은 단축키, 창이 진짜 닫혔는지 확인",
+  "sha256": "1f08ed33cbc0543217be2eac1bdedd5866640f1cb6b726371e5d002efb367017",
+  "size": 784982,
+  "sig": "rIte2xR3l3pPNvavw+B7Obl8QX5UT+/evglQjjWgRReF1VcB0GqtjuqZ6WalmUXAmej+bykcdrl9yP7RkQ86Dg=="
 }
