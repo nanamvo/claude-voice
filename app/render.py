@@ -28,7 +28,7 @@ BUBBLE = (44, 44, 48, 255)
 
 SS = 2  # 도형 2배로 그려서 줄임
 
-STATE_LABEL = {"listening": "듣고 있어요", "thinking": "생각 중", "speaking": "말하는 중", "alert": "알림",
+STATE_LABEL = {"listening": "듣고 있어요", "thinking": "생각 중", "speaking": "말하는 중", "alert": "알림", "error": "오류",
                "idle": "\"클로드\"라고 불러 주세요"}
 
 
@@ -117,6 +117,8 @@ class View:
     text_alpha: float = 1.0      # 글자 나타나기
     history: list = field(default_factory=list)  # [(사용자, 대답)]
     scale: float = 1.0           # 화면 배율 (125% = 1.25)
+    style: str = "calm"          # 노치 색: calm | coral | color
+    orb: tuple | None = None     # 지금 구슬 색 (상태가 바뀔 때 부드럽게 넘어가도록 overlay 가 섞어서 줌)
 
 
 # ---------------------------------------------------------------- 크기 규칙 (overlay 가 목표 크기로 씀)
@@ -134,9 +136,40 @@ def notch_target(v: View) -> tuple[float, float]:
         n = len(wrap(body, font(16), EXP_W - 52, 3))
         quote = 22 if (v.user_text and v.reply) else 0
         return EXP_W, NOTCH_H + 6 + quote + n * 24 + 18
-    if v.state == "alert":
+    if v.state in ("alert", "error"):
         return 300, NOTCH_H + 4
     return NOTCH_W, NOTCH_H
+
+
+# ---------------------------------------------------------------- 상태 색 (빨간 깜빡임 없이)
+# 예전엔 코랄 구슬이 시간에 맞춰 밝아졌다 어두워져서 '녹화 중' 빨간 불처럼 보였어요.
+# 이제 구슬은 '소리'에만 반응하고(조용하면 가만히), 생각 중에는 깜빡이는 대신 고리가 천천히 돌아요.
+WHITE_SOFT = (236, 236, 240, 255)
+IDLE_DOT = (120, 120, 126, 255)
+BLUE = (96, 165, 250, 255)
+VIOLET = (167, 139, 250, 255)
+NOTCH_STYLES = {
+    # 알림(카톡 등)=종 모양, 오류(마이크 문제 등)=호박색 느낌표. 호박색은 오류에만 씀 (아하 검토)
+    "calm": {"listening": WHITE_SOFT, "thinking": CORAL, "speaking": CORAL, "alert": WHITE_SOFT, "error": AMBER,
+             "idle": IDLE_DOT},
+    "coral": {"listening": CORAL, "thinking": CORAL, "speaking": CORAL, "alert": CORAL, "error": AMBER, "idle": CORAL},
+    "color": {"listening": BLUE, "thinking": VIOLET, "speaking": CORAL, "alert": WHITE_SOFT, "error": AMBER,
+              "idle": IDLE_DOT},
+}
+STYLE_NAMES = [
+    ("calm", "차분하게 · 흰빛으로 듣고 코랄로 대답 (추천)"),
+    ("coral", "코랄 그대로 · 깜빡임만 없앰"),
+    ("color", "상태별 색 · 파랑 듣기, 보라 생각, 코랄 대답"),
+]
+
+
+def orb_color(style: str, state: str) -> tuple:
+    pal = NOTCH_STYLES.get(style) or NOTCH_STYLES["calm"]
+    return pal.get(state if state in pal else "idle", pal["idle"])
+
+
+def _mix(a, b, f: float) -> tuple:
+    return tuple(int(a[k] + (b[k] - a[k]) * f) for k in range(3)) + (255,)
 
 
 # ---------------------------------------------------------------- 작은 부품
@@ -149,56 +182,75 @@ def _glow(rgba: tuple, gr: float, blur: float) -> Image.Image:
 
 
 def _orb(d: ImageDraw.ImageDraw, layer: Image.Image, cx: float, cy: float, v: View, r: float = 7.0) -> None:
-    """왼쪽 코랄 구슬. 듣기=숨쉬기, 생각=점 3개 물결, 말하기=소리에 맞춰 커짐, 알림=주황."""
+    """왼쪽 구슬. 늘 같은 크기·밝기(깜빡임 없음). 생각=고리가 천천히 돎, 알림=종, 오류=호박색 느낌표."""
     s = SS * v.scale
     t = v.t
+    col = tuple(v.orb) if v.orb else orb_color(v.style, v.state)
+    col = tuple(int(c) for c in col[:3]) + (255,)
     if v.state == "thinking":
-        for i in range(3):
-            a = (math.sin(t * 7 - i * 0.8) + 1) / 2
-            x = cx - 7 + i * 7
-            y = cy - a * 3.5
-            rr = 2.3 + a * 0.5
-            col = tuple(int(CORAL[k] + (CORAL_HI[k] - CORAL[k]) * a) for k in range(3)) + (255,)
-            d.ellipse([(x - rr) * s, (y - rr) * s, (x + rr) * s, (y + rr) * s], fill=col)
+        # 옅은 고리 + 천천히 도는 밝은 호(弧). 길이가 숨 쉬듯 늘었다 줄어서 '돌아가는 중'으로 읽힘
+        rr = (r - 0.2) * s
+        w = max(2, int(2.6 * s))
+        box = [cx * s - rr, cy * s - rr, cx * s + rr, cy * s + rr]
+        d.ellipse(box, outline=_mix(col, BLACK, 0.66), width=w)
+        rot = (t * 300) % 360
+        span = 70 + 90 * (math.sin(t * 2.2) + 1) / 2
+        d.arc(box, rot, rot + span, fill=col, width=w)
         return
-    base = AMBER if v.state == "alert" else CORAL
-    if v.state == "speaking":
-        pulse = 0.35 + 0.65 * min(1.0, v.level)
-    elif v.state in ("listening", "alert", "idle"):
-        pulse = (math.sin(t * 2.6) + 1) / 2
-    else:
-        pulse = 0.3
-    # 은은한 빛 (작은 조각만 흐리게 해서 빠르게)
-    gr = (r + 5 + round(pulse * 8) / 2) * s   # 0.5px 단위로 맞춰서 그림을 재사용
-    glow = _glow(base[:3] + (int(70 + 60 * round(pulse * 8) / 8),), gr, 5 * s)
-    pad = glow.width // 2
-    layer.alpha_composite(glow, (int(cx * s) - pad, int(cy * s) - pad))
-    rr = (r + pulse * 0.8) * s
-    d.ellipse([cx * s - rr, cy * s - rr, cx * s + rr, cy * s + rr], fill=base)
-    # 위쪽 하이라이트 (불투명한 밝은 색으로 - 투명 구멍 방지)
-    hi = tuple(min(255, int(c + (255 - c) * 0.35)) for c in base[:3]) + (255,)
-    hr = rr * 0.42
-    d.ellipse([cx * s - hr - rr * 0.2, cy * s - hr - rr * 0.32, cx * s + hr - rr * 0.2, cy * s + hr - rr * 0.32], fill=hi)
-    d.ellipse([cx * s - rr * 0.55, cy * s - rr * 0.35, cx * s + rr * 0.55, cy * s + rr * 0.75], fill=base)
+    cx, cy = cx * s, cy * s
+    if v.state == "idle":
+        rr = (r - 2.2) * s
+        d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=col)
+        return
+    if v.state == "alert":
+        _bell(d, cx, cy, r * s, col)
+        return
+    # 구슬은 크기·밝기 고정. 목소리는 오른쪽 막대만 따라 움직임 (아하: 왼쪽까지 빛나면 녹화등처럼 보임)
+    if v.state in ("speaking", "error"):
+        glow = _glow(col[:3] + (40,), (r + 3) * s, 4 * s)  # 아주 옅게, 늘 같은 세기 (Gemini: 빛 줄이기)
+        pad = glow.width // 2
+        layer.alpha_composite(glow, (int(cx) - pad, int(cy) - pad))
+    rr = (r - 0.6) * s
+    d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=col)
+    if v.state == "error":
+        # 느낌표: 짧은 막대 + 점 (어두운 색으로 뚫어 그림)
+        w = 1.5 * s
+        d.rounded_rectangle([cx - w, cy - 3.9 * s, cx + w, cy + 0.9 * s], radius=w, fill=BLACK)
+        d.ellipse([cx - w, cy + 2.0 * s, cx + w, cy + 2.0 * s + 2 * w], fill=BLACK)
+
+
+def _bell(d: ImageDraw.ImageDraw, cx: float, cy: float, r: float, col: tuple) -> None:
+    """작은 종 모양 (알림). r 은 구슬 반지름과 같은 크기."""
+    k = r / 7.0
+    top, bottom = cy - 7.1 * k, cy + 1.9 * k
+    # 몸통: 위는 둥글고 아래로 갈수록 넓어지는 종
+    d.chord([cx - 4.4 * k, top, cx + 4.4 * k, top + 8.8 * k], 180, 360, fill=col)
+    d.polygon([(cx - 4.4 * k, top + 4.4 * k), (cx + 4.4 * k, top + 4.4 * k),
+               (cx + 6.0 * k, bottom), (cx - 6.0 * k, bottom)], fill=col)
+    d.rounded_rectangle([cx - 6.6 * k, bottom - 0.6 * k, cx + 6.6 * k, bottom + 1.4 * k], radius=1.0 * k, fill=col)
+    # 추
+    d.ellipse([cx - 1.6 * k, bottom + 2.0 * k, cx + 1.6 * k, bottom + 5.2 * k], fill=col)
 
 
 def _bars(d: ImageDraw.ImageDraw, x_right: float, cy: float, v: View) -> None:
-    """오른쪽 소리 막대 5개 (둥근 끝)."""
+    """오른쪽 소리 막대 5개 (둥근 끝). 조용하면 작은 점으로 가만히."""
     s = SS * v.scale
     t = v.t
     if v.state == "listening":
-        lvl = 0.12 + 0.88 * min(1.0, v.level * 1.4)
+        lvl = min(1.0, v.level * 1.4)
     elif v.state == "speaking":
-        lvl = 0.45 + 0.35 * min(1.0, v.level)
+        lvl = 0.3 + 0.5 * min(1.0, v.level)
     else:
-        lvl = 0.06
+        lvl = 0.0
+    lit = v.state in ("listening", "speaking")
+    tint = tuple(v.orb) if v.orb else orb_color(v.style, v.state)
     for i in range(5):
         wob = (math.sin(t * 8.5 + i * 1.25) + 1) / 2
-        hgt = 4 + 15 * lvl * (0.35 + 0.65 * wob) * (1 - abs(i - 2) * 0.16)
+        hgt = 3.2 + 15 * lvl * (0.35 + 0.65 * wob) * (1 - abs(i - 2) * 0.16)
         x = x_right - (4 - i) * 6.5
-        col = FG if v.state in ("listening", "speaking") else DIM
+        col = FG if lit else DIM
         if v.state == "speaking" and i in (1, 2, 3):
-            col = CORAL_HI
+            col = _mix(tint, (255, 255, 255), 0.25)
         w = 3.2
         d.rounded_rectangle([(x - w / 2) * s, (cy - hgt / 2) * s, (x + w / 2) * s, (cy + hgt / 2) * s],
                             radius=w / 2 * s, fill=col)

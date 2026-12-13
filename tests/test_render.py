@@ -32,3 +32,23 @@ def test_wrap_ellipsis():
     f = R.font(15)
     lines = R.wrap("가나다라마바사 " * 40, f, 200, 2)
     assert len(lines) == 2 and lines[-1].endswith("…")
+
+
+def test_no_time_blink_when_quiet():
+    """조용할 땐 시간이 흘러도 노치가 똑같아야 한다 (깜빡임 없음).
+    대답하는 중엔 오른쪽 막대만 말소리처럼 움직이고 구슬은 그대로라 여기선 뺀다."""
+    for st in ("listening", "alert", "idle"):
+        a = R.View(state=st, t=0.3, level=0.0)
+        b = R.View(state=st, t=1.7, level=0.0)
+        a.w, a.h = R.notch_target(a)
+        b.w, b.h = a.w, a.h
+        assert R.render_notch(a).tobytes() == R.render_notch(b).tobytes(), st
+
+
+def test_notch_styles_have_every_state():
+    for name, _label in R.STYLE_NAMES:
+        for st in ("listening", "thinking", "speaking", "alert", "idle"):
+            c = R.orb_color(name, st)
+            assert len(c) == 4
+    # 알 수 없는 스타일은 기본(차분하게)으로
+    assert R.orb_color("없음", "listening") == R.orb_color("calm", "listening")

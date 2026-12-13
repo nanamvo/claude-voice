@@ -167,5 +167,7 @@
   "barge_in": true,
   "barge_stop_word": "auto",
   "echo_cancel": true,
-  "supertonic": true
+  "supertonic": true,
+  "ui_shape": "round",
+  "notch_style": "calm"
 }

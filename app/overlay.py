@@ -125,6 +125,7 @@ class Overlay:
         self._region_key = None
         self._peek = None
         self.scale = self._dpi_scale()
+        self._orb = None   # 지금 구슬 색 (상태가 바뀌면 0.2초쯤에 걸쳐 섞여 넘어감)
 
         self.win = tk.Toplevel(root)
         self.win.withdraw()
@@ -266,7 +267,13 @@ class Overlay:
             self._text_t = time.time()
         fade = min(1.0, (time.time() - self._text_t) / 0.18)
         hist = list(self.history)
-        return R.View(mode=self.mode, state=self.state, w=self.w, h=self.h, user_text=self.user_text,
+        style = str(self.settings.get("notch_style", "calm"))
+        target = R.orb_color(style, self.state if self.state not in ("hidden", "hiding") else "idle")
+        if self._orb is None:
+            self._orb = tuple(float(c) for c in target[:3])
+        else:
+            self._orb = tuple(_ease(c, float(tc), 0.22) for c, tc in zip(self._orb, target[:3]))
+        return R.View(style=style, orb=self._orb, mode=self.mode, state=self.state, w=self.w, h=self.h, user_text=self.user_text,
                       reply=self.reply, level=self._lvl, t=time.time() - self._t0, text_alpha=fade,
                       history=hist, scale=self.scale)
 

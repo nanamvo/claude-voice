@@ -230,7 +230,7 @@ def main() -> None:
     # 마이크 문제를 화면에 알림
     def check_mic():
         if bot.listener and bot.listener.error:
-            overlay.show("alert", reply=bot.listener.error)
+            overlay.show("error", reply=bot.listener.error)
         root.after(10000, check_mic)
     root.after(8000, check_mic)
 

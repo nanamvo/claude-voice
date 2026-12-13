@@ -23,6 +23,7 @@ MODELS = [
     ("claude-haiku-5-5", "Haiku 5.5 (가장 빠르고 가장 저렴)"),
 ]
 import voices as voice_list  # noqa: E402
+import ui_shapes as UI  # noqa: E402
 
 VOICES = voice_list.BASE
 STT = [
@@ -66,6 +67,9 @@ SUB = "#a1a1aa"
 ACCENT = "#D97757"
 ACCENT_DOWN = "#c4664a"
 TRACK_OFF = "#34363e"
+COLORS = {"accent": ACCENT, "accent_down": ACCENT_DOWN, "btn": "#2a2c33", "btn_hover": "#33353d",
+          "btn_down": "#26272d", "btn_edge": "#363842", "fg": FG, "sub": SUB, "field": FIELD, "border": BORDER,
+          "focus": ACCENT}
 
 PAGE_INFO = {
     "기본": ("", "이름, 화면 표시, 자동 실행, 알림을 정해요."),
@@ -122,7 +126,8 @@ class Toggle(tk.Frame):
         bg = _bg_of(parent)
         super().__init__(parent, bg=bg, takefocus=1, highlightthickness=0, cursor="hand2")
         self.var = variable
-        self.W, self.H, self.M = px(38), px(20), px(3)
+        self.px = px
+        self.W, self.H, self.M = px(40), px(22), px(3)
         self._hover = False
         self.cv = tk.Canvas(self, width=self.W + 2 * self.M, height=self.H + 2 * self.M, bg=bg,
                             highlightthickness=0, bd=0, cursor="hand2")
@@ -139,6 +144,7 @@ class Toggle(tk.Frame):
         self.bind("<FocusIn>", lambda _e: self.draw())
         self.bind("<FocusOut>", lambda _e: self.draw())
         variable.trace_add("write", lambda *_a: self.draw())
+        UI.live(self.draw)
         self.draw()
 
     def _set_hover(self, v):
@@ -158,17 +164,18 @@ class Toggle(tk.Frame):
             return
         c, W, H, m = self.cv, self.W, self.H, self.M
         c.delete("all")
-        if focus:
-            _round_rect(c, 0, 0, W + 2 * m - 1, H + 2 * m - 1, (H + 2 * m) / 2, fill="", outline=ACCENT, width=1)
+        bg = self.cget("bg")
         if on:
-            track, edge, knob = (ACCENT_DOWN if self._hover else ACCENT), "", "#ffffff"
+            track, edge, kn = (ACCENT_DOWN if self._hover else ACCENT), "", "#ffffff"
         else:
-            track, edge, knob = ("#3c3f48" if self._hover else TRACK_OFF), "#4a4d57", "#d4d4d8"
-        _round_rect(c, m, m, m + W, m + H, H / 2, fill=track, outline=edge or track)
-        r = H / 2 - max(3, H // 6)
-        cx = m + W - H / 2 if on else m + H / 2
-        cy = m + H / 2
-        c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=knob, outline="")
+            track, edge, kn = ("#3c3f48" if self._hover else TRACK_OFF), "#4a4d57", "#d4d4d8"
+        if focus:
+            UI.round_box(c, 0, 0, W + 2 * m, H + 2 * m, UI.radius(H + 2 * m, "control", self.px), bg, bg, ACCENT)
+        UI.round_box(c, m, m, m + W, m + H, UI.radius(H, "control", self.px), track, bg, edge or track)
+        inset = max(3, H // 6)
+        d = H - 2 * inset
+        cx = m + W - inset - d / 2 if on else m + inset + d / 2
+        UI.knob(c, cx, m + H / 2, d, kn, track, px=self.px)
 
 
 class Slider(tk.Canvas):
@@ -191,6 +198,7 @@ class Slider(tk.Canvas):
         self.bind("<FocusIn>", lambda _e: self.draw())
         self.bind("<FocusOut>", lambda _e: self.draw())
         variable.trace_add("write", lambda *_a: self.draw())
+        UI.live(self.draw)
         self.draw()
 
     def _set_hover(self, v):
@@ -221,14 +229,15 @@ class Slider(tk.Canvas):
         x0, x1 = self._xs()
         f = min(1.0, max(0.0, (v - self.lo) / ((self.hi - self.lo) or 1)))
         x = x0 + f * (x1 - x0)
-        cy, t = self.H / 2, max(2, self.px(4)) / 2
+        cy, t = self.H / 2, max(2, self.px(4)) // 2
         self.delete("all")
-        _round_rect(self, x0, cy - t, x1, cy + t, t, fill=TRACK_OFF, outline=TRACK_OFF)
-        if x > x0 + 1:
-            _round_rect(self, x0, cy - t, x, cy + t, t, fill=ACCENT, outline=ACCENT)
-        r = self.R - (0 if self._hover or focus else 1)
-        self.create_oval(x - r, cy - r, x + r, cy + r, fill="#ffffff",
-                         outline=ACCENT if focus else "#ffffff", width=2 if focus else 1)
+        bg = self.cget("bg")
+        rb = UI.radius(2 * t, "bar", self.px)
+        UI.round_box(self, x0, int(cy - t), x1, int(cy + t), rb, TRACK_OFF, bg)
+        if x > x0 + 2:
+            UI.round_box(self, x0, int(cy - t), int(x), int(cy + t), rb, ACCENT, bg)
+        d = 2 * self.R - (0 if self._hover or focus else 2)
+        UI.knob(self, x, cy, d, "#ffffff", bg, ring=ACCENT if focus else "", px=self.px)
 
 
 class SideNav:
@@ -246,30 +255,21 @@ class SideNav:
     def add(self, frame, text=""):
         tid = str(frame)
         px = self.win.px
-        row = tk.Frame(self.holder, bg=SIDEBAR, takefocus=1, cursor="hand2", highlightthickness=0)
+        row = tk.Canvas(self.holder, bg=SIDEBAR, height=px(38), highlightthickness=0, bd=0, takefocus=1,
+                        cursor="hand2")
         row.pack(fill="x", padx=px(10), pady=px(1))
-        bar = tk.Frame(row, bg=SIDEBAR, width=px(3), height=px(18))
-        bar.pack(side="left", padx=(0, px(8)))
-        parts = [row, bar]
-        icon = PAGE_INFO.get(text, ("", ""))[0]
-        if self._icon_font and icon:
-            ic = tk.Label(row, text=icon, bg=SIDEBAR, fg=SUB, font=(self._icon_font, 11), cursor="hand2")
-            ic.pack(side="left", padx=(0, px(10)), pady=px(9))
-            parts.append(ic)
-        lb = tk.Label(row, text=text, bg=SIDEBAR, fg=SUB, font=_font(10), anchor="w", cursor="hand2")
-        lb.pack(side="left", fill="x", pady=px(9))
-        parts.append(lb)
-        item = {"frame": frame, "text": text, "row": row, "bar": bar, "parts": parts, "hover": False}
+        item = {"frame": frame, "text": text, "row": row, "hover": False}
         self._items[tid] = item
         self._order.append(tid)
-        for w in parts:
-            w.bind("<Button-1>", lambda _e, t=tid: (self.select(t), self._items[t]["row"].focus_set()))
-            w.bind("<Enter>", lambda _e, t=tid: self._hover(t, True))
-            w.bind("<Leave>", lambda _e, t=tid: self._hover(t, False))
+        row.bind("<Button-1>", lambda _e, t=tid: (self.select(t), self._items[t]["row"].focus_set()))
+        row.bind("<Enter>", lambda _e, t=tid: self._hover(t, True))
+        row.bind("<Leave>", lambda _e, t=tid: self._hover(t, False))
+        row.bind("<Configure>", lambda _e, t=tid: self._paint(t))
         row.bind("<Up>", lambda _e, t=tid: self._step(t, -1))
         row.bind("<Down>", lambda _e, t=tid: self._step(t, 1))
         row.bind("<FocusIn>", lambda _e, t=tid: self._paint(t))
         row.bind("<FocusOut>", lambda _e, t=tid: self._paint(t))
+        UI.live(lambda t=tid: self._paint(t))
         if not self._cur:
             self.select(tid)
         else:
@@ -312,18 +312,26 @@ class SideNav:
         it = self._items.get(tid)
         if not it:
             return
+        px = self.win.px
         sel = tid == self._cur
-        bg = SEL if sel else (HOVER if it["hover"] else SIDEBAR)
+        c = it["row"]
         try:
-            focus = it["row"].focus_get() is it["row"]
+            focus = c.focus_get() is c
         except (tk.TclError, KeyError):
             focus = False
-        for w in it["parts"]:
-            w.configure(bg=bg)
-        it["bar"].configure(bg=ACCENT if sel else bg)
-        for w in it["parts"][2:]:
-            w.configure(fg=FG if sel or focus else SUB)
-        it["parts"][-1].configure(font=_font(10, sel))
+        w, h = c.winfo_width(), int(c.cget("height"))
+        if w <= 1:
+            w = px(192)
+        c.delete("all")
+        if sel or it["hover"] or focus:
+            UI.round_box(c, 0, 0, w, h, UI.radius(h, "control", px), SEL if sel else HOVER, SIDEBAR,
+                         ACCENT if focus and not sel else "")
+        if sel:
+            bh = px(16)
+            UI.round_box(c, px(8), (h - bh) // 2, px(11), (h + bh) // 2, UI.radius(px(3), "bar", px), ACCENT,
+                         SEL)
+        c.create_text(px(22), h / 2, text=it["text"], anchor="w", font=_font(10, sel),
+                      fill=FG if sel or focus else SUB)
 
 
 class SettingsWindow:
@@ -341,6 +349,7 @@ class SettingsWindow:
         root.geometry(f"{px(900)}x{h}")
         root.minsize(px(720), px(460))
         self._pages: dict[str, tk.Canvas] = {}
+        UI._state["shape"] = self.s.get("ui_shape", "round") if self.s.get("ui_shape") in dict(UI.SHAPES) else "round"
         self._style()
 
         # 왼쪽 메뉴
@@ -507,6 +516,17 @@ class SettingsWindow:
                    lightcolor=[("focus", FIELD)], darkcolor=[("focus", FIELD)],
                    selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", FG)],
                    arrowcolor=[("hover", FG)])
+        for name in ("Field.TCombobox", "Field.TSpinbox"):
+            # 둥근 틀(ui_shapes.FieldBox) 안에 들어가는 칸: 자기 테두리 없이
+            st.configure(name, fieldbackground=FIELD, background=FIELD, foreground=FG, arrowcolor=SUB,
+                         bordercolor=FIELD, lightcolor=FIELD, darkcolor=FIELD, insertcolor=FG,
+                         padding=(0, px(2)), borderwidth=0, relief="flat", arrowsize=px(12))
+            st.map(name, fieldbackground=[("readonly", FIELD), ("disabled", CARD)],
+                   foreground=[("readonly", FG), ("disabled", SUB)],
+                   bordercolor=[("focus", FIELD), ("hover", FIELD)],
+                   lightcolor=[("focus", FIELD)], darkcolor=[("focus", FIELD)],
+                   selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", FG)],
+                   arrowcolor=[("hover", FG)])
         self.root.option_add("*TCombobox*Listbox.background", FIELD)
         self.root.option_add("*TCombobox*Listbox.foreground", FG)
         self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
@@ -532,24 +552,23 @@ class SettingsWindow:
                      lightcolor="#3a3c44", darkcolor="#3a3c44", arrowcolor=SUB)
 
     def _btn(self, parent, text, cmd, primary=False):
-        px = self.px
-        base = ACCENT if primary else "#2c2e35"
-        hover = ACCENT_DOWN if primary else "#363841"
-        b = tk.Button(parent, text=text, command=cmd, relief="flat", bd=0, cursor="hand2",
-                      padx=px(16), pady=px(7), font=_font(10, primary), highlightthickness=0,
-                      bg=base, fg="#ffffff" if primary else FG,
-                      activebackground=hover, activeforeground="#ffffff")
-        b.bind("<Enter>", lambda _e: b.configure(bg=hover))
-        b.bind("<Leave>", lambda _e: b.configure(bg=base))
-        return b
+        return UI.RoundButton(parent, text, cmd, self.px, COLORS, primary=primary, font=_font(10, primary))
 
-    def _entry(self, parent, value="", show=None, width=40):
-        e = tk.Entry(parent, bg=FIELD, fg=FG, insertbackground=FG, relief="flat", width=width,
-                     bd=self.px(6), font=_font(10), show=show or "", highlightthickness=1,
-                     highlightbackground=BORDER, highlightcolor=ACCENT,
-                     disabledbackground=CARD, selectbackground=ACCENT)
-        e.insert(0, value)
-        return e
+    def _entry(self, parent, value="", show=None, width=40, textvariable=None):
+        box = UI.FieldBox(parent, self.px, COLORS)
+        e = tk.Entry(box, bg=FIELD, fg=FG, insertbackground=FG, relief="flat", width=width, bd=0,
+                     font=_font(10), show=show or "", highlightthickness=0,
+                     disabledbackground=FIELD, selectbackground=ACCENT, selectforeground="#ffffff")
+        if textvariable is not None:
+            e.configure(textvariable=textvariable)
+        else:
+            e.insert(0, value)
+        return box.attach(e)
+
+    def _boxed(self, parent, make, fill_both=False):
+        """ttk 칸(선택 칸·숫자 칸·목록)을 둥근 틀에 넣음. make(틀) 이 안쪽 위젯을 만들어 돌려줌."""
+        box = UI.FieldBox(parent, self.px, COLORS, fill_both=fill_both)
+        return box.attach(make(box))
 
     def _check(self, parent, text, variable):
         return Toggle(parent, text, variable, self.px)
@@ -573,9 +592,13 @@ class SettingsWindow:
             if (w, h) != (state["w"], state["h"]):
                 state.update(w=w, h=h)
                 holder.delete("bg")
-                _round_rect(holder, 0, 0, w - 1, h - 1, px(10), fill=CARD, outline=BORDER, tags="bg")
+                UI.round_box(holder, 0, 0, w, h, UI.radius(h, "card", px), CARD, _bg_of(parent), BORDER, tags="bg")
                 holder.tag_lower("bg")
 
+        def again():
+            state.update(w=0, h=-1)
+            redraw()
+        UI.live(again)
         body.bind("<Configure>", redraw)
         holder.bind("<Configure>", redraw)
         return body
@@ -591,13 +614,15 @@ class SettingsWindow:
         body.pack(fill="x", pady=(self.px(10), 0))
         return body
 
-    @staticmethod
-    def _combo(parent, pairs, current):
+    def _combo(self, parent, pairs, current, width=38):
         labels = [p[1] for p in pairs]
-        cb = ttk.Combobox(parent, values=labels, state="readonly", width=38)
         idx = next((i for i, p in enumerate(pairs) if p[0] == current), 0)
-        cb.current(idx)
-        return cb
+
+        def make(box):
+            cb = ttk.Combobox(box, values=labels, state="readonly", width=width, style="Field.TCombobox")
+            cb.current(idx)
+            return cb
+        return self._boxed(parent, make)
 
     @staticmethod
     def _combo_value(cb, pairs):
@@ -636,6 +661,33 @@ class SettingsWindow:
         self.v_popup = tk.BooleanVar(value=self.s.get("overlay_mode") == "popup")
         self._check(r, "처음부터 팝업 창으로 보기", self.v_popup).pack(anchor="w")
 
+        r = self._row(t, "디자인", "버튼·입력 칸·스위치 모양을 하나로 맞춰요. 고르면 이 창이 바로 바뀌어요. "
+                      "노치는 더 이상 깜빡이지 않아요. 왼쪽 점은 늘 가만히 있고 목소리는 오른쪽 막대만 따라 움직여요. 생각할 땐 고리가 돌고, 알림은 종, 오류는 느낌표로 보여요.")
+        g = ttk.Frame(r)
+        g.pack(fill="x")
+        ttk.Label(g, text="버튼 모양").grid(row=0, column=0, sticky="w", padx=(0, self.px(14)), pady=self.px(4))
+        self.v_shape = tk.StringVar(value=UI.shape())
+        UI.Segmented(g, UI.SHAPES, self.v_shape, self.px, COLORS, font=_font(10),
+                     on_change=UI.set_shape).grid(row=0, column=1, sticky="w", pady=self.px(4))
+        ttk.Label(g, text="노치 색").grid(row=1, column=0, sticky="w", padx=(0, self.px(14)), pady=self.px(4))
+        import render as R
+        cur = self.s.get("notch_style", "calm")
+        self.v_notch = tk.StringVar(value=cur if cur in dict(R.STYLE_NAMES) else "calm")
+        short = [("calm", "차분하게"), ("coral", "코랄 그대로"), ("color", "상태별 색")]
+        UI.Segmented(g, short, self.v_notch, self.px, COLORS, font=_font(10),
+                     on_change=lambda _v: self._notch_preview_draw()).grid(row=1, column=1, sticky="w",
+                                                                            pady=self.px(4))
+        self.l_notch = ttk.Label(r, text="", style="Sub.TLabel")
+        self.l_notch.pack(anchor="w", pady=(self.px(6), 0))
+        # 노치 3칸이 딱 들어가는 폭으로 고정 (아하·Gemini: 오른쪽 빈 칸 없애고 같은 폭 3칸)
+        import render as _R
+        cell = int(_R.NOTCH_W * 0.8 * self._scale) + self.px(24)
+        self._notch_cv = tk.Canvas(r, height=self.px(80), width=cell * 3, bg=BG, highlightthickness=0, bd=0)
+        self._notch_cv.pack(anchor="w", pady=(self.px(8), 0))
+        self._notch_imgs = []
+        self._notch_t0 = 0.0
+        self._notch_preview_draw()
+
         r = self._row(t, "윈도우 켤 때 자동 실행")
         self.v_auto = tk.BooleanVar(value=self._autostart_state())
         self._check(r, "컴퓨터 켜면 뒤에서 조용히 시작하기", self.v_auto).pack(anchor="w")
@@ -670,9 +722,61 @@ class SettingsWindow:
         self._check(r, "소리 내서 읽기 (끄면 노치에만 띄움)", self.v_notify_speak).pack(anchor="w")
         ttk.Label(r, text="읽을 앱 (쉼표로 구분, 비우면 전부. 예: 카카오톡, 디스코드)").pack(anchor="w", pady=(6, 0))
         self.v_notify_apps = tk.StringVar(value=str(self.s.get("notify_apps", "")))
-        ttk.Entry(r, textvariable=self.v_notify_apps).pack(fill="x")
+        self._entry(r, textvariable=self.v_notify_apps).pack(fill="x")
         self.v_game_quiet = tk.BooleanVar(value=bool(self.s.get("game_quiet", True)))
         self._check(r, "게임 중에는 방해하지 않기", self.v_game_quiet).pack(anchor="w", pady=(6, 0))
+
+    def _notch_preview_draw(self):
+        """노치 미리보기 (듣는 중·생각 중·대답하는 중). 이 페이지가 보일 때만 15fps 로 움직임."""
+        import math
+        import time
+        import render as R
+        from PIL import Image, ImageTk
+        cv = getattr(self, "_notch_cv", None)
+        if cv is None:
+            return
+        try:
+            if not cv.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        style = self.v_notch.get()
+        self.l_notch.configure(text=dict(R.STYLE_NAMES).get(style, ""))
+        if not self._notch_t0:
+            self._notch_t0 = time.time()
+        t = time.time() - self._notch_t0
+        sc = 0.8 * self._scale
+        talk = max(0.0, math.sin(t * 2.1)) * (0.55 + 0.45 * math.sin(t * 9.0) ** 2)
+        views = [("듣는 중", R.View(state="listening", level=talk)), ("생각 중", R.View(state="thinking")),
+                 ("대답하는 중", R.View(state="speaking", level=0.35 + 0.35 * abs(math.sin(t * 6.3))))]
+        w = int(cv.cget("width"))
+        cell = w / 3
+        cv.delete("all")
+        self._notch_imgs = []
+        UI.round_box(cv, 0, 0, w, int(cv.cget("height")), UI.radius(0, "card", self.px) // 2, "#2b3140",
+                     _bg_of(cv.master))
+        for i, (name, v) in enumerate(views):
+            v.style, v.scale, v.t = style, sc, t
+            v.w, v.h = R.NOTCH_W, R.NOTCH_H
+            im = R.render_notch(v)
+            bg = Image.new("RGBA", im.size, (43, 49, 64, 255))
+            bg.alpha_composite(im)
+            ph = ImageTk.PhotoImage(bg.convert("RGB"))
+            self._notch_imgs.append(ph)
+            cx = int(cell * i + cell / 2)
+            cv.create_image(cx, self.px(12), image=ph, anchor="n")
+            cv.create_text(cx, int(cv.cget("height")) - self.px(10), text=name, fill=SUB, font=_font(9))
+        try:
+            visible = cv.winfo_ismapped()
+        except tk.TclError:
+            visible = False
+        job = getattr(self, "_notch_job", None)
+        if job:
+            try:
+                self.root.after_cancel(job)
+            except tk.TclError:
+                pass
+        self._notch_job = self.root.after(66 if visible else 400, self._notch_preview_draw)
 
     # ---------- 대답 AI ----------
     def _tab_ai(self, nb):
@@ -684,8 +788,7 @@ class SettingsWindow:
                       "말하기 전에 바로 다음으로 넘어가요. 노치에 어느 AI 가 대답했는지 작게 보여요.")
         cur = [fb.ALIASES.get(x, x) for x in (self.s.get("ai_order") or fb.DEFAULT_ORDER)]
         idx = next((i for i, o in enumerate(ORDERS) if o[0][:3] == cur[:3]), 0)
-        self.cb_order = ttk.Combobox(r, values=[o[1] for o in ORDERS], state="readonly", width=52)
-        self.cb_order.current(idx)
+        self.cb_order = self._combo(r, [(i, o[1]) for i, o in enumerate(ORDERS)], idx, width=52)
         self.cb_order.pack(anchor="w")
 
         r = self._row(t, "Gemini 키 (무료)",
@@ -840,7 +943,8 @@ class SettingsWindow:
         self.v_timeout = tk.IntVar(value=int(self.s.get("conversation_timeout_sec", 25)))
         row = ttk.Frame(r)
         row.pack(fill="x")
-        ttk.Spinbox(row, from_=10, to=90, increment=5, textvariable=self.v_timeout, width=6).pack(side="left")
+        self._boxed(row, lambda box: ttk.Spinbox(box, from_=10, to=90, increment=5, textvariable=self.v_timeout,
+                                                  width=6, style="Field.TSpinbox")).pack(side="left")
         ttk.Label(row, text=" 초").pack(side="left")
 
         r = self._row(t, "음성 인식 방식")
@@ -1054,11 +1158,12 @@ class SettingsWindow:
 
     # ---------- 앱·게임 ----------
     def _tab_apps(self, nb):
-        t = self._card(self._page(nb, "앱·게임"), pad=0)
+        t = self._card(self._page(nb, "앱·게임"), pad=self.px(8))
         ttk.Label(t, text="\"클로드, 마크 켜줘\"처럼 부를 이름과 실행할 파일을 정해요. 경로를 비워 두면 시작 메뉴에서 찾아요.",
                   style="Sub.TLabel", wraplength=560).pack(anchor="w", padx=16, pady=(12, 6))
         cols = ("name", "aliases", "target", "type")
-        self.tree = ttk.Treeview(t, columns=cols, show="headings", height=10)
+        self.tree = self._boxed(t, lambda box: ttk.Treeview(box, columns=cols, show="headings", height=10),
+                                fill_both=True)
         for c, w, h in (("name", 110, "이름"), ("aliases", 170, "부르는 말"), ("target", 200, "실행 경로"), ("type", 50, "종류")):
             self.tree.heading(c, text=h)
             self.tree.column(c, width=w, anchor="w")
@@ -1150,12 +1255,13 @@ class SettingsWindow:
 
     # ---------- 배운 명령 ----------
     def _tab_learned(self, nb):
-        t = self._card(self._page(nb, "배운 명령"), pad=0)
+        t = self._card(self._page(nb, "배운 명령"), pad=self.px(8))
         ttk.Label(t, text="\"클로드, 새 명령 배워\" 하고 알려 주신 명령이에요. 정해진 동작(웹 열기, 앱 켜기, 단축키 등)만 "
                           "할 수 있어서, 인터넷 코드를 몰래 실행하지 않아요.",
                   style="Sub.TLabel", wraplength=560).pack(anchor="w", padx=16, pady=(12, 6))
-        self.lb = tk.Listbox(t, bg=FIELD, fg=FG, relief="flat", font=_font(10), selectbackground=ACCENT, height=14,
-                             highlightthickness=0, bd=0, activestyle="none")
+        self.lb = self._boxed(t, lambda box: tk.Listbox(box, bg=FIELD, fg=FG, relief="flat", font=_font(10),
+                                                        selectbackground=ACCENT, height=14, highlightthickness=0,
+                                                        bd=0, activestyle="none"), fill_both=True)
         self.lb.pack(fill="both", expand=True, padx=16)
         self._learned_refresh()
         bar = ttk.Frame(t)
@@ -1223,6 +1329,8 @@ class SettingsWindow:
             s["voice_samples"] = True
         elif s.get("voice_samples") is True:
             s["voice_samples"] = False
+        s["ui_shape"] = self.v_shape.get()
+        s["notch_style"] = self.v_notch.get()
         s["tts_volume"] = round(float(self.v_vol.get()), 2)
         s["end_silence_sec"] = round(float(self.v_endsil.get()), 2)
         s["show_overlay"] = bool(self.v_overlay.get())
