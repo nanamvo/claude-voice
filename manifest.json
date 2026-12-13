@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.38",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.38.zip",
-  "notes": "유튜브 '30초 뒤로'·'1.5배속'·'자막 켜줘', 새 탭·새로고침·복사 같은 단축키, 창이 진짜 닫혔는지 확인",
-  "sha256": "1f08ed33cbc0543217be2eac1bdedd5866640f1cb6b726371e5d002efb367017",
-  "size": 784982,
-  "sig": "rIte2xR3l3pPNvavw+B7Obl8QX5UT+/evglQjjWgRReF1VcB0GqtjuqZ6WalmUXAmej+bykcdrl9yP7RkQ86Dg=="
+  "version": "2026.12.13.39",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.39.zip",
+  "notes": "'크롬 열고 네이버 들어가'처럼 한 번에 두 가지, 모니터 끄기·다크 모드·밝기",
+  "sha256": "f8a7a422dd4243bb49a90ab93b62746381712290e9ce2a8031f25ab0d88665fe",
+  "size": 787993,
+  "sig": "TpEgnUzzgzlvWsHElxJmYN7P+dkvR0FrCfVgnNNToCcPUmfqUGQ5x91t4dRQCzNHmfzJvb+Q3zuHRjJbO+TGBA=="
 }
