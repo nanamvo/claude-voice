@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.20",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.20.zip",
-  "notes": "메아리 제거(스피커로 들어도 '그만'·'클로드' 인식), 목소리 12개와 말투 7개, 빠르기·높낮이 조절과 미리 듣기, 목소리 서버가 느릴 때 8초 뒤 PC 목소리로 전환",
-  "sha256": "7f178d93a834d1d2686d479f41d9d1ebccb4da4e64023b089b1e0b5ac7ce367a",
-  "size": 720860,
-  "sig": "fB2HI2f4/b+e8ftQYnCr7KfOQS+F2HdqNt8JhLrDzK3JYa8w7AUVphsNfAY1AMc+lFRKFoPNSky/H7/RNvMtCA=="
+  "version": "2026.12.13.21",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.21.zip",
+  "notes": "슈퍼토닉 목소리 10개(PC 안, 인터넷 없이, 처음 한 번 뒤에서 받음), 알림도 슈퍼토닉으로, 첫 마디를 더 빨리 말하기",
+  "sha256": "d061891e111a0cc05f46c32021e359fb44c0b35255be54a59ac3e587caace22c",
+  "size": 726444,
+  "sig": "34W1zxO+41M3OvATR/dfDWXWuw5HdL7tIjLZ4k8apxJp7etJ2Hf4kN2FnY/KwMuCnFz+Q+ExzUbgLu4GS7eGBw=="
 }
