@@ -90,3 +90,27 @@ def test_blocked_version(monkeypatch, tmp_path):
     assert updater.blocked_version() is None
     (tmp_path / "b.json").write_text(json.dumps({"version": "2026.12.13.13"}), encoding="utf-8")
     assert updater.blocked_version() == "2026.12.13.13"
+
+
+def test_launcher_leaves_program_folder_before_update(tmp_path, monkeypatch):
+    """바로가기가 program\\app 에서 켜도 시작기는 바깥 폴더로 나간 뒤에 바꿔 끼움."""
+    m = _launcher(tmp_path)
+    app_dir = m.PROG / "app"
+    monkeypatch.chdir(app_dir)
+    seen = {}
+
+    def fake_apply(python):
+        seen["cwd"] = Path(os.getcwd()).resolve()
+        return False
+
+    monkeypatch.setattr(m, "apply_update", fake_apply)
+    monkeypatch.setattr(m, "run_once", lambda python, extra: (0, 1.0))
+    m.main()
+    assert seen["cwd"] == m.BASE.resolve()
+
+
+def test_shortcuts_start_outside_program_folder():
+    src = (ROOT / "app" / "install_tools.py").read_text(encoding="utf-8")
+    assert "LNK_DIR=str(APP_DIR.parent.parent)" in src
+    ps = (ROOT / "installer" / "install.ps1").read_text(encoding="utf-8")
+    assert "-WorkingDirectory $prog" not in ps and '(Join-Path $prog "app")' not in ps

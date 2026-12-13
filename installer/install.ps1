@@ -107,9 +107,9 @@ Say "6/6 바로가기와 자동 시작"
 & $vpy (Join-Path $prog "app\install_tools.py") shortcuts
 & $vpy (Join-Path $prog "app\install_tools.py") autostart on
 $vpyw = Join-Path $venv "Scripts\pythonw.exe"
-Start-Process -FilePath $vpyw -ArgumentList "`"$(Join-Path $prog 'launcher.py')`"" -WorkingDirectory $prog
+Start-Process -FilePath $vpyw -ArgumentList "`"$(Join-Path $prog 'launcher.py')`"" -WorkingDirectory $base
 if (-not $Update) {
-    Start-Process -FilePath $vpyw -ArgumentList "`"$(Join-Path $prog 'app\settings_gui.py')`"" -WorkingDirectory (Join-Path $prog "app")
+    Start-Process -FilePath $vpyw -ArgumentList "`"$(Join-Path $prog 'app\settings_gui.py')`"" -WorkingDirectory $base
 }
 Write-Host ""
 Write-Host "설치 끝! 화면 오른쪽 아래 트레이에 주황색 동그라미가 보이면 켜진 거예요." -ForegroundColor Green

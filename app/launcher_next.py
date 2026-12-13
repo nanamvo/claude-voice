@@ -4,7 +4,7 @@
 1. app/main.py 를 켜고 지켜봄
 2. 받아 둔 새 버전이 있으면 프로그램이 쉬는 동안 바꿔 넣음 (이전 버전은 backup 폴더에 보관)
 3. 새 버전이 1분 안에 죽으면 이전 버전으로 되돌림
-이 파일 자체는 자동 업데이트로 바뀌지 않습니다 (설치하기.bat 으로만 바뀜).
+이 파일은 새 버전의 app/launcher_next.py 로 비서가 켜질 때 바꿔 둡니다.
 """
 from __future__ import annotations
 
@@ -195,7 +195,20 @@ def tell_user() -> None:
         pass
 
 
+def leave_program_folder() -> None:
+    """바로가기가 program\\app 을 '작업 폴더'로 켜도, 시작기가 그 폴더를 잡고 있지 않게 바깥으로 나감.
+    (윈도우는 어떤 프로그램의 작업 폴더인 폴더를 옮기지 못해서 업데이트가 막혔음)"""
+    try:
+        os.chdir(str(BASE))
+    except OSError:
+        try:
+            os.chdir(str(Path.home()))
+        except OSError:
+            pass
+
+
 def main() -> None:
+    leave_program_folder()
     python = sys.executable
     if os.name == "nt" and python.lower().endswith("python.exe"):
         w = Path(python).with_name("pythonw.exe")

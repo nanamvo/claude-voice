@@ -70,7 +70,7 @@ def make_shortcut(lnk: Path, target: str, args: str, icon: str | None = None, de
         "$s.Description=$env:LNK_DESC;"
         "if($env:LNK_ICON){$s.IconLocation=$env:LNK_ICON};$s.Save()"
     )
-    env = dict(os.environ, LNK_PATH=str(lnk), LNK_TARGET=target, LNK_ARGS=args, LNK_DIR=str(APP_DIR),
+    env = dict(os.environ, LNK_PATH=str(lnk), LNK_TARGET=target, LNK_ARGS=args, LNK_DIR=str(APP_DIR.parent.parent),
                LNK_DESC=desc, LNK_ICON=icon or "")
     subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps], env=env, check=True)
 
