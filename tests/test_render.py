@@ -110,7 +110,7 @@ def test_circle_looks_neon_stays_in_state_hue():
 
 
 def test_strands_is_default_and_states_differ():
-    """지훈 2026-12-13: 노치는 빛 실이 기본. 듣기·생각·말하기가 색과 움직임으로 구분돼야 함."""
+    """노치는 빛 실(지난 시안 모양)이 기본. 듣기·생각·말하기가 색으로 구분돼야 함."""
     import config
     import notch_fx
     assert config.load_defaults()["notch_look"] == "strands"
@@ -123,13 +123,8 @@ def test_strands_is_default_and_states_differ():
         return colorsys.rgb_to_hls(r / 255, g / 255, b / 255)[0]
     hs = {k: hue(v) for k, v in imgs.items()}
     assert abs(hs["listening"] - hs["speaking"]) > 0.2 and abs(hs["thinking"] - hs["speaking"]) > 0.2
-    # 생각 중엔 밝은 빛 한 점이 흘러감: 시간에 따라 가장 밝은 곳의 x 가 바뀜
-    def brightest_x(t):
-        im = notch_fx.draw("strands", "thinking", 0, t, 28)
-        best = max(((sum(im.getpixel((x, y))[:3]) * im.getpixel((x, y))[3], x)
-                    for x in range(im.width) for y in range(im.height)))
-        return best[1]
-    assert abs(brightest_x(0.2) - brightest_x(0.9)) > 6
+    # 듣기(파랑)와 생각(초록)도 색상으로 갈려야 함
+    assert abs(hs["listening"] - hs["thinking"]) > 0.1
 
 
 def test_old_saved_look_follows_new_default(tmp_path, monkeypatch):
@@ -141,3 +136,21 @@ def test_old_saved_look_follows_new_default(tmp_path, monkeypatch):
     (tmp_path / "settings.json").write_text(json.dumps({"notch_look": "silk", "notch_look_chosen": True}),
                                             encoding="utf-8")
     assert config.load_settings()["notch_look"] == "silk"
+
+
+def test_ribbon_and_aurora_states_differ_too():
+    """리본·오로라도 상태별 색·움직임이 같아야 함 (색이 헷갈려도 생각 중은 빛 한 점이 흐름)."""
+    import colorsys
+    import notch_fx
+    def hue(im):
+        px = [p for p in im.getdata() if p[3] > 120]
+        r = sum(p[0] for p in px) / len(px); g = sum(p[1] for p in px) / len(px); b = sum(p[2] for p in px) / len(px)
+        return colorsys.rgb_to_hls(r / 255, g / 255, b / 255)[0]
+    def brightest_x(look, t):
+        im = notch_fx.draw(look, "thinking", 0, t, 28)
+        return max(((sum(im.getpixel((x, y))[:3]) * im.getpixel((x, y))[3], x)
+                    for x in range(im.width) for y in range(im.height)))[1]
+    for look in ("ribbon", "aurora"):
+        H = {st: hue(notch_fx.draw(look, st, 0.6, 1.3, 28)) for st in ("listening", "thinking", "speaking")}
+        assert abs(H["thinking"] - H["listening"]) > 0.1 and abs(H["thinking"] - H["speaking"]) > 0.2
+        assert abs(brightest_x(look, 0.2) - brightest_x(look, 0.9)) > 6

@@ -39,12 +39,15 @@ LOOKS = [
     ("simple", "단순하게 · 지난 버전의 작은 점과 막대"),
 ]
 
-# 상태 색: '색약 친화 색' 기준 (2026-12-13 지훈 요청: 듣는 중과 생각 중이 잘 구별되게).
-# 색상 축은 파랑 ↔ 금빛(노랑·주황)만 쓰고, 생각 중은 거의 흰 은빛이라 채도·밝기로도 갈림.
-# 빨강·초록·보라의 차이에는 기대지 않음. 상태마다 움직임도 다름 (_strands 참고).
+# 상태 색: '색약 친화 색' 기준 (듣는 중과 생각 중이 잘 구별되게).
+# 생각 중은 초록. 노란 초록은 금빛(말하기)과 헷갈리기 쉬워서
+# 파랑 쪽으로 살짝 기운 민트빛 초록을 씀 (파랑·금빛 둘 다와 밝기·색상으로 갈림).
+# 상태마다 움직임도 다름 (_strands, _state_motion 참고).
 ICE = (82, 172, 255)         # 듣기: 맑은 파랑 (중간 밝기, 채도 높음)
 ICE_DEEP = (36, 102, 232)
-SILVER = (234, 236, 250)     # 생각: 은빛 흰색 (가장 밝고 채도 낮음)
+GREEN = (100, 232, 150)      # 생각: 초록 (파랑 쪽으로 살짝)
+GREEN_DEEP = (28, 176, 92)
+SILVER = (234, 236, 250)     # 예전 생각 색 (은빛)
 SILVER_DEEP = (150, 156, 196)
 GOLD = (255, 196, 84)        # 말하기: 금빛
 GOLD_DEEP = (238, 128, 18)
@@ -52,12 +55,12 @@ WHITE = (236, 238, 245)
 AMBER = (235, 100, 40)       # 오류: 다홍빛 주황 (금빛보다 어둡게) + 느낌표·멈춘 선 (모양으로도 구분)
 AMBER_DEEP = (190, 70, 30)
 IDLE = (120, 122, 130)
-VIOLET, VIOLET_DEEP = SILVER, SILVER_DEEP   # 예전 이름을 쓰는 곳을 위해 남김
+VIOLET, VIOLET_DEEP = GREEN, GREEN_DEEP   # 예전 이름을 쓰는 곳을 위해 남김
 
 # 상태별 (밝은 색, 깊은 색)
 PALETTE = {
     "listening": (ICE, ICE_DEEP),
-    "thinking": (SILVER, SILVER_DEEP),
+    "thinking": (GREEN, GREEN_DEEP),
     "speaking": (GOLD, GOLD_DEEP),
     "alert": (WHITE, (150, 160, 190)),
     "error": (AMBER, AMBER_DEEP),
@@ -162,7 +165,7 @@ def draw(look: str, state: str, level: float, t: float, size: float, col=None, b
     W = H = max(4, int(size * ss * 1.5))   # 퍼지는 빛을 위해 여유
     if look in ("ripple", "ribbon", "aurora") and state == "thinking":
         lvl = 0.22 + 0.12 * math.sin(t * 3.0)     # 생각 중에도 선이 살아 흐르게 (납작한 줄 방지)
-    if look in WAVES and state != "error":
+    if look in ("ripple", "ribbon", "aurora") and state != "error":   # 빛 실은 지난 시안대로 작은 캔버스
         W, H = max(4, int(size * ss * 2.3)), max(4, int(size * ss * 1.3))
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     cx, cy = W / 2, H / 2
@@ -271,50 +274,30 @@ def _rings(img, cx, cy, R, state, lvl, t, hi, deep):
 
 
 def _strands(img, cx, cy, R, state, lvl, t, hi, deep):
-    """빛 실 (지훈 2026-12-13 기본 노치로 결정): 꼬이며 흐르는 세 가닥.
-    주선 한 가닥만 굵고 밝게 빛나고, 나머지 두 가닥은 가늘고 흐리게 (GPT·제미나이 검토: 선 수를 줄이고 주선만 밝게).
-    양 끝은 한 점으로 모이고 가운데가 소리만큼 부풂.
-    상태 구분 (색에만 기대지 않게 움직임도 다름): 듣기 = 파랑, 잔잔히 일렁이다 목소리만큼 커짐 /
-    생각 = 은빛, 천천히 흐르고 밝은 빛 한 점이 왼쪽에서 오른쪽으로 지나감 / 말하기 = 금빛, 양 끝까지 크게 퍼지는 물결 /
-    오류 = 주황 느낌표 + 멈춘 선 (still_line)."""
-    main = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    thin = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    dm, dt = ImageDraw.Draw(main), ImageDraw.Draw(thin)
-    span = img.width * 0.42             # 오른쪽 둥근 모서리에 닿지 않게
-    think = state == "thinking"
-    epow = 1.6                                       # 클수록 양 끝이 일찍 모임
-    if think:       # 생각: 천천히 흐르는 물결 + 흐르는 빛 한 점 (소리에 반응 안 함)
-        amp, k, speed = R * 0.22, 5.0, 1.1
-    elif state == "speaking":   # 말하기: 크게 퍼지는 물결 (양 끝까지 넓게)
-        amp, k, speed, epow = R * (0.20 + 0.95 * lvl), 3.4, 4.0, 0.9
-    else:           # 듣기: 조용할 땐 잔잔, 목소리만큼 일렁임
-        amp = R * (0.12 + 0.80 * lvl)
-        k = 4.2
-        speed = 2.0 + SPIN.get(state, 0.5) * 2.2
-    lw_main, lw_thin = max(2, round(R / 9.3)), max(1, round(R / 14))
-    n = 48
-    pulse = ((t * 0.55) % 1.4) * 2 - 1.2             # 생각 중 흐르는 빛의 위치 (-1.2..1.6), 천천히
+    """빛 실 (지난 시안 그대로): 가로로 긴 세 가닥이 고리처럼 꼬이며 흐름 (지름 대신 폭 2.6R 를 씀)."""
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    span = min(img.width * 0.48, R * 1.45)
+    amp = R * (0.16 + 0.62 * lvl)   # 조용히 들을 때도 살짝 물결 (Gemini: 멈춘 것처럼 안 보이게)
+    speed = 2.4 + SPIN.get(state, 0.5) * 2
+    lw = max(1, int(R / 13))
+    n = 42
     for s_i in range(3):
         ph = s_i * math.tau / 3
-        wob = 0.75 + 0.25 * math.sin(t * 1.7 + s_i)
-        pts, cols = [], []
-        for j in range(n + 1):
-            u = j / n * 2 - 1
-            env = (1 - u * u) ** epow                # 양 끝은 한 점으로 모임
-            y = cy + math.sin(u * k + t * speed + ph) * amp * env * wob
-            pts.append((cx + u * span, y))
-            depth = (math.cos(u * k + t * speed + ph) + 1) / 2
-            glow = math.exp(-((u - pulse) / 0.22) ** 2) if think else 0.0
-            cols.append((depth, env, glow))
-        for (p0, p1, (dep, env, gl)) in zip(pts, pts[1:], cols):
-            if s_i == 0:
-                c = _mix(_mix(deep, hi, 0.55 + 0.45 * dep), (255, 255, 255), 0.55 * gl)
-                dm.line([p0, p1], fill=_rgba(c, min(1.0, 0.55 + 0.45 * env + 0.3 * gl)), width=lw_main)
-            else:
-                c = _mix(_mix(deep, hi, 0.3 + 0.5 * dep), (255, 255, 255), 0.35 * gl)
-                dt.line([p0, p1], fill=_rgba(c, (0.18 + 0.32 * dep) * (0.4 + 0.6 * env) + 0.35 * gl), width=lw_thin)
-    img.alpha_composite(thin)
-    img.alpha_composite(_glow_pass(main, R / 14, 0.9))
+        prev = None
+        for k in range(n + 1):
+            u = k / n * 2 - 1                     # -1..1
+            env = (1 - u * u) ** 1.4              # 양 끝은 가늘게 모임
+            wave = math.sin(u * 4.2 + t * speed + ph) * (0.75 + 0.25 * math.sin(t * 1.7 + s_i))
+            x = cx + u * span
+            y = cy + wave * amp * env
+            depth = (math.cos(u * 4.2 + t * speed + ph) + 1) / 2   # 꼬일 때 앞에 오는 가닥이 밝게
+            if prev:
+                c = _mix(deep, hi, depth)
+                d.line([prev[0], prev[1], x, y], fill=_rgba(c, 0.25 + 0.7 * depth * env), width=lw)
+            prev = (x, y)
+    out = _glow_pass(layer, R / 13, 1.5)
+    img.alpha_composite(out)
 
 
 def still_line(size: float, col, ss: float = 2.0) -> Image.Image:
@@ -376,20 +359,37 @@ def _ripple(img, cx, cy, R, state, lvl, t, hi, deep):
     img.alpha_composite(_glow_pass(main, R / 14, 0.9))
 
 
+def _state_motion(state: str, lvl: float, R: float, quiet: float, loud: float) -> tuple:
+    """선 물결들이 같이 쓰는 상태별 움직임: (진폭, 속도 배수, 끝 모양 지수).
+    듣기 = 목소리만큼 일렁임, 생각 = 작고 느린 흐름, 말하기 = 양 끝까지 크게 퍼짐."""
+    if state == "thinking":
+        return R * quiet * 1.2, 0.55, 1.6
+    if state == "speaking":
+        return R * (quiet * 1.4 + loud * 1.5 * lvl), 1.6, 0.9
+    return R * (quiet + loud * 1.3 * lvl), 1.0, 1.6
+
+
+def _think_pulse(layer: Image.Image, cx: float, cy_at, span: float, t: float, R: float, col) -> None:
+    """생각 중: 흰 빛 한 점이 선을 따라 왼쪽에서 오른쪽으로 천천히 지나감."""
+    u = ((t * 0.55) % 1.4) * 2 - 1.2
+    if -1 < u < 1:
+        _paste_glow(layer, cx + u * span, cy_at(u), _mix(col, (255, 255, 255), 0.6), R * 0.32)
+
+
 def _ribbon(img, cx, cy, R, state, lvl, t, hi, deep):
     """빛 리본: 가운데 줄을 따라 폭이 cos 로 바뀌어 비틀리는 것처럼 보임.
     앞면(폭이 넓은 곳)은 반투명하게 채우고, 두 가장자리는 밝은 선."""
     layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     span = img.width * 0.45
-    amp = R * (0.10 + 0.45 * lvl)
-    sp = _wave_speed(state)
-    width = R * (0.30 + 0.25 * lvl)
+    amp, msp, epow = _state_motion(state, lvl, R, 0.10, 0.45)
+    sp = _wave_speed(state) * msp
+    width = R * ((0.20 if state == "thinking" else 0.30) + 0.25 * lvl)
     n = 40
     top, bot = [], []
     for j in range(n + 1):
         u = j / n * 2 - 1
-        env = (1 - u * u) ** 1.5
+        env = (1 - u * u) ** epow
         mid = math.sin(u * 2.6 + t * sp * 0.8) * amp * env
         tw = math.cos(u * 4.4 - t * sp * 0.9)          # 비틀림: +1 앞면, 0 옆면, -1 뒷면
         w = width * tw * env
@@ -406,6 +406,9 @@ def _ribbon(img, cx, cy, R, state, lvl, t, hi, deep):
     lw = max(1, int(R / 14))
     _poly(d, [p[:2] for p in top], _mix(deep, hi, 0.9), 0.95, lw)
     _poly(d, [p[:2] for p in bot], _mix(deep, hi, 0.55), 0.75, lw)
+    if state == "thinking":
+        _think_pulse(layer, cx, lambda u: cy + math.sin(u * 2.6 + t * sp * 0.8) * amp * (1 - u * u) ** epow,
+                     span, t, R, hi)
     out = _glow_pass(layer, R / 13, 1.4)
     img.alpha_composite(out)
 
@@ -418,9 +421,9 @@ def _aurora(img, cx, cy, R, state, lvl, t, hi, deep):
     thin = Image.new("RGBA", img.size, (0, 0, 0, 0))
     dm, dt = ImageDraw.Draw(main), ImageDraw.Draw(thin)
     span = img.width * 0.46
-    amp = R * (0.14 + 0.62 * lvl)
-    spread = R * (0.30 + 0.40 * lvl + 0.06 * math.sin(t * 0.8))
-    sp = _wave_speed(state)
+    amp, msp, epow = _state_motion(state, lvl, R, 0.14, 0.62)
+    spread = R * ((0.12 if state == "thinking" else 0.30) + 0.40 * lvl + 0.06 * math.sin(t * 0.8))
+    sp = _wave_speed(state) * msp
     lw_main, lw_thin = max(2, round(R / 9.3)), max(1, round(R / 14))
     lines = 5
     n = 44
@@ -430,7 +433,7 @@ def _aurora(img, cx, cy, R, state, lvl, t, hi, deep):
         pts = []
         for j in range(n + 1):
             u = j / n * 2 - 1
-            env = (1 - u * u) ** 1.6
+            env = (1 - u * u) ** epow
             x = (u + 1 / 3) / (4 / 3)                  # 왼쪽 1/3 까지 0, 오른쪽 끝 1
             fanw = 0.0 if x <= 0 else x * x * (3 - 2 * x)
             base = math.sin(u * 3.0 + t * sp * 0.9 + lag * fanw) * 0.7 \
@@ -439,6 +442,10 @@ def _aurora(img, cx, cy, R, state, lvl, t, hi, deep):
             pts.append((cx + u * span, cy + base * amp * env + fan * (0.7 + 0.3 * env)))
         if f == 0:
             _poly(dm, pts, _mix(deep, hi, 0.92), 0.92, lw_main)
+            if state == "thinking":
+                ys = {round((p[0] - cx) / span, 3): p[1] for p in pts}
+                _think_pulse(main, cx, lambda u: min(ys.items(), key=lambda kv: abs(kv[0] - u))[1],
+                             span, t, R, hi)
         else:
             c = 1 - abs(f)
             _poly(dt, pts, _mix(deep, hi, 0.35 + 0.5 * c), 0.45 + 0.20 * c, lw_thin)
