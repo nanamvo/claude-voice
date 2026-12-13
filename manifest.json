@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.49",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.49.zip",
-  "notes": "날짜 계산 바로 대답(크리스마스까지 며칠, 다음 주 금요일 며칠, 3월 1일 무슨 요일)",
-  "sha256": "9a99dc2f20c5a6f56e899823814b54cc74477aa69c1d1affded5db1443033fe0",
-  "size": 794184,
-  "sig": "OF+UqJ7U9ipJYXGmpynD99F8siZx1su9rskajA3s5YklZbb1I3MtC8bPEi+crcfEBB249wVNHc9hq0nDuR0XBg=="
+  "version": "2026.12.13.50",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.50.zip",
+  "notes": "'30분 뒤에 컴퓨터 꺼줘'가 바로 끄던 문제 고침, '유튜브 10분 뒤에 꺼줘' 예약 닫기",
+  "sha256": "5be9823edbeb77d39b1afeedea9aca1cf14ae2d0f23081604e7d70dddbcee7e4",
+  "size": 795024,
+  "sig": "dWWSZTIW5RU0WOhVrlJ6JueZAJqo+hM0O6vkwLVm9J/c8VZTYUntO7RS/mZ99i0Q6fpFK2pxbninax+cS41pDQ=="
 }
