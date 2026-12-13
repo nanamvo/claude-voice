@@ -430,9 +430,6 @@ class SettingsWindow:
         ttk.Scale(row, from_=0.55, to=0.95, variable=self.v_sens, length=300).pack(side="left", padx=8)
         ttk.Label(row, text="신중하게", style="Sub.TLabel").pack(side="left")
 
-        self.v_clap = tk.BooleanVar(value=bool(self.s.get("clap_wake", False)))
-        ttk.Checkbutton(r, text="박수 두 번(짝짝)으로도 부르기", variable=self.v_clap).pack(anchor="w", pady=(6, 0))
-
         r = self._row(t, "말 끝 알아채는 속도", "짧을수록 빨리 대답해요. 말하다 중간에 끊기면 조금 늘려 주세요.")
         self.v_endsil = tk.DoubleVar(value=float(self.s.get("end_silence_sec", 0.8)))
         row = ttk.Frame(r)
@@ -717,7 +714,7 @@ class SettingsWindow:
         s["overlay_mode"] = "popup" if self.v_popup.get() else "notch"
         s["mic_device"] = self._combo_value(self.cb_mic, self.mic_pairs)
         s["wake_sensitivity"] = round(float(self.v_sens.get()), 2)
-        s["clap_wake"] = bool(self.v_clap.get())
+        s.pop("clap_wake", None)  # 박수로 부르기는 뺐음
         try:
             s["conversation_timeout_sec"] = max(10, min(90, int(self.v_timeout.get())))
         except (tk.TclError, ValueError):
