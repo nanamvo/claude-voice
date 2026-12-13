@@ -8,7 +8,11 @@ $prog = Join-Path $base "program"
 $venv = Join-Path $base "venv"
 
 function Say($m) { Write-Host ""; Write-Host "▶ $m" -ForegroundColor Cyan }
-function Ask($m) { $a = Read-Host "$m (Y/N)"; return $a -match '^(y|Y|예|네|ㅇ)' }
+function Ask($m) {
+    # 업데이트(-Update)는 누가 지켜보지 않아도 끝나야 하니 묻지 않고 아무것도 바꾸지 않음
+    if ($Update) { Write-Host "$m -> 업데이트 중이라 건너뜀"; return $false }
+    $a = Read-Host "$m (Y/N)"; return $a -match '^(y|Y|예|네|ㅇ)'
+}
 
 Write-Host "==============================================" -ForegroundColor DarkYellow
 Write-Host "   클로드 음성비서 설치" -ForegroundColor White
