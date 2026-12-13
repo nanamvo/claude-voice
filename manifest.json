@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.13",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.13.zip",
-  "notes": "업데이트가 '지금 바꿀까요?'만 반복되던 문제 수정: 다른 프로그램이 폴더를 잡고 있어도 덮어쓰기로 바꿈",
-  "sha256": "c20106e49fa7c00a5b6f55e1e584600228138f0feedeaa44f67976a14e958689",
-  "size": 674691,
-  "sig": "c9iGyC4W0Fs87Yna/mKoIv7yPG3Fg12KY/bcU/pj4oeon3TJ1m1V0AXjlP3Jb8Aw+gn2dScIreQfMxNJLnYiCg=="
+  "version": "2026.12.13.14",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.14.zip",
+  "notes": "시작기가 비서 폴더 밖에서 켜지게 해서 업데이트가 막히지 않게 고침",
+  "sha256": "431a3eef5881e9c387ced0888d69068b71a9bdf8c435b4f53fdba158568af96b",
+  "size": 674901,
+  "sig": "uNua7aPCUvYAn5dYENDkcClV/ijoQRenPn3VgVR7JantMqZ96eXnXwAHTKHu4+F/oBndVVxtRaJ8LTax5NRbBg=="
 }
