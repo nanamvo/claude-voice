@@ -25,3 +25,17 @@ def test_only_save_is_white():
     assert g.COLORS["accent"].lower() == "#eceef2"
     assert g.COLORS["pick"] != g.COLORS["accent"]         # 고른 칸은 회색, 흰색은 저장 버튼만
     assert "보라" not in open(g.__file__, encoding="utf-8").read()
+
+
+def test_logo_keeps_moving():
+    import settings_gui as g
+    a = g.logo_image(g.LOGO_T, 1.0)
+    b = g.logo_image(g.LOGO_T + 1.0 * g.LOGO_PACE, 1.0)   # 1초 뒤
+    assert a.tobytes() != b.tobytes()
+
+
+def test_title_bar_colour_value():
+    import settings_gui as g
+    assert g._hex_ref("#112233") == 0x332211               # 윈도우는 BGR 순서
+    if sys.platform != "win32":
+        assert g.dark_title_bar(None, "#000000", "#ffffff", "#000000") is False

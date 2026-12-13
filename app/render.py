@@ -122,6 +122,8 @@ class View:
     orb: tuple | None = None     # 지금 구슬 색 (상태가 바뀔 때 부드럽게 넘어가도록 overlay 가 섞어서 줌)
     look: str = "strands"        # 노치 모양: notch_fx.LOOKS 의 키 (sphere | rings | strands | ripple | ribbon | aurora | simple)
     born: float = 9.0            # 노치가 나타난 지 몇 초 (처음에 빛 구슬이 살짝 커졌다 자리 잡음)
+    size: float = 1.0            # 작은 노치(듣기·생각 중) 크기 배율. 말이 펼쳐진 노치는 그대로
+    spread: float = 0.18         # 빛 실 가닥 사이 벌림 (작을 때 뭉쳐 보이지 않게)
 
 
 # ---------------------------------------------------------------- 크기 규칙 (overlay 가 목표 크기로 씀)
@@ -131,6 +133,8 @@ POP_W, POP_H = 352, 260
 SHADOW = 18  # 팝업 그림자 여백
 
 
+STRAND_SPREAD = 0.18   # 작은 노치에서 빛 실 가닥이 한 줄로 뭉쳐 보이지 않게 벌리는 정도
+SIZE_MIN, SIZE_MAX = 0.8, 2.0   # 설정 창 '작은 노치 크기' 범위
 FX_W, FX_H, FX_SIZE = 184, 44, 28   # 아하: 구 지름 28, 중심 왼쪽 26·세로 22, 글자 왼쪽 50   # 빛 구슬 모양일 때 노치 크기와 구슬 지름
 
 
@@ -149,20 +153,31 @@ def notch_target(v: View) -> tuple[float, float]:
         return NOTCH_W * 0.6, 0
     if is_fx(v) and not (v.reply or (v.user_text if v.state == "thinking" else "")) \
             and v.state not in ("alert", "error"):
-        return FX_W, FX_H
+        return FX_W * v.size, FX_H * v.size
     body = v.reply or (v.user_text if v.state == "thinking" else "")
     if body:
         n = len(wrap(body, font(16), EXP_W - 52, 3))
         quote = 22 if (v.user_text and v.reply) else 0
-        return EXP_W, _head(v) + 6 + quote + n * 24 + 18
+        return EXP_W, _head(v, 1.0) + 6 + quote + n * 24 + 18
     if v.state in ("alert", "error"):
-        return 300, _head(v) + 4
+        return 300, _head(v, 1.0) + 4
     return NOTCH_W, NOTCH_H
 
 
-def _head(v: View) -> float:
+def _k(v: View) -> float:
+    """지금 그릴 배율: 작은 노치면 v.size, 말이 펼쳐질수록 1 에 가까워짐 (펼친 노치 크기는 그대로)."""
+    if v.size == 1.0 or not is_fx(v) or v.state in ("alert", "error"):
+        return 1.0
+    small = FX_W * v.size
+    if v.w <= small or EXP_W <= small:
+        return v.size
+    f = min(1.0, (v.w - small) / (EXP_W - small))
+    return v.size + (1.0 - v.size) * f
+
+
+def _head(v: View, k: float | None = None) -> float:
     """노치 윗줄(구슬·제목 줄) 높이."""
-    return FX_H if is_fx(v) else NOTCH_H
+    return FX_H * (_k(v) if k is None else k) if is_fx(v) else NOTCH_H
 
 
 # ---------------------------------------------------------------- 상태 색 (빨간 깜빡임 없이)
@@ -307,8 +322,9 @@ def render_notch(v: View) -> Image.Image:
     _notch_shape(d, v.w, v.h, s)
     ear = 9.0
     if v.h >= 20 and is_fx(v):
-        cy = min(FX_H / 2, v.h / 2)
-        _fx(img, v, 31, cy, s)
+        k = _k(v)
+        cy = min(FX_H * k / 2, v.h / 2)
+        _fx(img, v, 31 * k, cy, s, k=k)
     elif v.h >= 20:
         cy = min(NOTCH_H / 2 + 1, v.h / 2)
         _orb(d, img, ear + 18, cy, v)
@@ -327,7 +343,7 @@ def _fx_cols(v: View):
 
 
 def _fx(img: Image.Image, v: View, cx: float, cy: float, s: float, clip: bool = True,
-        right_x: float | None = None) -> None:
+        right_x: float | None = None, k: float = 1.0) -> None:
     """빛 구슬(또는 빛 실)을 노치 안에 그림. 노치 밖으로 번지는 빛은 잘라 냄."""
     import notch_fx
     st = v.state if v.state not in ("hidden", "hiding") else "idle"
@@ -347,10 +363,10 @@ def _fx(img: Image.Image, v: View, cx: float, cy: float, s: float, clip: bool = 
         return
     if notch_fx.is_wave(v.look) and st != "error":
         # 왼쪽엔 상태 색 작은 빛, 오른쪽엔 선 물결 (예전 막대 자리)
-        notch_fx._paste_glow(img, cx * s, cy * s, notch_fx._mix(cols[0], (255, 255, 255), 0.3), 7 * s)
-        em = notch_fx.draw(v.look, st, v.level, v.t, FX_SIZE, cols, v.born, s)
+        notch_fx._paste_glow(img, cx * s, cy * s, notch_fx._mix(cols[0], (255, 255, 255), 0.3), 7 * s * k)
+        em = notch_fx.draw(v.look, st, v.level, v.t, FX_SIZE * k, cols, v.born, s, spread=v.spread)
         half = em.width / s / 2
-        x = (right_x if right_x is not None else v.w - 9 - max(34.0, half - 6)) * s
+        x = (right_x if right_x is not None else v.w - 9 * k - max(34.0 * k, half - 6 * k)) * s
     else:
         # 원형 파형은 고리 안이 비어 있어 같은 지름이면 작아 보임 → 조금 크게 (노치 높이 44 안)
         size = FX_SIZE * 1.2 if v.look in notch_fx.CIRCLES else FX_SIZE
@@ -375,22 +391,23 @@ def _notch_text(img: Image.Image, v: View) -> None:
     ear = 9.0
     fx = is_fx(v)
     head = _head(v)
+    k = _k(v)
     cy = min(head / 2 + (0 if fx else 1), v.h / 2)
     label = STATE_LABEL.get(v.state, "")
     a = v.text_alpha
     if v.h < head + 8:
         # 작은 노치: 상태 글자 (빛 구슬이면 구슬 오른쪽, 아니면 가운데)
         if label and v.w > 150 and v.h > 24:
-            f = font(int(12 * sc))
+            f = font(int(12 * sc * k))
             tw = text_w(label, f)
             if fx:
-                x = (54 if not is_wave(v) else 44) * sc
+                x = (54 if not is_wave(v) else 44) * sc * k
             else:
                 x = img.width / 2 - tw / 2
             d.text((x, cy * sc), label, font=f, fill=_fade(LABEL if fx else SUB, a), anchor="lm")
         return
-    ft = font(int(14 * sc), True)
-    x0 = ((54 if not is_wave(v) else 44) if fx else ear + 34) * sc
+    ft = font(int(14 * sc * k), True)
+    x0 = ((54 if not is_wave(v) else 44) * k if fx else ear + 34) * sc
     d.text((x0, cy * sc), "클로드", font=ft, fill=_fade(FG, a), anchor="lm")
     if label:
         d.text((x0 + text_w("클로드", ft) + 8 * sc, cy * sc), label, font=font(int(12 * sc)),

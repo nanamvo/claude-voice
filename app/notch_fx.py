@@ -152,7 +152,7 @@ def _paste_glow(img: Image.Image, cx: float, cy: float, rgb: tuple, r: float) ->
 
 # ---------------------------------------------------------------- 그리기
 def draw(look: str, state: str, level: float, t: float, size: float, col=None, born: float = 9.0,
-         ss: float = 2.0) -> Image.Image:
+         ss: float = 2.0, spread: float = 0.0) -> Image.Image:
     """지름 size(논리 px) 의 빛 표시를 ss 배 크기 RGBA 로 그려 돌려줌.
     col: (밝은 색, 깊은 색) — 상태가 바뀔 때 overlay 가 섞어서 넘겨줌. born: 나타난 지 몇 초 (처음엔 살짝 커졌다 자리 잡음)."""
     hi, deep = col if col else colors(state)
@@ -175,7 +175,7 @@ def draw(look: str, state: str, level: float, t: float, size: float, col=None, b
     elif look == "rings":
         _rings(img, cx, cy, R, state, lvl, t, hi, deep)
     elif look == "strands":
-        _strands(img, cx, cy, R, state, lvl, t, hi, deep)
+        _strands(img, cx, cy, R, state, lvl, t, hi, deep, spread)
     elif look == "ripple":
         _ripple(img, cx, cy, R, state, lvl, t, hi, deep)
     elif look == "ribbon":
@@ -273,12 +273,14 @@ def _rings(img, cx, cy, R, state, lvl, t, hi, deep):
     img.alpha_composite(out)
 
 
-def _strands(img, cx, cy, R, state, lvl, t, hi, deep):
-    """빛 실 (지난 시안 그대로): 가로로 긴 세 가닥이 고리처럼 꼬이며 흐름 (지름 대신 폭 2.6R 를 씀)."""
+def _strands(img, cx, cy, R, state, lvl, t, hi, deep, spread=0.0):
+    """빛 실 (지난 시안 그대로): 가로로 긴 세 가닥이 고리처럼 꼬이며 흐름 (지름 대신 폭 2.6R 를 씀).
+    spread: 조용할 때(생각 중·말 없을 때)도 가닥 사이를 이만큼 벌려 한 줄로 뭉쳐 보이지 않게 함 (0 = 예전 그대로)."""
     layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     span = min(img.width * 0.48, R * 1.45)
-    amp = R * (0.16 + 0.62 * lvl)   # 조용히 들을 때도 살짝 물결 (Gemini: 멈춘 것처럼 안 보이게)
+    sp = spread * (1 - lvl) ** 2      # 조용할수록 벌리고, 말소리가 크면 예전과 거의 같게
+    amp = R * (0.16 + sp + 0.62 * lvl)   # 조용히 들을 때도 살짝 물결
     speed = 2.4 + SPIN.get(state, 0.5) * 2
     lw = max(1, int(R / 13))
     n = 42
@@ -296,7 +298,7 @@ def _strands(img, cx, cy, R, state, lvl, t, hi, deep):
                 c = _mix(deep, hi, depth)
                 d.line([prev[0], prev[1], x, y], fill=_rgba(c, 0.25 + 0.7 * depth * env), width=lw)
             prev = (x, y)
-    out = _glow_pass(layer, R / 13, 1.5)
+    out = _glow_pass(layer, R / 13 * (1 - 0.35 * min(1.0, sp * 4)), 1.5 - 0.5 * min(1.0, sp * 4))   # 벌릴 땐 번짐을 줄여 선이 또렷하게
     img.alpha_composite(out)
 
 

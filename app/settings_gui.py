@@ -84,8 +84,42 @@ COLORS = {"accent": ACCENT, "accent_down": ACCENT_DOWN, "accent_fg": ACCENT_FG, 
 
 # 로고 = 노치의 '빛 실' (대답할 때 금빛). 크기는 논리 px
 LOGO_W, LOGO_H = 46, 26
-LOGO_T = 1.1        # 멈춰 있을 때의 모양 (지난 시안 C 와 같은 순간)
-LOGO_SWAY = 0.9     # 열 때 이만큼 앞에서부터 흘러와 멈춤
+PREVIEW_GROW = 1.1   # 설정 창 노치 미리보기가 실제로 커지는 한도 (카드 폭 때문)
+LOGO_T = 1.1        # 처음 모양 (지난 시안 C 와 같은 순간)
+LOGO_FPS = 20       # 로고는 계속 천천히 흐름. 한 장에 1ms 정도라 가벼움
+LOGO_PACE = 0.45    # 실제 노치보다 느리게 (눈에 거슬리지 않게)
+
+
+def _hex_ref(c: str) -> int:
+    """'#rrggbb' → 윈도우 COLORREF (0x00BBGGRR)."""
+    r, g, b = (int(c[i:i + 2], 16) for i in (1, 3, 5))
+    return r | (g << 8) | (b << 16)
+
+
+def dark_title_bar(root, caption: str, text: str, border: str) -> bool:
+    """윈도우 제목 표시줄(맨 위 흰 띠)을 창과 같은 어두운 색으로. 윈도우 11 은 색까지, 10 은 어두운 모드만."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        root.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
+        dwm = ctypes.windll.dwmapi
+
+        def put(attr, val):
+            v = wintypes.DWORD(val)
+            return dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), wintypes.DWORD(attr), ctypes.byref(v),
+                                             ctypes.sizeof(v)) == 0
+        ok = put(20, 1) or put(19, 1)              # DWMWA_USE_IMMERSIVE_DARK_MODE (예전 윈도우 10 은 19)
+        put(35, _hex_ref(caption))                 # DWMWA_CAPTION_COLOR (윈도우 11)
+        put(36, _hex_ref(text))                    # DWMWA_TEXT_COLOR
+        put(34, _hex_ref(border))                  # DWMWA_BORDER_COLOR
+        # 이미 그려진 제목 표시줄을 새 색으로 다시 그리게 함
+        ctypes.windll.user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
+        return ok
+    except Exception:  # noqa: BLE001  색을 못 바꿔도 창은 열려야 함
+        return False
 
 
 def logo_image(t: float = LOGO_T, scale: float = 1.0, bg=None):
@@ -425,8 +459,8 @@ class SettingsWindow:
         self._logo.pack(side="left")
         self._logo_img = None
         self._logo_job = None
-        self._logo_play()
-        self._logo.bind("<Enter>", lambda _e: self._logo_play())
+        self._logo_t0 = None
+        self._logo_tick()
         tk.Label(brand, text="클로드 비서", bg=SIDEBAR, fg=FG, font=_font(12, True)).pack(side="left",
                                                                                      padx=(px(8), 0))
         # 부제는 로고 아래 한 줄 전체를 씀 (로고 옆에 두면 폭이 모자라 잘림)
@@ -472,28 +506,42 @@ class SettingsWindow:
             ver = "?"
         self.l_upd = tk.Label(inner, text=f"버전 {ver}", fg=SUB, bg=BG, font=_font(9))
         self.l_upd.pack(side="left", padx=px(10))
+        self._window_chrome()
         root.bind("<Control-s>", lambda _e: self.save())
         root.bind("<Escape>", lambda _e: root.destroy())
+
+    def _window_chrome(self):
+        """제목 표시줄을 어둡게 + 창 아이콘을 비서 아이콘으로 (기본 깃털 대신)."""
+        try:
+            import install_tools
+            ico = install_tools._icon()
+            if ico and sys.platform == "win32":
+                self.root.iconbitmap(default=ico)
+        except Exception:  # noqa: BLE001
+            pass
+        dark_title_bar(self.root, SIDEBAR, FG, BORDER)
+        self.root.after(200, lambda: dark_title_bar(self.root, SIDEBAR, FG, BORDER))   # 처음 그려진 뒤 한 번 더
 
     def px(self, n: float) -> int:
         """화면 배율(125%, 150% …)에 맞춘 픽셀."""
         return int(round(n * self._scale))
 
-    def _logo_play(self):
-        """로고 빛 실을 0.6초 동안 일렁인 뒤 마지막 모양에서 멈춤 (계속 움직이면 눈이 감)."""
-        if self._logo_job:
-            try:
-                self.root.after_cancel(self._logo_job)
-            except tk.TclError:
-                pass
-        frames = 18
-
-        def step(i=0):
-            k = i / frames
-            ease = 1 - (1 - k) ** 3                      # 처음엔 빠르게, 끝에서 천천히 멈춤
-            self._logo_draw(LOGO_T - LOGO_SWAY * (1 - ease))
-            self._logo_job = self.root.after(33, step, i + 1) if i < frames else None
-        step()
+    def _logo_tick(self):
+        """로고 빛 실을 계속 천천히 흐르게 함. 창이 내려가 있거나 안 보이면 그리지 않고 쉼."""
+        import time
+        try:
+            shown = self.root.state() != "iconic" and bool(self._logo.winfo_viewable())
+        except tk.TclError:
+            return
+        now = time.monotonic()
+        if self._logo_t0 is None:
+            self._logo_t0 = now
+        if shown or self._logo_img is None:
+            self._logo_draw(LOGO_T + (now - self._logo_t0) * LOGO_PACE)
+        try:
+            self._logo_job = self.root.after(int(1000 / LOGO_FPS) if shown else 500, self._logo_tick)
+        except tk.TclError:
+            pass
 
     def _logo_draw(self, t: float):
         from PIL import ImageTk
@@ -778,16 +826,33 @@ class SettingsWindow:
         UI.Segmented(g, short, self.v_notch, self.px, COLORS, font=_font(10),
                      on_change=lambda _v: self._notch_preview_draw()).grid(row=4, column=1, sticky="w",
                                                                             pady=self.px(4))
+        ttk.Label(g, text="노치 크기").grid(row=5, column=0, sticky="w", padx=(0, self.px(14)), pady=self.px(4))
+        sz = ttk.Frame(g)
+        sz.grid(row=5, column=1, sticky="w", pady=self.px(4))
+        try:
+            cur_size = float(self.s.get("notch_size", 1.0))
+        except (TypeError, ValueError):
+            cur_size = 1.0
+        self.v_size = tk.DoubleVar(value=max(R.SIZE_MIN, min(R.SIZE_MAX, cur_size)))
+        self._size_loaded = round(self.v_size.get(), 2)
+        ttk.Label(sz, text="작게", style="Sub.TLabel").pack(side="left")
+        Slider(sz, R.SIZE_MIN, R.SIZE_MAX, self.v_size, self.px(220), self.px).pack(side="left", padx=8)
+        ttk.Label(sz, text="크게", style="Sub.TLabel").pack(side="left")
+        self.l_size = ttk.Label(sz, text="", style="Sub.TLabel")
+        self.l_size.pack(side="left", padx=(self.px(10), 0))
+        self.v_size.trace_add("write", lambda *_a: self._size_changed())
         self.l_notch = ttk.Label(r, text="", style="Sub.TLabel")
         self.l_notch.pack(anchor="w", pady=(self.px(6), 0))
         # 노치 3칸이 딱 들어가는 폭으로 고정 (아하·Gemini: 오른쪽 빈 칸 없애고 같은 폭 3칸)
         import render as _R
-        cell = int(max(_R.NOTCH_W, _R.FX_W) * 0.8 * self._scale) + self.px(24)
-        self._notch_cv = tk.Canvas(r, height=self.px(80), width=cell * 3, bg=BG, highlightthickness=0, bd=0)
+        # 미리보기는 카드 폭에 맞춰 1.1배까지만 실제로 커지고, 그 위는 같은 폭 안에서 비율만 보여 줌
+        cell = int(max(_R.NOTCH_W, _R.FX_W * PREVIEW_GROW) * 0.8 * self._scale) + self.px(24)
+        self._notch_cv = tk.Canvas(r, height=self.px(44 + 44 * 0.8 * PREVIEW_GROW), width=cell * 3, bg=BG,
+                                   highlightthickness=0, bd=0)
         self._notch_cv.pack(anchor="w", pady=(self.px(8), 0))
         self._notch_imgs = []
         self._notch_t0 = 0.0
-        self._notch_preview_draw()
+        self._size_changed()
 
         r = self._row(t, "윈도우 켤 때 자동 실행")
         self.v_auto = tk.BooleanVar(value=self._autostart_state())
@@ -827,6 +892,18 @@ class SettingsWindow:
         self.v_game_quiet = tk.BooleanVar(value=bool(self.s.get("game_quiet", True)))
         self._check(r, "게임 중에는 방해하지 않기", self.v_game_quiet).pack(anchor="w", pady=(6, 0))
 
+    def _size_value(self) -> float:
+        import render as R
+        try:
+            return round(max(R.SIZE_MIN, min(R.SIZE_MAX, float(self.v_size.get()))), 2)
+        except (tk.TclError, ValueError, AttributeError):
+            return 1.0
+
+    def _size_changed(self):
+        k = self._size_value()
+        self.l_size.configure(text=f"{k:.2f}배" + ("  (처음 크기)" if abs(k - 1.0) < 0.01 else ""))
+        self._notch_preview_draw()
+
     def _notch_preview_draw(self):
         """노치 미리보기 (듣는 중·생각 중·대답하는 중). 이 페이지가 보일 때만 15fps 로 움직임."""
         import math
@@ -851,7 +928,8 @@ class SettingsWindow:
         if not self._notch_t0:
             self._notch_t0 = time.time()
         t = time.time() - self._notch_t0
-        sc = 0.8 * self._scale
+        k = self._size_value()
+        sc = 0.8 * self._scale * min(k, PREVIEW_GROW) / k
         talk = max(0.0, math.sin(t * 2.1)) * (0.55 + 0.45 * math.sin(t * 9.0) ** 2)
         views = [("듣는 중", R.View(state="listening", level=talk)), ("생각 중", R.View(state="thinking")),
                  ("대답하는 중", R.View(state="speaking", level=0.35 + 0.35 * abs(math.sin(t * 6.3))))]
@@ -863,6 +941,7 @@ class SettingsWindow:
                      _bg_of(cv.master), BORDER)
         for i, (name, v) in enumerate(views):
             v.style, v.scale, v.t, v.look = style, sc, t, look
+            v.size = self._size_value()
             v.w, v.h = R.notch_target(v)
             im = R.render_notch(v)
             bg = Image.new("RGBA", im.size, (8, 8, 9, 255))
@@ -1452,6 +1531,8 @@ class SettingsWindow:
         s["ui_shape"] = self.v_shape.get()
         s["notch_style"] = self.v_notch.get()
         s["notch_look"] = self.v_look.get()
+        if abs(self._size_value() - self._size_loaded) > 0.005:   # 직접 움직였을 때만 저장 (안 건드리면 기본값을 따름)
+            s["notch_size"] = self._size_value()
         if self.v_look.get() != self.s.get("notch_look", "strands"):
             s["notch_look_chosen"] = True      # 직접 고른 모양은 기본값이 바뀌어도 그대로 지킴
         s["tts_volume"] = round(float(self.v_vol.get()), 2)

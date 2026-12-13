@@ -294,7 +294,14 @@ class Overlay:
         born = time.time() - self._born if self._born else 9.0
         return R.View(style=style, orb=self._orb, mode=self.mode, state=self.state, w=self.w, h=self.h, user_text=self.user_text,
                       reply=self.reply, level=self._lvl, t=time.time() - self._t0, text_alpha=fade,
-                      history=hist, scale=self.scale, look=look, born=born)
+                      history=hist, scale=self.scale, look=look, born=born, size=self._notch_size())
+
+    def _notch_size(self) -> float:
+        try:
+            k = float(self.settings.get("notch_size", 1.0))
+        except (TypeError, ValueError):
+            k = 1.0
+        return max(R.SIZE_MIN, min(R.SIZE_MAX, k))
 
     def _tick(self) -> None:
         delay = self.FPS_CALM
