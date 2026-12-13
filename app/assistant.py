@@ -323,6 +323,10 @@ class Assistant:
             return
         if k == "youtube":
             q = p.get("query")
+            if q and p.get("ask"):
+                self.pending = {"type": "youtube_ask", "query": q}
+                self._say(f"유튜브에서 '{q}' 찾아 볼까요?")
+                return
             if q and p.get("play"):
                 played = actions.youtube(q, play=True)
                 self._say(f"{q} 틀어 드릴게요." if played else f"유튜브에서 {q} 찾았어요.")
@@ -638,6 +642,15 @@ class Assistant:
             self.pending = pd
             self._say("'보내 줘' 또는 '취소'로 말씀해 주세요.")
             return True
+        if typ == "youtube_ask":
+            if is_yes(text) or _has_word(normalize(text), "찾아", "검색"):
+                actions.youtube(pd["query"])
+                self._say(f"유튜브에서 {pd['query']} 찾았어요.")
+                return True
+            if is_no(text):
+                self._say("알겠어요.")
+                return True
+            return False
         if typ == "stt_switch":
             if is_yes(text) or "바꿔" in normalize(text):
                 self._switch_stt(pd["size"])

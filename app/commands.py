@@ -78,6 +78,48 @@ def _split_message(t: str, channel_re: str) -> tuple[str | None, str]:
     return to, topic
 
 
+_PAUSE_WORDS = {"일시정지", "멈춰", "멈추", "멈춤", "정지", "스톱", "스탑", "중지", "pause", "잠깐멈춰", "잠시멈춰"}
+_PLAY_WORDS = {"재생", "다시틀어", "계속틀어", "이어서틀어", "다시재생", "계속재생", "이어서재생", "다시켜", "플레이",
+               "이어서봐", "다시봐", "다시시작"}
+_MEDIA_CONTEXT = r"(유튜브|유투브|youtube|동영상|영상|노래|음악|뮤직|플레이어|화면|지금|그거|이거|잠깐|잠시|좀|에서|것|거)"
+
+
+def media_control(t: str) -> str | None:
+    """'유튜브 일시정지해줘', '유튜브 1시정지', '잠깐 일수장시 해줘' -> 'play_pause' (검색보다 먼저).
+
+    받아쓰기가 '일시'를 '1시'로, '일시정지'를 '일수장시'처럼 적어도 알아듣습니다.
+    재생/일시정지는 윈도우 미디어 키 하나(누를 때마다 바뀜)로 합니다."""
+    from text_utils import similarity
+    if re.search(r"(검색|찾아|보여 ?줘|알려|방법|하는 ?법)", t):
+        return None
+    s = re.sub(r"1\s*시\s*(정지|중지|정시|증지)", "일시정지", t)
+    s = re.sub(r"일\s*시\s*(정지|중지)", "일시정지", s)
+    s = re.sub(r"(다음|이전)", r" \1", s)
+    s = re.sub(_MEDIA_CONTEXT, " ", s)
+    s = re.sub(r"(으로|로|을|를|은|는|이|가|도)(?=\s|$)", " ", s)
+    for _ in range(3):
+        s = re.sub(r"\s*(시켜 ?줘|시켜|해 ?줘|해 ?줄래|해 ?봐|해 ?주세요|해|줘|줄래|주세요|봐|요)\s*$", "", s.strip())
+    toks = [w for w in s.split() if w]
+    if not toks:
+        return None
+    joined = "".join(toks)
+    # '1시정지에 따라 1시정지'처럼 받아쓰기가 덧붙인 말이 있어도 '일시정지'가 그대로 들어 있으면
+    if len(joined) <= 16 and ("일시정지" in joined or "다시재생" in joined):
+        return "play_pause"
+    if joined in _PAUSE_WORDS or joined in _PLAY_WORDS:
+        return "play_pause"
+    if joined in ("다음", "다음곡", "다음꺼", "다음거", "넘겨"):
+        return "next"
+    if joined in ("이전", "이전곡", "전곡", "이전꺼", "이전거", "앞에꺼", "앞에거"):
+        return "prev"
+    # 소리가 비슷한 받아쓰기 실수 ('일수장시', '일시중지', '1시정지') - 짧은 말일 때만
+    if len(joined) <= 9 and len(toks) <= 2:
+        for w in toks:
+            if 3 <= len(w) <= 5 and similarity(w, "일시정지") >= 0.7:
+                return "play_pause"
+    return None
+
+
 def parse(text: str, learned: list[dict] | None = None) -> Intent:
     raw = text
     t = normalize(text)
@@ -161,8 +203,11 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("media", {"cmd": "next"})
     if _has(t, "이전 곡", "이전 노래", "전 곡", "이전 영상"):
         return Intent("media", {"cmd": "prev"})
-    if re.fullmatch(r"(일시 ?정지|멈춰|정지|스톱|잠깐 멈춰|다시 틀어|재생|계속 틀어)(해|해줘|해 줘)?", t):
-        return Intent("media", {"cmd": "play_pause"})
+    mc = media_control(t)
+    if mc:
+        return Intent("media", {"cmd": mc})
+    if re.fullmatch(r"(음소거|뮤트)( ?해| ?해 ?줘| ?좀 해 ?줘)?", t):
+        return Intent("volume", {"dir": "mute"})
 
     # 7-9) 업데이트
     if _has(t, "업데이트") and _has(t, "확인", "있어", "해 줘", "해줘", "해봐", "해 봐", "찾아", "받아"):
@@ -209,15 +254,22 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
     if _has(t, "유튜브", "유투브", "youtube") and not _has(t, "유튜브 뮤직", "유튜브뮤직"):
         play = bool(re.search(r"(틀어|재생|플레이|들려|보여|켜 ?줘|켜줘|켜)\s*(줘|줄래|봐|주세요)?\s*$", t))
         q = re.sub(r"(크롬|인터넷)\s*(에서|으로|로)?\s*", " ", t)
-        q = re.sub(r"(유튜브|유투브|youtube)\s*(앱|어플)?\s*(에서|에|로|으로)?", " ", q)
+        q = re.sub(r"(유튜브|유투브|youtube)\s*(앱|어플)?\s*(에서|에|로|으로)?(?=\s|$)", " ", q)
         q, _ = _strip_verbs(q.strip(), _OPEN_VERBS + ["검색해 줘", "검색해줘", "검색해", "검색", "찾아 줘",
                                                      "찾아줘", "찾아", "보여줘", "보고 싶어", "보자", "볼래",
                                                      "틀어 줄래", "틀어줄래", "줄래"])
         q = re.sub(r"\s*(검색|영상|동영상)$", "", q.strip())
+        vague = bool(re.search(r"\s(해 ?줘|해 ?줄래|해 ?봐|해)$", q))
+        q = re.sub(r"\s(해 ?줘|해 ?줄래|해 ?봐|해)$", "", q)
         q = re.sub(r"\s*(을|를|좀)$", "", _strip_filler(q)).strip()
         if q and re.search(r"(검색|찾아)", t):
             play = False  # '검색해줘'는 결과 목록만
-        return Intent("youtube", {"query": q or None, "play": bool(q) and play})
+        # '유튜브 ○○ 해줘'처럼 찾으라는 건지 분명하지 않으면 바로 검색하지 않고 되물음
+        ask = bool(q) and vague and not play and not re.search(r"(검색|찾아|보여|보고 싶|볼래|보자|틀어|재생|들려|켜)", t)
+        params = {"query": q or None, "play": bool(q) and play}
+        if ask:
+            params["ask"] = True
+        return Intent("youtube", params)
 
     # 9-1) 사이트에서 검색 ("쿠팡에서 생수 검색해줘", "나무위키에서 ○○ 찾아줘")
     m = re.search(r"^(쿠팡|나무위키|네이버 지도|지도|구글 지도|다음|네이버 쇼핑|지마켓|11번가|위키백과|위키피디아)\s*(?:에서|에)\s*(.+?)\s*"
