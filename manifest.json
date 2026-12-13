@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.51",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.51.zip",
-  "notes": "말 두 번째 점검으로 8개 고침(유튜브 좀 틀어봐, 네이버에서 맛집 찾아줘, 삼성전자 주가, 이 사진 뭐야, 아래로 내려, 캡처해서 저장)",
-  "sha256": "7b631d69553cb8b920375dee3f90bfef5ddbcb43e9b885df15854580791c694f",
-  "size": 795301,
-  "sig": "NqLxmbvsHJrEwz0K/vtwVYoARA5FZCxZirBBoLoSyhjnsuTpk/PiJRdCsrH7b4V+BE9QNbCQAyfoDsDBpw8DAA=="
+  "version": "2026.12.13.52",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.52.zip",
+  "notes": "말로 메모하고 읽기(PC 안 파일에만 저장)",
+  "sha256": "39ad36f0a9e0981b29c2c14465fa2abf611187708fb301a2ecd1594f0883b073",
+  "size": 795730,
+  "sig": "jk+G5IJUAo8L+8+N9CHHesvQ9Apyzjc7+kWwLkrHE9W8qS1Ex05Tp0xuejQfRnPabjkYL5dCMECzKx3g2cUkCg=="
 }
