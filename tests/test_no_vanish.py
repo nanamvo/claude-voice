@@ -44,7 +44,7 @@ class Brain:
         pass
 
 
-def test_ignore_after_filler_explains_instead_of_vanishing():
+def test_ignore_after_filler_shows_note_without_repeating_voice():
     a = _a()
     a.brain = Brain("ignore")
 
@@ -54,8 +54,25 @@ def test_ignore_after_filler_explains_instead_of_vanishing():
     a.speaker.say_stream = stream
     a.awake_until = time.time() + 20
     a._chat("유튜브에서 노래 틀어 줘", True)
-    assert a.hidden == 0 and a.awake
-    assert any("저한테 하신 말씀이 아닌 줄" in s for s in a.said)
+    assert a.said == []  # 소리로 같은 안내를 되풀이하지 않음
+    assert not a.awake
+
+
+def test_wake_word_speech_is_never_ignored():
+    a = _a()
+    calls = []
+
+    class B(Brain):
+        def chat_stream(self, text, follow_up, state, context=""):
+            calls.append(text)
+            state["action"] = "ignore" if len(calls) == 1 else "none"
+            return iter([] if len(calls) == 1 else ["네, 틀어 드릴게요."])
+    a.brain = B("none")
+    a.speaker.filler_said = False
+    a.speaker.say_stream = lambda gen, **k: "".join(gen)
+    a.awake_until = time.time() + 20
+    a._chat("유튜브에서 노래 틀어 줘", False)
+    assert len(calls) == 2 and "꼭 대답" in calls[1]
 
 
 def test_ignore_without_filler_in_follow_up_stays_silent():

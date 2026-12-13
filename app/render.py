@@ -21,6 +21,7 @@ CARD_LINE = (42, 42, 46, 255)  # 아하: #2A2A2E
 FG = (244, 244, 245, 255)  # 아하: #F4F4F5
 SUB = (161, 161, 170, 255)  # 아하: #A1A1AA (상태 글자 조금 더 밝게)
 DIM = (99, 99, 102, 255)
+LABEL = (212, 212, 220, 255)  # 아하: 빛 구슬 옆 상태 글자 #D4D4DC
 CORAL = (217, 119, 87, 255)
 CORAL_HI = (250, 176, 145, 255)  # GPT 목업: 하이라이트 +12%
 AMBER = (242, 184, 75, 255)  # 아하: 알림 #F2B84B
@@ -119,6 +120,8 @@ class View:
     scale: float = 1.0           # 화면 배율 (125% = 1.25)
     style: str = "calm"          # 노치 색: calm | coral | color
     orb: tuple | None = None     # 지금 구슬 색 (상태가 바뀔 때 부드럽게 넘어가도록 overlay 가 섞어서 줌)
+    look: str = "sphere"         # 노치 모양: sphere | rings | strands | simple
+    born: float = 9.0            # 노치가 나타난 지 몇 초 (처음에 빛 구슬이 살짝 커졌다 자리 잡음)
 
 
 # ---------------------------------------------------------------- 크기 규칙 (overlay 가 목표 크기로 씀)
@@ -128,17 +131,32 @@ POP_W, POP_H = 352, 260
 SHADOW = 18  # 팝업 그림자 여백
 
 
+FX_W, FX_H, FX_SIZE = 184, 44, 28   # 아하: 구 지름 28, 중심 왼쪽 26·세로 22, 글자 왼쪽 50   # 빛 구슬 모양일 때 노치 크기와 구슬 지름
+
+
+def is_fx(v: View) -> bool:
+    return v.look in ("sphere", "rings", "strands")
+
+
 def notch_target(v: View) -> tuple[float, float]:
     if v.state in ("hidden", "hiding"):
         return NOTCH_W * 0.6, 0
+    if is_fx(v) and not (v.reply or (v.user_text if v.state == "thinking" else "")) \
+            and v.state not in ("alert", "error"):
+        return FX_W, FX_H
     body = v.reply or (v.user_text if v.state == "thinking" else "")
     if body:
         n = len(wrap(body, font(16), EXP_W - 52, 3))
         quote = 22 if (v.user_text and v.reply) else 0
-        return EXP_W, NOTCH_H + 6 + quote + n * 24 + 18
+        return EXP_W, _head(v) + 6 + quote + n * 24 + 18
     if v.state in ("alert", "error"):
-        return 300, NOTCH_H + 4
+        return 300, _head(v) + 4
     return NOTCH_W, NOTCH_H
+
+
+def _head(v: View) -> float:
+    """노치 윗줄(구슬·제목 줄) 높이."""
+    return FX_H if is_fx(v) else NOTCH_H
 
 
 # ---------------------------------------------------------------- 상태 색 (빨간 깜빡임 없이)
@@ -280,7 +298,10 @@ def render_notch(v: View) -> Image.Image:
     d = ImageDraw.Draw(img)
     _notch_shape(d, v.w, v.h, s)
     ear = 9.0
-    if v.h >= 20:
+    if v.h >= 20 and is_fx(v):
+        cy = min(FX_H / 2, v.h / 2)
+        _fx(img, v, 31, cy, s)
+    elif v.h >= 20:
         cy = min(NOTCH_H / 2 + 1, v.h / 2)
         _orb(d, img, ear + 18, cy, v)
         d = ImageDraw.Draw(img)
@@ -288,6 +309,36 @@ def render_notch(v: View) -> Image.Image:
     out = img.resize((max(1, int(v.w * v.scale)), max(1, int(v.h * v.scale))), Image.LANCZOS)
     _notch_text(out, v)
     return out
+
+
+def _fx_cols(v: View):
+    import notch_fx
+    if v.orb and len(v.orb) >= 6:
+        return tuple(v.orb[:3]), tuple(v.orb[3:6])
+    return notch_fx.colors(v.state if v.state not in ("hidden", "hiding") else "idle")
+
+
+def _fx(img: Image.Image, v: View, cx: float, cy: float, s: float, clip: bool = True,
+        right_x: float | None = None) -> None:
+    """빛 구슬(또는 빛 실)을 노치 안에 그림. 노치 밖으로 번지는 빛은 잘라 냄."""
+    import notch_fx
+    st = v.state if v.state not in ("hidden", "hiding") else "idle"
+    cols = _fx_cols(v)
+    if v.look == "strands" and st != "error":
+        # 왼쪽엔 상태 색 작은 빛, 오른쪽엔 빛 실 (예전 막대 자리)
+        notch_fx._paste_glow(img, cx * s, cy * s, notch_fx._mix(cols[0], (255, 255, 255), 0.3), 7 * s)
+        em = notch_fx.draw("strands", st, v.level, v.t, FX_SIZE, cols, v.born, s)
+        x = (right_x if right_x is not None else v.w - 9 - 34) * s
+    else:
+        em = notch_fx.draw(v.look, st, v.level, v.t, FX_SIZE, cols, v.born, s)
+        x = cx * s
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    layer.alpha_composite(em, (int(x - em.width / 2), int(cy * s - em.height / 2)))
+    if clip:
+        mask = img.getchannel("A")
+        from PIL import ImageChops
+        layer.putalpha(ImageChops.multiply(layer.getchannel("A"), mask))
+    img.alpha_composite(layer)
 
 
 def _fade(col, a: float):
@@ -298,23 +349,29 @@ def _notch_text(img: Image.Image, v: View) -> None:
     sc = v.scale
     d = ImageDraw.Draw(img)
     ear = 9.0
-    cy = min(NOTCH_H / 2 + 1, v.h / 2)
+    fx = is_fx(v)
+    head = _head(v)
+    cy = min(head / 2 + (0 if fx else 1), v.h / 2)
     label = STATE_LABEL.get(v.state, "")
     a = v.text_alpha
-    if v.h < NOTCH_H + 8:
-        # 작은 노치: 가운데 상태 글자
-        if label and v.w > 170 and v.h > 24:
+    if v.h < head + 8:
+        # 작은 노치: 상태 글자 (빛 구슬이면 구슬 오른쪽, 아니면 가운데)
+        if label and v.w > 150 and v.h > 24:
             f = font(int(12 * sc))
             tw = text_w(label, f)
-            d.text((img.width / 2 - tw / 2, cy * sc), label, font=f, fill=_fade(SUB, a), anchor="lm")
+            if fx:
+                x = (54 if v.look != "strands" else 44) * sc
+            else:
+                x = img.width / 2 - tw / 2
+            d.text((x, cy * sc), label, font=f, fill=_fade(LABEL if fx else SUB, a), anchor="lm")
         return
     ft = font(int(14 * sc), True)
-    x0 = (ear + 34) * sc
+    x0 = ((54 if v.look != "strands" else 44) if fx else ear + 34) * sc
     d.text((x0, cy * sc), "클로드", font=ft, fill=_fade(FG, a), anchor="lm")
     if label:
         d.text((x0 + text_w("클로드", ft) + 8 * sc, cy * sc), label, font=font(int(12 * sc)),
                fill=_fade(SUB, a), anchor="lm")
-    y = (NOTCH_H + 6) * sc
+    y = (head + 6) * sc
     inner = (v.w - 52) * sc
     px = (ear + 18) * sc  # GPT 목업: 안쪽 여백 18
     if v.user_text and v.reply:
@@ -352,9 +409,13 @@ def render_popup(v: View) -> Image.Image:
     d = ImageDraw.Draw(card)
     d.rounded_rectangle([0, 0, POP_W * s - 1, POP_H * s - 1], radius=28 * s, fill=CARD, outline=CARD_LINE,
                         width=max(1, int(s)))
-    _orb(d, card, 26, 26, v, r=6.5)
+    if is_fx(v):
+        _fx(card, v, 28, 26, s, clip=False, right_x=POP_W - 70)
+    else:
+        _orb(d, card, 26, 26, v, r=6.5)
+        d = ImageDraw.Draw(card)
+        _bars(d, POP_W - 48, 26, v)
     d = ImageDraw.Draw(card)
-    _bars(d, POP_W - 48, 26, v)
     # 닫기(노치로 돌아가기) 버튼
     cx, cy, cr = POP_W - 22, 26, 11
     d.ellipse([(cx - cr) * s, (cy - cr) * s, (cx + cr) * s, (cy + cr) * s], fill=(40, 40, 44, 255))
@@ -372,11 +433,12 @@ def render_popup(v: View) -> Image.Image:
     # 글자
     d = ImageDraw.Draw(out)
     ft = font(int(14 * sc), True)
-    d.text(((ox + 42) * sc, (oy + 26) * sc), "클로드", font=ft, fill=FG, anchor="lm")
+    tx = ox + (52 if is_fx(v) and v.look != "strands" else 42)
+    d.text((tx * sc, (oy + 26) * sc), "클로드", font=ft, fill=FG, anchor="lm")
     st = v.state if v.state not in ("hidden", "hiding") else "idle"
     lab = STATE_LABEL.get(st, "")
     if st != "idle":
-        d.text(((ox + 42) * sc + text_w("클로드", ft) + 8 * sc, (oy + 26) * sc), lab, font=font(int(12 * sc)),
+        d.text((tx * sc + text_w("클로드", ft) + 8 * sc, (oy + 26) * sc), lab, font=font(int(12 * sc)),
                fill=SUB, anchor="lm")
     d.line([(ox + 16) * sc, (oy + 48) * sc, (ox + POP_W - 16) * sc, (oy + 48) * sc], fill=(34, 34, 38, 255),
            width=max(1, int(sc)))

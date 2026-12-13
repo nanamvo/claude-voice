@@ -119,6 +119,23 @@ def _bg_of(widget) -> str:
         return CARD
 
 
+def voice_status_text(chosen: str) -> str:
+    """'지금 실제로 쓰는 목소리' 한 줄 (마지막으로 말할 때 기록한 것)."""
+    try:
+        import json
+        import voices
+        from config import data_dir
+        d = json.loads((data_dir() / "voice_status.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return ""
+    if d.get("chosen") != chosen:
+        return "새로 고른 목소리는 다음에 말할 때부터 써요."
+    used = d.get("used", "")
+    if used == chosen or not d.get("reason"):
+        return f"지금 실제로 쓰는 목소리: {voices.name_of(used)} (고르신 그대로)"
+    return f"지금 실제로 쓰는 목소리: {voices.name_of(used)} (고르신 목소리는 {d['reason']} 대신 쓰는 중)"
+
+
 class Toggle(tk.Frame):
     """윈도우 11 스타일 켜기/끄기 스위치. 글자를 눌러도 바뀌고, Tab 으로 와서 스페이스로도 바뀜."""
 
@@ -662,26 +679,35 @@ class SettingsWindow:
         self._check(r, "처음부터 팝업 창으로 보기", self.v_popup).pack(anchor="w")
 
         r = self._row(t, "디자인", "버튼·입력 칸·스위치 모양을 하나로 맞춰요. 고르면 이 창이 바로 바뀌어요. "
-                      "노치는 더 이상 깜빡이지 않아요. 왼쪽 점은 늘 가만히 있고 목소리는 오른쪽 막대만 따라 움직여요. 생각할 땐 고리가 돌고, 알림은 종, 오류는 느낌표로 보여요.")
+                      "노치 모양은 목소리에 반응하는 빛으로 바뀌었어요. 듣기는 파랑, 생각은 보라, 대답은 금빛이고 깜빡이지 않고 움직임으로만 보여요. "
+                      "저장하면 바로 적용돼요. 노치 색은 '단순하게' 모양에서만 써요.")
         g = ttk.Frame(r)
         g.pack(fill="x")
         ttk.Label(g, text="버튼 모양").grid(row=0, column=0, sticky="w", padx=(0, self.px(14)), pady=self.px(4))
         self.v_shape = tk.StringVar(value=UI.shape())
         UI.Segmented(g, UI.SHAPES, self.v_shape, self.px, COLORS, font=_font(10),
                      on_change=UI.set_shape).grid(row=0, column=1, sticky="w", pady=self.px(4))
-        ttk.Label(g, text="노치 색").grid(row=1, column=0, sticky="w", padx=(0, self.px(14)), pady=self.px(4))
+        import notch_fx
+        ttk.Label(g, text="노치 모양").grid(row=1, column=0, sticky="w", padx=(0, self.px(14)), pady=self.px(4))
+        cur_look = self.s.get("notch_look", "sphere")
+        self.v_look = tk.StringVar(value=cur_look if cur_look in dict(notch_fx.LOOKS) else "sphere")
+        looks = [(k, lab.split(" · ")[0]) for k, lab in notch_fx.LOOKS]
+        UI.Segmented(g, looks, self.v_look, self.px, COLORS, font=_font(10),
+                     on_change=lambda _v: self._notch_preview_draw()).grid(row=1, column=1, sticky="w",
+                                                                            pady=self.px(4))
+        ttk.Label(g, text="노치 색").grid(row=2, column=0, sticky="w", padx=(0, self.px(14)), pady=self.px(4))
         import render as R
         cur = self.s.get("notch_style", "calm")
         self.v_notch = tk.StringVar(value=cur if cur in dict(R.STYLE_NAMES) else "calm")
         short = [("calm", "차분하게"), ("coral", "코랄 그대로"), ("color", "상태별 색")]
         UI.Segmented(g, short, self.v_notch, self.px, COLORS, font=_font(10),
-                     on_change=lambda _v: self._notch_preview_draw()).grid(row=1, column=1, sticky="w",
+                     on_change=lambda _v: self._notch_preview_draw()).grid(row=2, column=1, sticky="w",
                                                                             pady=self.px(4))
         self.l_notch = ttk.Label(r, text="", style="Sub.TLabel")
         self.l_notch.pack(anchor="w", pady=(self.px(6), 0))
         # 노치 3칸이 딱 들어가는 폭으로 고정 (아하·Gemini: 오른쪽 빈 칸 없애고 같은 폭 3칸)
         import render as _R
-        cell = int(_R.NOTCH_W * 0.8 * self._scale) + self.px(24)
+        cell = int(max(_R.NOTCH_W, _R.FX_W) * 0.8 * self._scale) + self.px(24)
         self._notch_cv = tk.Canvas(r, height=self.px(80), width=cell * 3, bg=BG, highlightthickness=0, bd=0)
         self._notch_cv.pack(anchor="w", pady=(self.px(8), 0))
         self._notch_imgs = []
@@ -740,8 +766,13 @@ class SettingsWindow:
                 return
         except tk.TclError:
             return
+        import notch_fx
         style = self.v_notch.get()
-        self.l_notch.configure(text=dict(R.STYLE_NAMES).get(style, ""))
+        look = self.v_look.get() if hasattr(self, "v_look") else "sphere"
+        if look == "simple":
+            self.l_notch.configure(text=dict(R.STYLE_NAMES).get(style, ""))
+        else:
+            self.l_notch.configure(text=dict(notch_fx.LOOKS).get(look, ""))
         if not self._notch_t0:
             self._notch_t0 = time.time()
         t = time.time() - self._notch_t0
@@ -756,8 +787,8 @@ class SettingsWindow:
         UI.round_box(cv, 0, 0, w, int(cv.cget("height")), UI.radius(0, "card", self.px) // 2, "#2b3140",
                      _bg_of(cv.master))
         for i, (name, v) in enumerate(views):
-            v.style, v.scale, v.t = style, sc, t
-            v.w, v.h = R.NOTCH_W, R.NOTCH_H
+            v.style, v.scale, v.t, v.look = style, sc, t, look
+            v.w, v.h = R.notch_target(v)
             im = R.render_notch(v)
             bg = Image.new("RGBA", im.size, (43, 49, 64, 255))
             bg.alpha_composite(im)
@@ -1003,6 +1034,9 @@ class SettingsWindow:
             st = supertonic_tts.status_text(self.s)
         except Exception:  # noqa: BLE001
             st = ""
+        used = voice_status_text(self.s.get("tts_voice", ""))
+        if used:
+            st = (used + "\n" + st) if st else used
         if st:
             lab = ttk.Label(r, text=st, style="Sub.TLabel", justify="left")
             lab.pack(anchor="w", fill="x", pady=(self.px(6), 0))
@@ -1331,6 +1365,7 @@ class SettingsWindow:
             s["voice_samples"] = False
         s["ui_shape"] = self.v_shape.get()
         s["notch_style"] = self.v_notch.get()
+        s["notch_look"] = self.v_look.get()
         s["tts_volume"] = round(float(self.v_vol.get()), 2)
         s["end_silence_sec"] = round(float(self.v_endsil.get()), 2)
         s["show_overlay"] = bool(self.v_overlay.get())

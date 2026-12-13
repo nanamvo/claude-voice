@@ -38,8 +38,8 @@ def test_no_time_blink_when_quiet():
     """조용할 땐 시간이 흘러도 노치가 똑같아야 한다 (깜빡임 없음).
     대답하는 중엔 오른쪽 막대만 말소리처럼 움직이고 구슬은 그대로라 여기선 뺀다."""
     for st in ("listening", "alert", "idle"):
-        a = R.View(state=st, t=0.3, level=0.0)
-        b = R.View(state=st, t=1.7, level=0.0)
+        a = R.View(state=st, t=0.3, level=0.0, look="simple")
+        b = R.View(state=st, t=1.7, level=0.0, look="simple")
         a.w, a.h = R.notch_target(a)
         b.w, b.h = a.w, a.h
         assert R.render_notch(a).tobytes() == R.render_notch(b).tobytes(), st
@@ -52,3 +52,39 @@ def test_notch_styles_have_every_state():
             assert len(c) == 4
     # 알 수 없는 스타일은 기본(차분하게)으로
     assert R.orb_color("없음", "listening") == R.orb_color("calm", "listening")
+
+
+def _glow_sum(img):
+    return sum(img.convert("RGB").tobytes())
+
+
+def test_fx_looks_move_but_do_not_blink():
+    """빛 구슬은 돌면서 움직이지만, 조용할 땐 밝기가 깜빡이듯 오르내리지 않아야 함 (±15% 안)."""
+    for look in ("sphere", "rings", "strands"):
+        sums = []
+        for k in range(12):
+            v = R.View(state="listening", t=0.5 + k * 0.37, level=0.0, look=look)
+            v.w, v.h = R.notch_target(v)
+            sums.append(_glow_sum(R.render_notch(v)))
+        lo, hi = min(sums), max(sums)
+        assert hi <= lo * 1.15, (look, lo, hi)
+
+
+def test_fx_reacts_to_voice_and_fits_notch():
+    import notch_fx
+    for look in ("sphere", "rings", "strands"):
+        quiet = notch_fx.draw(look, "listening", 0.0, 1.0, 32)
+        loud = notch_fx.draw(look, "listening", 1.0, 1.0, 32)
+        assert _glow_sum(loud) > _glow_sum(quiet) * 1.1, look
+        v = R.View(state="speaking", t=1.0, level=0.8, look=look)
+        v.w, v.h = R.notch_target(v)
+        img = R.render_notch(v)
+        # 노치 밖(위쪽 양옆 투명한 곳)으로 빛이 새지 않음
+        assert img.getpixel((0, img.height - 1))[3] == 0, look
+
+
+def test_fx_state_colors():
+    import notch_fx
+    assert notch_fx.colors("speaking")[0][0] > notch_fx.colors("speaking")[0][2]   # 금빛
+    assert notch_fx.colors("listening")[0][2] > notch_fx.colors("listening")[0][0]  # 파랑
+    assert {k for k, _ in notch_fx.LOOKS} == {"sphere", "rings", "strands", "simple"}

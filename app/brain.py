@@ -257,7 +257,7 @@ class Brain:
 
         now = datetime.now()
         wd = "월화수목금토일"[now.weekday()]
-        note = f"[{now:%Y-%m-%d} {wd}요일 {now:%H:%M}] " + ("(대화 이어듣기 중, 호출어 없이 들은 말) " if follow_up else "")
+        note = f"[{now:%Y-%m-%d} {wd}요일 {now:%H:%M}] " + ("(대화 이어듣기 중, 호출어 없이 들은 말) " if follow_up else "(\"클로드\"라고 부르고 한 말이라 반드시 너에게 한 말. @ignore 쓰지 말고 대답) ")
         if len(self.history) > 40:  # 너무 길어지면 새 대화로
             self.history = []
         messages = self.history + [{"role": "user", "content": note + text}]
@@ -298,7 +298,7 @@ class Brain:
     def _note(self, follow_up: bool) -> str:
         now = datetime.now()
         wd = "월화수목금토일"[now.weekday()]
-        return f"[{now:%Y-%m-%d} {wd}요일 {now:%H:%M}] " + ("(대화 이어듣기 중, 호출어 없이 들은 말) " if follow_up else "")
+        return f"[{now:%Y-%m-%d} {wd}요일 {now:%H:%M}] " + ("(대화 이어듣기 중, 호출어 없이 들은 말) " if follow_up else "(\"클로드\"라고 부르고 한 말이라 반드시 너에게 한 말. @ignore 쓰지 말고 대답) ")
 
     def _tools(self):
         if self.web_search_ok and self.settings.get("claude_web_search", True):

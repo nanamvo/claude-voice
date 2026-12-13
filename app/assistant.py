@@ -96,6 +96,9 @@ class Assistant:
                                float(self.settings.get("tts_volume", 0.6)),
                                self.settings.get("tts_pitch", "+0Hz"))
         self.speaker.on_start = self._on_first_sound
+        # 고른 목소리 대신 다른 목소리를 쓰게 되면 대답 끝에 한 번만 이유를 알려 줌
+        self.speaker.on_fallback = self._notice_later
+        self.speaker.record_status = True
         self._timing: dict | None = None
         self._warmed = 0.0
         self.brain = Brain(self.settings, BUILTIN_DESC)
@@ -1201,7 +1204,8 @@ class Assistant:
     def _no_key(self) -> None:
         self._say("대답할 AI 가 아직 연결돼 있지 않아요. 설정의 대답 AI 탭에서 Gemini 키를 넣거나 Claude Pro 를 켜 주세요.")
 
-    def _chat(self, text: str, follow_up: bool, context: str = "", query: str = "", record: bool = True) -> None:
+    def _chat(self, text: str, follow_up: bool, context: str = "", query: str = "", record: bool = True,
+              _retried: bool = False) -> None:
         """AI 에게 묻고 대답을 말함. '잠시만요' 뒤에는 반드시 대답이나 안내가 나옴.
 
         context: 미리 가져온 검색 자료. query: 너무 오래 걸리면 브라우저로 열어 줄 검색어."""
@@ -1229,15 +1233,26 @@ class Assistant:
                 self._timed_out(text, query, spoken)
                 return
             if act == "ignore" and not spoken:
-                if getattr(self.speaker, "filler_said", False) or not follow_up:
-                    # '잠시만요'까지 했거나 부르고 바로 한 말이면, 말없이 사라지지 않고 이유를 말함
-                    log.info("나한테 한 말이 아니라고 판단했지만 이미 대답을 기다리게 해서 알려 줌: %r", text)
-                    self._say("저한테 하신 말씀이 아닌 줄 알았어요. 맞으면 다시 말씀해 주세요.")
-                    self._extend()
+                if not follow_up:
+                    # "클로드"라고 부르고 한 말은 무조건 나한테 한 말
+                    if not _retried:
+                        log.info("부르고 한 말인데 AI 가 무시하려 해서 한 번 다시 물음: %r", text)
+                        self._chat("(\"클로드\"라고 부르고 한 말이니 꼭 대답해 줘) " + text, False, context=context,
+                                   query=query, record=record, _retried=True)
+                    else:
+                        self._say("네, 다시 한 번 말씀해 주세요.")
+                        self._extend()
                     return
-                log.info("나한테 한 말이 아닌 것 같아서 대화를 끝냄: %r", text)
+                # 이어듣기 중 다른 사람과 한 말 같으면: 소리 내지 않고 끝냄 (같은 안내를 되풀이하지 않음).
+                # '잠시만요'까지 했으면 말없이 사라지지 않게 노치에만 잠깐 글로 남김
+                log.info("이어듣기 중 나한테 한 말이 아닌 것 같아서 조용히 끝냄: %r", text)
                 self._timing = None
-                self._end_conversation(silent=True)
+                if getattr(self.speaker, "filler_said", False):
+                    self.ui.show("idle", reply="제게 하신 말씀이 아닌 것 같아서 넘어갔어요")
+                    self._end_conversation(silent=True, keep_ui=True)
+                    threading.Timer(3.0, self.ui.hide).start()
+                else:
+                    self._end_conversation(silent=True)
                 return
             if record and (spoken or "").strip() and act not in ("ignore", "end"):
                 self._remember("chat", text, text, "", {"answer": spoken.strip()[:400]})
@@ -1254,6 +1269,9 @@ class Assistant:
         else:
             res = self.brain.chat(text, follow_up)
             act = res.get("action", "none")
+            if act == "ignore" and not follow_up:
+                act = "none"  # 부르고 한 말은 무조건 나한테 한 말
+                res = {"speech": res.get("speech") or "네, 다시 한 번 말씀해 주세요.", "action": "none"}
             if act == "ignore":
                 log.info("나한테 한 말이 아닌 것 같아서 대화를 끝냄: %r", text)
                 self._end_conversation(silent=True)

@@ -125,6 +125,7 @@ class Overlay:
         self._region_key = None
         self._peek = None
         self.scale = self._dpi_scale()
+        self._born = None  # 노치가 나타난 때 (빛 구슬이 처음에 살짝 커졌다 자리 잡게)
         self._orb = None   # 지금 구슬 색 (상태가 바뀌면 0.2초쯤에 걸쳐 섞여 넘어감)
 
         self.win = tk.Toplevel(root)
@@ -268,14 +269,26 @@ class Overlay:
         fade = min(1.0, (time.time() - self._text_t) / 0.18)
         hist = list(self.history)
         style = str(self.settings.get("notch_style", "calm"))
-        target = R.orb_color(style, self.state if self.state not in ("hidden", "hiding") else "idle")
-        if self._orb is None:
-            self._orb = tuple(float(c) for c in target[:3])
+        look = str(self.settings.get("notch_look", "sphere"))
+        st = self.state if self.state not in ("hidden", "hiding") else "idle"
+        if look in ("sphere", "rings", "strands"):
+            import notch_fx
+            hi, deep = notch_fx.colors(st)
+            target = tuple(hi) + tuple(deep)   # 밝은 색 + 깊은 색을 같이 섞어 넘어감
         else:
-            self._orb = tuple(_ease(c, float(tc), 0.22) for c, tc in zip(self._orb, target[:3]))
+            target = tuple(R.orb_color(style, st)[:3])
+        if self._orb is None or len(self._orb) != len(target):
+            self._orb = tuple(float(c) for c in target)
+        else:
+            self._orb = tuple(_ease(c, float(tc), 0.22) for c, tc in zip(self._orb, target))
+        if self.state in ("hidden", "hiding"):
+            self._born = None
+        elif self._born is None:
+            self._born = time.time()
+        born = time.time() - self._born if self._born else 9.0
         return R.View(style=style, orb=self._orb, mode=self.mode, state=self.state, w=self.w, h=self.h, user_text=self.user_text,
                       reply=self.reply, level=self._lvl, t=time.time() - self._t0, text_alpha=fade,
-                      history=hist, scale=self.scale)
+                      history=hist, scale=self.scale, look=look, born=born)
 
     def _tick(self) -> None:
         delay = self.FPS_CALM

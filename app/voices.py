@@ -119,6 +119,20 @@ def from_edge_list(items: list[dict]) -> list[tuple[str, str]]:
     return ko + multi
 
 
+def name_of(v: str | None) -> str:
+    """목소리 값 -> 짧은 이름 (예: '선희', '슈퍼토닉 남성 1', 'PC 안 목소리')."""
+    v = str(v or "")
+    if v == LOCAL:
+        return "PC 안"
+    for val, lab in all_voices():
+        if val == v:
+            return re.sub(r"\s*\(.*\)$", "", lab.split(" · ")[0]).strip()
+    m = re.match(r"^[a-z]{2}-[A-Z]{2}-([A-Za-z]+?)(Multilingual)?Neural$", v)
+    if m:
+        return _KO_NAMES.get(m.group(1), m.group(1))
+    return v or "기본"
+
+
 def _cache_path():
     from config import data_dir
     return data_dir() / "voices.json"

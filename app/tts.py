@@ -48,9 +48,53 @@ class Speaker:
         self.last_spoke_end = 0.0
         self.synth_timeout = 8.0   # 한 문장 만드는 데 이보다 오래 걸리면 포기
         self.supertonic_engine = None  # 시험용으로 바꿔 끼울 수 있음 (None 이면 실제 엔진)
+        # 고른 목소리 대신 다른 목소리로 말하게 되면 이유를 한 번 알려 줌 (on_fallback(말할 글))
+        self.on_fallback = None
+        self.record_status = False   # 비서 본체만 True (설정 창 '들어보기'는 기록 안 함)
+        self.used_voice: str | None = None   # 아직 말한 적 없음
+        self.fallback_reason = ""
+        self._told: set[str] = set()
 
     # ------------------------------------------------------------ 합성
     FALLBACK_VOICE = "ko-KR-SunHiNeural"
+    FALLBACK_MALE = "ko-KR-InJoonNeural"
+
+    def _fallback_for(self, voice: str) -> str:
+        """Supertonic 을 아직 못 쓸 때 대신할 인터넷 목소리: 남성을 골랐으면 남성, 여성이면 여성."""
+        if self._is_male(voice):
+            return self.FALLBACK_MALE
+        return self.FALLBACK_VOICE
+
+    def _note_used(self, voice: str, reason: str = "") -> None:
+        """실제로 쓴 목소리를 기록 (설정 창에 보여 줌). 고른 것과 다르면 이유를 한 번만 알림."""
+        changed = (voice, reason) != (self.used_voice, self.fallback_reason)
+        self.used_voice, self.fallback_reason = voice, reason
+        if changed and self.record_status:
+            try:
+                import json as _json
+                from config import data_dir as _dd
+                (_dd() / "voice_status.json").write_text(_json.dumps(
+                    {"chosen": self.voice, "used": voice, "reason": reason, "at": time.time()},
+                    ensure_ascii=False), encoding="utf-8")
+            except Exception:  # noqa: BLE001
+                pass
+        if changed and reason:
+            log.warning("고른 목소리(%s) 대신 %s 로 말함: %s", self.voice, voice, reason)
+        elif changed:
+            log.info("목소리: %s 로 말함 (고른 그대로)", voice)
+        if reason and reason not in self._told and self.on_fallback:
+            self._told.add(reason)
+            import voices as _v
+            chosen = _v.name_of(self.voice)
+            if reason.startswith("인터넷"):
+                head = f"{reason}"
+            else:
+                head = f"고르신 {chosen} 목소리는 {reason}"
+            msg = f"{head} 잠깐 {_v.name_of(voice)} 목소리로 말할게요."
+            try:
+                self.on_fallback(msg)
+            except Exception:  # noqa: BLE001
+                log.exception("목소리 안내 실패")
 
     def _cache_file(self, text: str, voice: str | None = None) -> Path:
         voice = voice or self.voice
@@ -71,16 +115,23 @@ class Speaker:
         return None
 
     def _synth(self, text: str) -> Path | None:
+        """mp3/wav 파일을 만듦. None 이면 윈도우 목소리로 읽어야 함 (self._why_local 에 이유)."""
+        self._why_local = ""
         if self.voice == "local":   # PC 안 목소리를 골랐으면 인터넷으로 보내지 않음
             return None
         voice = self.voice
+        reason = ""
         if supertonic_tts.is_voice(voice):
             got = self._synth_supertonic(text, voice)
             if got:
+                self._note_used(voice)
                 return got
-            voice = self.FALLBACK_VOICE   # 아직 안 받았거나 실패: 원래 목소리로
+            reason = ("아직 받는 중이라" if self.supertonic_engine is None and not supertonic_tts.ready()
+                      else "만들지 못해서")
+            voice = self._fallback_for(voice)   # 아직 안 받았거나 실패: 같은 성별의 인터넷 목소리로
         path = self._cache_file(text, voice)
         if path.exists() and path.stat().st_size > 0:
+            self._note_used(voice, reason)
             return path
         try:
             import edge_tts
@@ -92,14 +143,38 @@ class Speaker:
             asyncio.run(asyncio.wait_for(run(), timeout=self.synth_timeout))
             if path.exists() and path.stat().st_size > 0:
                 self._trim_cache()
+                self._note_used(voice, reason)
                 return path
         except Exception as e:  # 인터넷 끊김, 너무 늦음 등
-            log.warning("edge-tts 실패, 윈도우 음성으로 대신합니다: %s", e or type(e).__name__)
+            log.warning("edge-tts 실패, 윈도우 음성으로 대신합니다 (%s): %s", voice, e or type(e).__name__)
             try:
                 path.unlink(missing_ok=True)   # 반쯤 만든 파일이 다음에 잘린 소리로 나오지 않게
             except OSError:
                 pass
+        # 인터넷 목소리가 안 되면: PC 안 Supertonic 이 받아져 있으면 그걸로 (윈도우 기본 음성보다 훨씬 자연스러움)
+        if not supertonic_tts.is_voice(self.voice) and (self.supertonic_engine is not None or supertonic_tts.ready()):
+            alt = "supertonic:M1" if self._is_male(self.voice) else "supertonic:F1"
+            got = self._synth_supertonic(text, alt)
+            if got:
+                self._note_used(alt, "인터넷 목소리 서버가 응답하지 않아서")
+                return got
+        self._why_local = "인터넷 목소리 서버가 응답하지 않아서"
         return None
+
+    @staticmethod
+    def _is_male(voice: str) -> bool:
+        if supertonic_tts.is_voice(voice):
+            return supertonic_tts.voice_name(voice).startswith("M")
+        return any(n in voice for n in ("InJoon", "Hyunsu", "BongJin", "GookMin", "Andrew", "Brian", "Remy",
+                                        "Florian", "Giuseppe", "William", "Ryan", "Guy", "Christopher"))
+
+    def _local(self, text: str) -> None:
+        """윈도우 목소리로 읽기 + 왜 그런지 기록."""
+        if self.voice != "local":
+            self._note_used("local", getattr(self, "_why_local", "") or "인터넷 목소리 서버가 응답하지 않아서")
+        else:
+            self._note_used("local")
+        self._sapi(text)
 
     def _trim_cache(self, keep: int = 300) -> None:
         files = sorted(list(self.cache.glob("*.mp3")) + list(self.cache.glob("*.wav")),
@@ -209,7 +284,7 @@ class Speaker:
                 if path:
                     self._play_mp3(path)
                 else:
-                    self._sapi(text)
+                    self._local(text)
             finally:
                 self.speaking.clear()
                 self.last_spoke_end = time.time()
@@ -254,7 +329,7 @@ class Speaker:
             if fp:
                 self._play_mp3(fp)
             else:
-                self._sapi(text)
+                self._local(text)
 
         threading.Thread(target=produce, daemon=True, name="tts-produce").start()
         spoken: list[str] = []
@@ -307,7 +382,7 @@ class Speaker:
                     if path:
                         self._play_mp3(path)
                     else:
-                        self._sapi(sent)
+                        self._local(sent)
             finally:
                 self.speaking.clear()
                 self.last_spoke_end = time.time()
