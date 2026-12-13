@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.50",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.50.zip",
-  "notes": "'30분 뒤에 컴퓨터 꺼줘'가 바로 끄던 문제 고침, '유튜브 10분 뒤에 꺼줘' 예약 닫기",
-  "sha256": "5be9823edbeb77d39b1afeedea9aca1cf14ae2d0f23081604e7d70dddbcee7e4",
-  "size": 795024,
-  "sig": "dWWSZTIW5RU0WOhVrlJ6JueZAJqo+hM0O6vkwLVm9J/c8VZTYUntO7RS/mZ99i0Q6fpFK2pxbninax+cS41pDQ=="
+  "version": "2026.12.13.51",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.51.zip",
+  "notes": "말 두 번째 점검으로 8개 고침(유튜브 좀 틀어봐, 네이버에서 맛집 찾아줘, 삼성전자 주가, 이 사진 뭐야, 아래로 내려, 캡처해서 저장)",
+  "sha256": "7b631d69553cb8b920375dee3f90bfef5ddbcb43e9b885df15854580791c694f",
+  "size": 795301,
+  "sig": "NqLxmbvsHJrEwz0K/vtwVYoARA5FZCxZirBBoLoSyhjnsuTpk/PiJRdCsrH7b4V+BE9QNbCQAyfoDsDBpw8DAA=="
 }
