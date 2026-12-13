@@ -22,11 +22,9 @@ MODELS = [
     ("claude-sonnet-5-5", "Sonnet 5.5 (빠르고 저렴)"),
     ("claude-haiku-5-5", "Haiku 5.5 (가장 빠르고 가장 저렴)"),
 ]
-VOICES = [
-    ("ko-KR-SunHiNeural", "선희 (여성, 기본)"),
-    ("ko-KR-InJoonNeural", "인준 (남성)"),
-    ("ko-KR-HyunsuMultilingualNeural", "현수 (남성, 다국어)"),
-]
+import voices as voice_list  # noqa: E402
+
+VOICES = voice_list.BASE
 STT = [
     ("whisper:base", "빠름 (정확도 보통, 메모리 적게)"),
     ("whisper:small", "보통 (추천)"),
@@ -36,7 +34,7 @@ STT = [
     ("vosk", "가장 가벼움 (정확도 낮음)"),
 ]
 STOP_WORD = [
-    ("auto", "헤드셋 쓸 때만 (추천)"),
+    ("auto", "헤드셋이거나 메아리 제거가 켜져 있을 때 (추천)"),
     ("on", "항상 (스피커면 잘못 멈출 수 있어요)"),
     ("off", "끄기 (\"클로드, 그만\"만)"),
 ]
@@ -858,12 +856,44 @@ class SettingsWindow:
         Slider(row, 0.1, 1.0, self.v_vol, self.px(300), self.px).pack(side="left", padx=8)
         ttk.Label(row, text="크게", style="Sub.TLabel").pack(side="left")
 
-        r = self._row(t, "목소리")
+        r = self._row(t, "목소리",
+                      "말투를 고르면 목소리·빠르기·높낮이가 한 번에 바뀌어요. 하나씩 따로 바꿔도 돼요. "
+                      "알림은 남이 보낸 글이라 이와 상관없이 늘 PC 안 목소리로 읽어요.")
+        self.voice_pairs = list(voice_list.all_voices())
+        cur_voice = self.s.get("tts_voice", "ko-KR-SunHiNeural")
+        if cur_voice not in [p[0] for p in self.voice_pairs]:
+            self.voice_pairs.insert(0, (cur_voice, cur_voice))
+        self.preset_pairs = [(None, "직접 고르기")] + [(i, p[0]) for i, p in enumerate(voice_list.PRESETS)]
+        grid = ttk.Frame(r)
+        grid.pack(fill="x")
+        ttk.Label(grid, text="말투").grid(row=0, column=0, sticky="w", pady=self.px(3))
+        self.cb_preset = self._combo(grid, self.preset_pairs, None)
+        self.cb_preset.grid(row=0, column=1, sticky="w", padx=(self.px(12), 0), pady=self.px(3))
+        self.cb_preset.bind("<<ComboboxSelected>>", lambda _e: self._apply_preset())
+        ttk.Label(grid, text="목소리").grid(row=1, column=0, sticky="w", pady=self.px(3))
+        self.cb_voice = self._combo(grid, self.voice_pairs, cur_voice)
+        self.cb_voice.configure(width=50)
+        self.cb_voice.grid(row=1, column=1, sticky="w", padx=(self.px(12), 0), pady=self.px(3))
+        self.v_rate = tk.DoubleVar(value=voice_list.parse_rate(self.s.get("tts_rate", "+10%")))
+        self.v_pitch = tk.DoubleVar(value=voice_list.parse_pitch(self.s.get("tts_pitch", "+0Hz")))
+        for i, (name, var, rng, unit) in enumerate((("빠르기", self.v_rate, voice_list.RATE_RANGE, "%"),
+                                                     ("높낮이", self.v_pitch, voice_list.PITCH_RANGE, "Hz")), 2):
+            ttk.Label(grid, text=name).grid(row=i, column=0, sticky="w", pady=self.px(3))
+            cell = ttk.Frame(grid)
+            cell.grid(row=i, column=1, sticky="w", padx=(self.px(12), 0), pady=self.px(3))
+            Slider(cell, rng[0], rng[1], var, self.px(260), self.px).pack(side="left")
+            lab = ttk.Label(cell, style="Sub.TLabel", width=7)
+            lab.pack(side="left", padx=(self.px(8), 0))
+
+            def show(*_a, v=var, lb=lab, u=unit):
+                lb.configure(text=f"{int(round(v.get())):+d}{u}")
+            var.trace_add("write", show)
+            show()
         row = ttk.Frame(r)
-        row.pack(fill="x")
-        self.cb_voice = self._combo(row, VOICES, self.s.get("tts_voice", "ko-KR-SunHiNeural"))
-        self.cb_voice.pack(side="left")
-        self._btn(row, "들어보기", self._preview_voice).pack(side="left", padx=8)
+        row.pack(fill="x", pady=(self.px(8), 0))
+        self._btn(row, "들어보기", self._preview_voice, primary=True).pack(side="left")
+        self._btn(row, "기본으로", self._reset_voice).pack(side="left", padx=self.px(8))
+        threading.Thread(target=self._refresh_voices, daemon=True).start()
 
         r = self._row(t, "대답 도중 멈추기",
                       "말하는 도중에 \"클로드\" 하면 멈추고 바로 들어요. \"클로드, 그만\" 하면 멈추고 대화를 끝내요. "
@@ -873,15 +903,74 @@ class SettingsWindow:
         ttk.Label(r, text="\"그만\"만 말해도 멈추기").pack(anchor="w", pady=(self.px(8), self.px(4)))
         self.cb_stopword = self._combo(r, STOP_WORD, self.s.get("barge_stop_word", "auto"))
         self.cb_stopword.pack(anchor="w")
+        self.v_aec = tk.BooleanVar(value=self.s.get("echo_cancel", True) is not False)
+        self._check(r, "스피커 소리 지우기 (메아리 제거)", self.v_aec).pack(anchor="w", pady=(self.px(10), 0))
+        try:
+            import aec
+            st = aec.status_text(self.s)
+        except Exception:  # noqa: BLE001
+            st = ""
+        if st:
+            lab = ttk.Label(r, text=st, style="Sub.TLabel", justify="left")
+            lab.pack(anchor="w", fill="x", pady=(self.px(4), 0))
+            r.bind("<Configure>", lambda e, lb=lab: lb.configure(wraplength=max(200, e.width - 4)), add="+")
+
+    def _voice_choice(self):
+        return (self._combo_value(self.cb_voice, self.voice_pairs),
+                voice_list.rate_str(self.v_rate.get()), voice_list.pitch_str(self.v_pitch.get()))
+
+    def _apply_preset(self):
+        i = self._combo_value(self.cb_preset, self.preset_pairs)
+        if i is None:
+            return
+        _name, voice, rate, pitch = voice_list.PRESETS[i]
+        idx = next((k for k, p in enumerate(self.voice_pairs) if p[0] == voice), None)
+        if idx is not None:
+            self.cb_voice.current(idx)
+        self.v_rate.set(rate)
+        self.v_pitch.set(pitch)
+        self._preview_voice()
+
+    def _reset_voice(self):
+        self.cb_preset.current(1)
+        self._apply_preset()
+
+    def _refresh_voices(self):
+        """마이크로소프트에서 실제로 쓸 수 있는 목소리 목록을 받아 와 고침 (안 되면 기본 목록 그대로)."""
+        if voice_list.refresh() is None:
+            return
+        pairs = voice_list.all_voices()
+
+        def apply():
+            try:
+                cur = self._combo_value(self.cb_voice, self.voice_pairs)
+                new = list(pairs)
+                if cur not in [p[0] for p in new]:
+                    new.insert(0, (cur, cur))
+                self.voice_pairs = new
+                self.cb_voice.configure(values=[p[1] for p in new])
+                self.cb_voice.current(next(k for k, p in enumerate(new) if p[0] == cur))
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            self.root.after(0, apply)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _preview_voice(self):
-        voice = self._combo_value(self.cb_voice, VOICES)
+        voice, rate, pitch = self._voice_choice()
         name = self.e_name.get().strip()
+        line = f"네, {name}님. 이 목소리로 대답할게요." if name else "네. 이 목소리로 대답할게요."
 
         def run():
             try:
                 from tts import Speaker
-                Speaker(voice, self.s.get("tts_rate", "+10%"), float(self.v_vol.get())).say(f"네, {name}님. 이 목소리로 대답할게요." if name else "네. 이 목소리로 대답할게요.")
+                prev = getattr(self, "_preview_speaker", None)
+                if prev:
+                    prev.stop()
+                sp = Speaker(voice, rate, float(self.v_vol.get()), pitch)
+                self._preview_speaker = sp
+                sp.say(line)
             except Exception as e:  # noqa: BLE001
                 self.root.after(0, lambda err=str(e): messagebox.showerror("목소리", f"재생하지 못했어요.\n{err}"))
         threading.Thread(target=run, daemon=True).start()
@@ -1140,7 +1229,8 @@ class SettingsWindow:
             s["stt_engine"] = "vosk"
         else:
             s["stt_engine"], s["whisper_model"] = "whisper", stt.split(":", 1)[1]
-        s["tts_voice"] = self._combo_value(self.cb_voice, VOICES)
+        s["tts_voice"], s["tts_rate"], s["tts_pitch"] = self._voice_choice()
+        s["echo_cancel"] = bool(self.v_aec.get())
         s["barge_in"] = bool(self.v_barge.get())
         s["barge_stop_word"] = self._combo_value(self.cb_stopword, STOP_WORD)
         s["apps"] = self._apps_from_tree()

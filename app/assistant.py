@@ -10,6 +10,7 @@ import time
 from datetime import datetime
 
 import actions
+import aec
 import app_finder
 import computer_agent
 import correct
@@ -91,7 +92,8 @@ class Assistant:
         actions.set_extra_sites(self.settings.get("sites"))
         self.speaker = Speaker(self.settings.get("tts_voice", "ko-KR-SunHiNeural"),
                                self.settings.get("tts_rate", "+10%"),
-                               float(self.settings.get("tts_volume", 0.6)))
+                               float(self.settings.get("tts_volume", 0.6)),
+                               self.settings.get("tts_pitch", "+0Hz"))
         self.speaker.on_start = self._on_first_sound
         self._timing: dict | None = None
         self._warmed = 0.0
@@ -132,6 +134,7 @@ class Assistant:
         self._working = False
         self._work_started = 0.0
         self._work_warned = 0
+        self.aec = None                      # 메아리 제거기 (부품이 설치돼 있을 때만)
 
     # ------------------------------------------------------------ 시작/정지
     def start(self) -> None:
@@ -149,6 +152,7 @@ class Assistant:
                                      end_silence=float(self.settings.get("end_silence_sec", 0.8)),
                                      on_barge=self._on_barge)
             self.listener.start()
+            self._setup_aec()
             app_finder.set_curseforge_dir(self.settings.get("curseforge_instances_dir"))
             app_finder.start_background()  # 설치된 프로그램·게임 목록을 스스로 모음
         threading.Thread(target=self._worker, daemon=True, name="worker").start()
@@ -172,6 +176,8 @@ class Assistant:
         self.speaker.stop()
         if self.listener:
             self.listener.stop()
+        if self.aec:
+            self.aec.stop()
 
     def set_paused(self, paused: bool) -> None:
         self.paused = paused
@@ -243,7 +249,7 @@ class Assistant:
             self._barge(text, end=bool(rest) and self._is_stop(rest))
             return
         mode = self.settings.get("barge_stop_word", "auto")
-        if mode is False or mode == "off" or (mode == "auto" and not self._headset()):
+        if mode is False or mode == "off" or (mode == "auto" and not (self._headset() or self._aec_on())):
             return   # 스피커로 들을 땐 '그만'만으로는 안 멈춤 (비서 자기 목소리 착각 방지)
         if ratio < float(self.settings.get("barge_stop_ratio", 2.0)):
             return
@@ -252,6 +258,33 @@ class Assistant:
             if len(toks) >= n and self._is_stop(last) and last.replace(" ", "") not in cur_flat:
                 self._barge(text, end=True)
                 return
+
+    def _aec_on(self) -> bool:
+        """메아리 제거가 지금 스피커 소리를 받아서 지우는 중이면, 헤드셋처럼 '그만'만으로도 멈춰도 안전."""
+        ec = self.aec
+        try:
+            return bool(ec is not None and ec.cancelling())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _setup_aec(self) -> None:
+        """메아리 제거 켜기. 부품이 없으면 뒤에서 설치하고, 되면 껐다 켜지 않아도 바로 켜짐.
+        설치가 안 되면 원래대로 (헤드셋일 때만 '그만' 한 마디로 멈춤)."""
+        def ready():
+            ec = aec.create()
+            if ec is None:
+                return
+            self.aec = ec
+            if self.listener:
+                self.listener.aec = ec
+            log.info("메아리 제거 켜짐 (스피커로 들을 때도 '그만'으로 멈출 수 있음)")
+        try:
+            if self.settings.get("echo_cancel", True) is False:
+                log.info("메아리 제거 꺼짐 (설정)")
+            elif aec.ensure_installed(self.settings, ready):
+                ready()
+        except Exception:  # noqa: BLE001
+            log.exception("메아리 제거 준비 실패 (원래대로 들어요)")
 
     @staticmethod
     def _headset() -> bool:

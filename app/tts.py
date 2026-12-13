@@ -20,9 +20,12 @@ IS_WIN = sys.platform == "win32"
 
 
 class Speaker:
-    def __init__(self, voice: str = "ko-KR-SunHiNeural", rate: str = "+10%", volume: float = 0.6):
-        self.voice = voice
-        self.rate = rate
+    def __init__(self, voice: str = "ko-KR-SunHiNeural", rate: str = "+10%", volume: float = 0.6,
+                 pitch: str = "+0Hz"):
+        import voices as _v
+        self.voice = voice or "ko-KR-SunHiNeural"
+        self.rate = _v.rate_str(_v.parse_rate(rate))
+        self.pitch = _v.pitch_str(_v.parse_pitch(pitch))
         self.volume = max(0.05, min(1.0, float(volume)))  # 0~1, 윈도우 전체 볼륨과 따로
         self.on_start = None  # 첫 소리가 나는 순간 불림 (반응 시간 재기용)
         self.cache = data_dir() / "tts_cache"
@@ -35,13 +38,17 @@ class Speaker:
         self.timed_out = False
         self.filler_said = False
         self.last_spoke_end = 0.0
+        self.synth_timeout = 8.0   # 한 문장 만드는 데 이보다 오래 걸리면 포기
 
     # ------------------------------------------------------------ 합성
     def _cache_file(self, text: str) -> Path:
-        h = hashlib.sha1(f"{self.voice}|{self.rate}|{text}".encode("utf-8")).hexdigest()[:16]
+        key = f"{self.voice}|{self.rate}|{text}" if self.pitch == "+0Hz" else f"{self.voice}|{self.rate}|{self.pitch}|{text}"
+        h = hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
         return self.cache / f"{h}.mp3"
 
     def _synth(self, text: str) -> Path | None:
+        if self.voice == "local":   # PC 안 목소리를 골랐으면 인터넷으로 보내지 않음
+            return None
         path = self._cache_file(text)
         if path.exists() and path.stat().st_size > 0:
             return path
@@ -49,14 +56,19 @@ class Speaker:
             import edge_tts
 
             async def run():
-                await edge_tts.Communicate(text, self.voice, rate=self.rate).save(str(path))
+                await edge_tts.Communicate(text, self.voice, rate=self.rate, pitch=self.pitch).save(str(path))
 
-            asyncio.run(run())
+            # 마이크로소프트 서버가 늦으면 오래 기다리지 않고 PC 목소리로 (대답이 멈춰 있지 않게)
+            asyncio.run(asyncio.wait_for(run(), timeout=self.synth_timeout))
             if path.exists() and path.stat().st_size > 0:
                 self._trim_cache()
                 return path
-        except Exception as e:  # 인터넷 끊김 등
-            log.warning("edge-tts 실패, 윈도우 음성으로 대신합니다: %s", e)
+        except Exception as e:  # 인터넷 끊김, 너무 늦음 등
+            log.warning("edge-tts 실패, 윈도우 음성으로 대신합니다: %s", e or type(e).__name__)
+            try:
+                path.unlink(missing_ok=True)   # 반쯤 만든 파일이 다음에 잘린 소리로 나오지 않게
+            except OSError:
+                pass
         return None
 
     def _trim_cache(self, keep: int = 300) -> None:
@@ -94,18 +106,8 @@ class Speaker:
             mci(f"close {alias}", None, 0, None)
 
     def _sapi(self, text: str) -> None:
-        if not IS_WIN:
-            return
-        safe = text.replace("'", "''")
-        ps = ("Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-              "$v=$s.GetInstalledVoices()|?{$_.VoiceInfo.Culture.Name -eq 'ko-KR'}|select -First 1; "
-              f"if($v){{$s.SelectVoice($v.VoiceInfo.Name)}}; $s.Volume={int(self.volume * 100)}; $s.Speak('" + safe + "')")
-        proc = subprocess.Popen(["powershell", "-NoProfile", "-Command", ps], creationflags=0x08000000)
-        while proc.poll() is None:
-            if self._stop.is_set():
-                proc.kill()
-                break
-            time.sleep(0.05)
+        """인터넷 목소리가 안 될 때(또는 PC 안 목소리를 골랐을 때) 윈도우 목소리로 읽기."""
+        self._sapi_env(text)
 
     def _sapi_env(self, text: str) -> None:
         """윈도우에 깔린 한국어 음성으로만 읽음 (인터넷으로 글자를 보내지 않음).

@@ -142,6 +142,7 @@ class Listener(threading.Thread):
         # 이 시간만큼 조용할 때 한꺼번에 넘깁니다.
         self.end_silence = end_silence
         self.on_barge = on_barge     # 비서가 말하는 중에 들린 말 (끼어들기)
+        self.aec = None              # 메아리 제거기 (있으면 마이크 소리에서 스피커 소리를 뺌)
 
     def _callback(self, indata, frames, time_info, status):
         try:
@@ -203,6 +204,9 @@ class Listener(threading.Thread):
                             data = self._q.get(timeout=0.5)
                         except queue.Empty:
                             continue
+                        ec = self.aec
+                        if ec is not None:
+                            data = ec.process(data)
                         now = time.time()
                         samples = np.frombuffer(data, dtype=np.int16).astype(np.float32)
                         rms = float(np.sqrt(np.mean(samples * samples))) if samples.size else 0.0
