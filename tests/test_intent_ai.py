@@ -444,3 +444,14 @@ def test_again_repeats_last_action_and_snap():
         assert ("hotkey", ("win", "right")) in actions.performed
     finally:
         winctl.FAKE_WINDOWS = None
+
+
+def test_chat_knows_what_was_just_done(tmp_path, monkeypatch):
+    import history
+    import brain as brain_mod
+    monkeypatch.setattr(history, "items", lambda: [{"at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+                                                     "kind": "youtube", "said": "아이유 노래 틀어줘", "title": "아이유 노래"}])
+    b = brain_mod.Brain.__new__(brain_mod.Brain)
+    b.settings = {}
+    note = b._note(False)
+    assert "아이유 노래" in note and "방금" in note

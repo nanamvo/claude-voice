@@ -56,7 +56,9 @@ def _system(user_name: str, builtin: str) -> str:
 
 대답 규칙
 - 항상 정중한 존댓말 한국어로, 기본은 핵심만 1~3문장. "자세히", "설명해 줘", "방법", "왜" 처럼 더 듣고 싶어 하면 5~6문장까지 순서대로. 목록·마크다운·이모지·괄호 설명 없이 말하듯이.
-- 앞에서 한 대화를 기억하고 "그거", "아까 말한 거"는 앞 대화에서 찾아 이어서 대답한다.
+- 앞에서 한 대화를 기억하고 "그거", "아까 말한 거", "이 가수", "이 영상"은 앞 대화나 [방금 내가 PC 에서 한 일]에서 찾아 이어서 대답한다.
+- 질문에 바로 답부터 말한다. "좋은 질문이에요", "물론이죠" 같은 군말이나 되풀이 없이. 추천해 달라면 하나를 골라 이유와 함께 말한다.
+- 자비스처럼 침착하고 똑똑하게, 필요하면 다음에 할 만한 것을 한 마디만 제안한다 (매번은 아님).
 - 숫자와 단위는 읽기 쉽게 쓴다 (예: 3시 30분, 2만 원).
 - 모르는 것은 모른다고 말한다. 지어내지 않는다.
 
@@ -305,10 +307,32 @@ class Brain:
             self.history = messages + [{"role": "assistant", "content": resp.content}]
         return data
 
+    def _recent_note(self) -> str:
+        """방금 PC 에서 한 일 (노래 튼 것 등). '이 가수 누구야' 같은 말이 무엇을 가리키는지 알게 함."""
+        try:
+            import history
+            if not history.enabled(self.settings):
+                return ""
+            now = datetime.now()
+            lines = []
+            for d in history.items()[-3:]:
+                try:
+                    mins = int((now - datetime.fromisoformat(d["at"])).total_seconds() // 60)
+                except (KeyError, ValueError):
+                    continue
+                if mins > 20:
+                    continue
+                what = d.get("title") or d.get("said") or ""
+                if what:
+                    lines.append(f"{d.get('kind')}: {what[:80]} ({'방금' if mins < 1 else f'{mins}분 전'})")
+            return ("[방금 내가 PC 에서 한 일 — 참고용: " + " / ".join(lines) + "] ") if lines else ""
+        except Exception:  # noqa: BLE001
+            return ""
+
     def _note(self, follow_up: bool) -> str:
         now = datetime.now()
         wd = "월화수목금토일"[now.weekday()]
-        return f"[{now:%Y-%m-%d} {wd}요일 {now:%H:%M}] " + ("(대화 이어듣기 중, 호출어 없이 들은 말) " if follow_up else "(\"클로드\"라고 부르고 한 말이라 반드시 너에게 한 말. @ignore 쓰지 말고 대답) ")
+        return f"[{now:%Y-%m-%d} {wd}요일 {now:%H:%M}] " + self._recent_note() + ("(대화 이어듣기 중, 호출어 없이 들은 말) " if follow_up else "(\"클로드\"라고 부르고 한 말이라 반드시 너에게 한 말. @ignore 쓰지 말고 대답) ")
 
     def _tools(self):
         if self.web_search_ok and self.settings.get("claude_web_search", True):
