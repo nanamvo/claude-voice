@@ -202,7 +202,7 @@ def ask(text: str, settings: dict, recent: list[dict] | None = None, apps: list[
         log.info("할 일 고르기 시간 초과/실패 (%.1f초)", time.time() - t0)
         return None
     log.info("할 일 고르기 %.2f초 (%s): %r -> %s", time.time() - t0, result.get("by"), text, result["calls"])
-    return result["calls"] or None
+    return result["calls"] or [("chat", {})]
 
 
 # ---------------------------------------------------------------- 도구 -> 기존 실행 단위로
@@ -298,3 +298,10 @@ def to_intents(calls: list[tuple[str, dict]], text: str):
         elif name == "computer" and _s(a.get("goal")):
             out.append(("computer", {"goal": _s(a["goal"], 300)}))
     return out or None
+
+
+def is_order(text: str) -> bool:
+    """분명히 무언가를 해 달라는 말 (AI 가 늦을 때 말로 때우지 않고 되묻기 위함)."""
+    t = (text or "").strip(" .!?")
+    return bool(re.search(r"(켜|꺼|닫아|열어|틀어|찾아|보내|써|적어|바꿔|줄여|키워|띄워|재생해|실행해)\s*(줘|줄래|주세요|봐|라)?$", t)) \
+        and not re.search(r"(어떻게|방법|왜|뭐야|할까|알려)", t)

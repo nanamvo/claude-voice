@@ -63,3 +63,19 @@
 타이머 취소해줘|reminder_cancel
 유튜브 켜줘|youtube
 문서 폴더 열어줘|open_folder
+좀 더 크게|volume
+더 줄여 줘|volume
+음소거 풀어|volume
+아이유 노래 틀어줘|youtube
+뉴진스 플리 틀어줘|youtube
+뭐라고|repeat
+다시 말해줘|repeat
+이 노래 뭐야|now_playing
+고마워|thanks
+네이버 들어가|open_site
+방금 거 취소|undo
+되돌려 줘|undo
+이거 꺼줘|window
+견적서 파일 열어줘|find_file
+어제 받은 엑셀 파일 찾아줘|find_file
+엑셀 켜줘|open_app

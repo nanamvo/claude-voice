@@ -409,3 +409,19 @@ def reveal(path) -> None:
         return
     import subprocess
     subprocess.Popen(["explorer", "/select,", str(path)])
+
+
+_PLAYER_TAILS = re.compile(r"\s*[-–|]\s*(YouTube|YouTube Music|Spotify.*|멜론|Melon|지니|Genie|벅스|FLO|플로|Chrome|Microsoft​? Edge|Whale|Firefox).*$", re.I)
+
+
+def now_playing() -> str:
+    """유튜브·스포티파이·멜론 같은 창 제목에서 지금 나오는 것 이름을 꺼냄."""
+    for w in windows():
+        low = w.title.lower()
+        if any(k in low for k in ("youtube", "spotify", "melon", "멜론", "genie", "지니", "bugs", "벅스", "flo")) \
+                or w.exe.lower() in ("spotify.exe", "melon.exe", "genie.exe", "bugs.exe", "flo.exe"):
+            name = _PLAYER_TAILS.sub("", w.title).strip()
+            name = re.sub(r"^\(\d+\)\s*", "", name)      # '(3) 제목 - YouTube' 알림 숫자
+            if name and name.lower() not in ("youtube", "spotify", "spotify free", "spotify premium", "멜론"):
+                return name[:80]
+    return ""

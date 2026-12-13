@@ -41,6 +41,26 @@ def is_undo(t: str) -> bool:
 def parse_pc(t: str, raw: str):
     if is_undo(t):
         return "undo", {}
+    # 소리 조금 더 ('좀 더 크게', '더 줄여', '음소거 풀어')
+    if re.fullmatch(r"(소리|볼륨)?\s*(좀\s*)?(조금\s*)?더\s*(크게|키워|올려)\s*(해|틀어)?" + _TAIL, t):
+        return "volume", {"dir": "up", "amount": 10}
+    if re.fullmatch(r"(소리|볼륨)?\s*(좀\s*)?(조금\s*)?더\s*(작게|줄여|낮춰|내려)\s*(해|틀어)?" + _TAIL, t):
+        return "volume", {"dir": "down", "amount": 10}
+    if re.fullmatch(r"(음소거|뮤트)\s*(좀\s*)?(풀어|해제|꺼|끝)\s*(해)?" + _TAIL, t):
+        return "volume", {"dir": "mute"}
+    # 'X 노래 틀어줘' -> 유튜브에서 바로 재생 ('노래 틀어줘'처럼 무엇인지 없으면 AI 가 앞말을 보고 고름)
+    m = re.fullmatch(r"(.+?)\s*(의\s*)?(노래|음악|곡|플리|플레이리스트|뮤비|뮤직비디오)\s*(좀\s*)?(하나\s*)?(틀어|재생해|재생|들려)" + _TAIL, t)
+    if m and not re.search(r"(에서|으로|로)(\s|$)", m.group(1)) and not re.fullmatch(r"(그|저|이|아까|아까 그|방금|그런|아무|아무거나|다른|다음|이전|그 다음)", m.group(1).strip()):
+        return "youtube", {"query": f"{m.group(1).strip()} {m.group(3)}".strip(), "play": True}
+    # 방금 한 말 다시
+    if re.fullmatch(r"(뭐라고|뭐라고요|뭐라구|네\?|응\?|다시\s*말해|다시\s*말해\s*줘|다시\s*한\s*번\s*말해\s*줘?|못\s*들었어|잘\s*못\s*들었어)\s*(요)?", t):
+        return "repeat", {}
+    # 지금 나오는 노래·영상 제목
+    if re.fullmatch(r"(이|지금|지금 나오는|지금 틀어진|이거|방금 나온)\s*(노래|곡|음악|영상|거)\s*(제목\s*)?(이\s*|가\s*)?(뭐야|뭐지|뭐예요|뭐에요|알려\s*줘?|누구\s*노래야?)", t):
+        return "now_playing", {}
+    # 고마워·잘했어 (AI 를 기다리지 않고 바로)
+    if re.fullmatch(r"(고마워|고맙다|고마워요|고맙습니다|감사합니다|감사해|땡큐|thank you|잘했어|잘했다|잘했어요|최고야?|수고했어)\s*(요)?\s*(클로드)?", t):
+        return "thanks", {}
     fq = _file_query(t)
     if fq:
         return "find_file", fq

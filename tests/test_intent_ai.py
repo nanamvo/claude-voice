@@ -285,3 +285,43 @@ def test_find_file_opens_newest_and_never_runs_programs(tmp_path):
 def test_find_file_tool_mapping():
     out = intent_ai.to_intents([("find_file", {"words": ["자기소개서"], "open": True})], "x")
     assert out == [("find_file", {"words": ["자기소개서"], "kind": "", "when": "", "act": "open"})]
+
+
+def test_change_of_mind_is_not_learned_as_mishearing(monkeypatch):
+    import voice_learn
+    learned = []
+    monkeypatch.setattr(voice_learn, "remember_pair", lambda pair: learned.append(pair) or True)
+    a = make()
+    a.handle_segment(seg("클로드 크롬 켜줘"))
+    a.handle_segment(seg("아니 크롬 말고 엣지"))
+    assert a.said and "엣지" in " ".join(a.said[-2:])
+    assert not learned
+    a.handle_segment(seg("아니 그거 말고"))
+    assert a.said[-1] == "어떤 걸로 할까요?"
+
+
+def test_quick_phrases():
+    winctl.FAKE_WINDOWS = [winctl.Win(1, "(2) 아이유 - 밤편지 - YouTube - Chrome", "chrome.exe")]
+    try:
+        a = make()
+        a.handle_segment(seg("클로드 지금 나오는 노래 뭐야"))
+        assert a.said[-1] == "지금 아이유 - 밤편지 나오고 있어요."
+        a.handle_segment(seg("뭐라고"))
+        assert a.said[-1] == "지금 아이유 - 밤편지 나오고 있어요."
+        a.handle_segment(seg("고마워"))
+        assert a.said[-1] in ("천만에요.", "별말씀을요.", "언제든지요.", "도움이 됐다니 다행이에요.")
+        a.handle_segment(seg("뉴진스 노래 틀어줘"))
+        assert any(x[0] == "open_url" and "youtube" in x[1] for x in actions.performed)
+    finally:
+        winctl.FAKE_WINDOWS = None
+
+
+def test_slow_ai_on_clear_order_asks_instead_of_chatting(monkeypatch):
+    monkeypatch.setattr(intent_ai, "ask", lambda *a, **k: None)
+    a = make()
+    a.handle_segment(seg("클로드 메모장에 오늘 할 일 적어줘"))
+    assert a.said[-1] == "잘 못 알아들었어요. 무엇을 할까요?"
+    assert not a.brain.calls
+    a2 = make()
+    a2.handle_segment(seg("클로드 오늘 할 일 정리하는 방법 알려줘"))
+    assert a2.brain.calls

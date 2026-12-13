@@ -81,7 +81,7 @@ def _deepgram_key() -> str:
 
 
 PC_KINDS = {"close_app", "switch_window", "window", "open_settings", "open_folder", "open_recent_download",
-            "clipboard_read", "clipboard_ask", "type_text", "hush", "recycle_empty", "undo", "find_file"}
+            "clipboard_read", "clipboard_ask", "type_text", "hush", "recycle_empty", "undo", "find_file", "repeat", "now_playing", "thanks"}
 
 
 def _euro(word: str) -> str:
@@ -555,6 +555,27 @@ class Assistant:
             return False
         self.pending = None
         self._last_heard = None
+        # '크롬 말고 엣지' / '그거 말고' 는 잘못 들은 게 아니라 마음을 바꾼 것 -> 배우지 않고 바꿔서 실행
+        ch = re.match(r"^(.+?)\s*(?:말고|대신에?|아니고|아니라)\s*(.*)$", fix)
+        if ch:
+            old_w, new_w = ch.group(1).strip(), re.sub(r"\s*(?:으로|로)$", "", ch.group(2).strip())
+            orig = lh["text"]
+            if not new_w:
+                self.pending = {"type": "clarify", "orig": orig, "question": "어떤 걸로 할까요?"}
+                self._say("어떤 걸로 할까요?")
+                return True
+            if old_w in orig and old_w not in ("그거", "그것", "이거", "저거"):
+                merged = orig.replace(old_w, new_w, 1)
+                text2, intent = self._corrected(merged)
+                if intent.kind != "chat":
+                    log.info("바꿔 말함: %r -> %r", orig, merged)
+                    self._last_heard = {"text": merged, "audio": None, "kind": intent.kind, "at": time.time()}
+                    self.run_intent(intent, text2, follow_up)
+                    return True
+            if self._ai_route(f"{orig} (정정: {old_w} 말고 {new_w})", follow_up, force=True):
+                return True
+            self._chat(f"{orig} -> {old_w} 말고 {new_w}", follow_up)
+            return True
         merged, pair = voice_learn.merge(lh["text"], fix)
         new = voice_learn.remember_pair(pair) if pair else False
         log.info("고쳐 말함: %r + %r -> %r (배움 %r)", lh["text"], fix, merged, pair)
@@ -903,8 +924,13 @@ class Assistant:
                 self._say(f"최근 기록 {n}개를 지울까요? 보던 영상, 검색, 연 프로그램, 물어본 것이에요.")
         elif k == "chat":
             r = recipes.match(text) if self.settings.get("computer_control", True) else None
+            bare = re.sub(r"[\s.!?]+$", "", text or "").strip()
             if r:
                 self._start_recipe(r, text)
+            elif (len(bare) <= 12 and len(bare.split()) <= 2 and not re.search(r"(야|니|까|어|지|요|해)$", bare)
+                  and (actions.find_app(bare, self.settings.get("apps", [])) or actions.site_url(bare))):
+                # '계산기', '디스코드' 처럼 이름만 말하면 켜기
+                self.run_intent(Intent("open_app", {"name": bare}), bare + " 켜줘", follow_up)
             elif not self._ai_route(text, follow_up):
                 self._chat(text, follow_up)
         elif k in PC_KINDS:
@@ -929,11 +955,12 @@ class Assistant:
             return False
         self._routing = True
         try:
-            return self._ai_route_now(intent_ai, text, follow_up, recent, apps)
+            return self._ai_route_now(intent_ai, text, follow_up, recent, apps, force)
         finally:
             self._routing = False
 
-    def _ai_route_now(self, intent_ai, text: str, follow_up: bool, recent: list, apps: list) -> bool:
+    def _ai_route_now(self, intent_ai, text: str, follow_up: bool, recent: list, apps: list,
+                      force: bool = False) -> bool:
         try:
             import winctl
             w = winctl.foreground()
@@ -941,6 +968,11 @@ class Assistant:
         except Exception:  # noqa: BLE001
             fg = ""
         calls = intent_ai.ask(text, self.settings, recent, apps, active=fg or "")
+        if calls is None and intent_ai.is_order(text) and not force:
+            # AI 가 늦으면 아무 말로 때우지 않고 짧게 되물음 (대답하면 그 말로 다시 실행)
+            self.pending = {"type": "clarify", "orig": text, "question": "무엇을 할지 잘 못 알아들었어요"}
+            self._say("잘 못 알아들었어요. 무엇을 할까요?")
+            return True
         if not calls:
             return False
         steps = intent_ai.to_intents(calls, text)
@@ -1108,6 +1140,15 @@ class Assistant:
             self._say("입력했어요.")
         elif k == "hush":
             self.ui.show("listening")
+        elif k == "repeat":
+            last = getattr(self, "_last_reply", "")
+            self._say(last or "아직 드린 말씀이 없어요.")
+        elif k == "thanks":
+            import random
+            self._say(random.choice(["천만에요.", "별말씀을요.", "언제든지요.", "도움이 됐다니 다행이에요."]))
+        elif k == "now_playing":
+            t_ = winctl.now_playing()
+            self._say(f"지금 {t_} 나오고 있어요." if t_ else "지금 재생 중인 노래 창을 못 찾았어요.")
         elif k == "find_file":
             self._find_file(p)
         elif k == "undo":
@@ -2087,6 +2128,8 @@ class Assistant:
         if not text or time.time() < self.speaker.hush_until:
             return   # 방금 말로 멈췄으면 같은 대답의 남은 말은 하지 않음
         self.ui.show(keep_ui or "speaking", reply=display or text)
+        if len(text) > 8:
+            self._last_reply = text
         self.speaker.say(text)
         self._extend()
 
