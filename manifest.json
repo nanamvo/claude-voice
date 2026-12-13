@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.44",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.44.zip",
-  "notes": "유튜브·브라우저·화면 조작을 어떤 말투로 해도 알아듣게",
-  "sha256": "0a616d23d3bc01b9db1c3d85081e03dabd4645f93be73c6c85620393082817a8",
-  "size": 790980,
-  "sig": "AET1Njv/iIdXSfP08pAy7uRaXup4wbEMnnQfZ1Ks6LL3eWYlSh4PArluB4pdwE7iOYhDNvW4fUmmh7zuALIFAw=="
+  "version": "2026.12.13.45",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.45.zip",
+  "notes": "간단한 계산은 AI 없이 바로 대답",
+  "sha256": "0798c2e245012eabd1a96084d72e8b0621366b01c932de713e261bc43d33e7ca",
+  "size": 792058,
+  "sig": "VSOoBYPeTythEC/kWorXprAX4yuyO41LnpiSaaKc4ot1a12porNus9TRfk/zlfybw7gww5/JvvvfH7q9E9nNBA=="
 }
