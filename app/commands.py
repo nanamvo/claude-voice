@@ -369,6 +369,9 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     t = normalize(text)
     if not t:
         return Intent("empty")
+    # 이름만 부른 경우 ('클로드', '클로드야') — 앱 열기가 아니라 대답만 하고 계속 들음
+    if re.fullmatch(r"(헤이\s*)?(클로드|클라우드|claude|클로디|크로드)\s*(야|아|씨|님|요)?\s*[?!.~]*", t):
+        return Intent("wake_only")
     # 말끝 존댓말·반말 꼬리 정리 ("틀어줘요" -> "틀어줘", "찾아 줘라" -> "찾아 줘", "줄래요" -> "줄래")
     t = re.sub(r"(줘|봐|줄래|해|켜|틀어|열어|찾아)\s*(요|라|용)$", r"\1", t)
 
@@ -637,6 +640,12 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         vague = bool(re.search(r"\s(해 ?줘|해 ?줄래|해 ?봐|해)$", q))
         q = re.sub(r"\s(해 ?줘|해 ?줄래|해 ?봐|해)$", "", q)
         q = re.sub(r"\s*(을|를|좀)$", "", _strip_filler(q)).strip()
+        # '창 말고 유튜브 앱', '지금 재생 중인 유튜브 말이야', '유튜브 앱 창 위로' — 검색이 아니라 떠 있는 유튜브 창 얘기
+        if not re.search(r"(검색|찾아)", t) and (
+                re.search(r"(유튜브|유투브|youtube)\s*(앱|어플)", t)
+                or re.search(r"(^|\s)(창|앱|어플)(\s|$|을|를|이|가|은|는|으로|로)", q)
+                or re.search(r"(재생\s*중인|틀어\s*놓은|켜\s*놓은|켜져\s*있는|열려\s*있는|보던|보고\s*있던|말이야|말고|달라고|라니까|위로|아래로|앞으로|내려가|올려|가려|뒤에)", t)):
+            return Intent("switch_window", {"name": "유튜브", "front": True})
         if q and re.search(r"(검색|찾아)", t):
             play = False  # '검색해줘'는 결과 목록만
         # '유튜브 ○○ 해줘'처럼 찾으라는 건지 분명하지 않으면 바로 검색하지 않고 되물음
@@ -706,3 +715,45 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
             return Intent("open_app", {"name": obj})
 
     return Intent("chat", {"text": raw})
+
+
+# ---------------------------------------------------------------- 섞어서 판단: 규칙으로 바로 할지, AI 에게 맡길지
+# 문장 전체가 짧고 명령과 딱 맞을 때만 규칙대로 바로 함 (빠름).
+# 키워드만 일부 맞는 긴 문장, 앞 대화를 가리키는 말, '말고·말이야' 같은 말이 있으면 AI 가 앞 대화와
+# 열린 창 목록을 보고 판단함.
+SURE_KINDS = {"empty", "wake_only", "calc", "time", "help", "memo_read", "memo_add", "undo", "again", "more",
+              "thanks", "hush", "repeat", "reminder", "reminder_cancel", "power", "recycle_empty",
+              "clipboard_read", "now_playing", "image_close"}
+# 앞에 한 말을 가리키는 게 원래 일인 명령: "아까/그거" 는 괜찮지만 길거나 따지는 말이면 AI 에게
+REF_OK = {"recall", "open_recent_download", "screen_ask", "clipboard_ask"}
+# 고쳐 말하기·답답함·이미 열린 걸 가리키는 말 -> 언제나 AI
+_META = re.compile(r"(말고|말이야|말이라고|아니라|아니고|아니야|라니까|달라고|하라고|해 ?달라니까|했잖아|있잖아|그러니까|"
+                   r"근데|그게|이해|있는 ?거|있던|재생 ?중인|틀어 ?놓은|켜 ?놓은|떠 ?있|열려 ?있|켜져 ?있|"
+                   r"그 창|그 앱|왜 |어떻게|뭐야|뭔데|\?)")
+# '이거 꺼줘'처럼 짧으면 규칙이 맨 앞 창으로 알아서 함. 길면 AI
+_REF = re.compile(r"(아까|방금|그거|그것|이거|이것|저거|저것|거기)")
+_ODD_QUERY = re.compile(r"(창|앱|어플|말|거$|것$|있는|위로|아래로|앞으로|올려|내려|달라|이해|찾아서|해서|하고|틀어서|켜서)")
+
+
+def is_sure(text: str, intent: Intent, max_words: int = 5, max_chars: int = 22) -> bool:
+    """규칙이 고른 일을 AI 확인 없이 바로 해도 될 만큼 분명한지."""
+    k, p = intent.kind, intent.params
+    if k in SURE_KINDS:
+        return True
+    if k == "chat":
+        return False
+    t = normalize(text)
+    if _META.search(text) or _META.search(t):
+        return False
+    if _REF.search(t) and len(t.split()) > 3 and k not in REF_OK:
+        return False
+    if k == "multi":
+        return all(is_sure(s[2], Intent(s[0], s[1]), max_words, max_chars) for s in p.get("steps", []))
+    words = t.split()
+    if len(words) > max_words or len(t.replace(" ", "")) > max_chars:
+        return False
+    for key in ("query", "name", "text"):
+        v = str(p.get(key) or "")
+        if v and _ODD_QUERY.search(v) and k not in ("type_text", "switch_window"):
+            return False
+    return True

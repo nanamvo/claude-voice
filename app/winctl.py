@@ -469,6 +469,20 @@ def video_window() -> Win | None:
     return None
 
 
+_BROWSER_TAIL = re.compile(r"[-–]\s*(Google Chrome|Chrome|Microsoft\u200b?\s*Edge|Whale|Mozilla Firefox|Firefox|Opera|Brave)\s*$", re.I)
+
+
+def youtube_window() -> Win | None:
+    """떠 있는 유튜브 창. 크롬으로 설치한 유튜브 앱 창(제목 끝에 'Chrome'이 없음)을 일반 탭보다 먼저."""
+    hits = [w for w in windows()
+            if w.exe in BROWSERS and any(v in w.title.lower() for v in VIDEO_TITLES)
+            and "youtube music" not in w.title.lower()]
+    if not hits:
+        return None
+    apps = [w for w in hits if not _BROWSER_TAIL.search(w.title)]
+    return (apps or hits)[0]
+
+
 def describe(w: Win | None) -> str:
     """AI 에 알려 줄 '지금 보는 창'. 창 제목(메일 제목 같은 개인 내용)은 보내지 않고 프로그램·사이트 이름만."""
     if not w:
@@ -476,8 +490,26 @@ def describe(w: Win | None) -> str:
     title = w.title.lower()
     site = ""
     for k, v in SITE_TITLE.items():
-        if v in title:
+        if (re.search(r"(^|[^a-z0-9])" + re.escape(v) + r"([^a-z0-9]|$)", title) if len(v) <= 2 else v in title):
             site = k
             break
     name = w.exe.removesuffix(".exe")
+    if w.exe in BROWSERS and not _BROWSER_TAIL.search(w.title):
+        name += " 웹앱 창" if site else ""
     return f"{site} ({name})" if site else name
+
+
+def describe_all(limit: int = 15) -> list[str]:
+    """AI 에 알려 줄 '지금 열려 있는 창들' (맨 위부터). 창 제목 대신 프로그램·사이트 이름만."""
+    out: list[str] = []
+    try:
+        wins = windows()
+    except Exception:  # noqa: BLE001
+        return out
+    for w in wins:
+        d = describe(w)
+        if d and d not in out:
+            out.append(d)
+        if len(out) >= limit:
+            break
+    return out

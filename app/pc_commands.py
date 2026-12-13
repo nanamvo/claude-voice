@@ -63,7 +63,8 @@ def parse_pc(t: str, raw: str):
     # 'X 노래 틀어줘' -> 유튜브에서 바로 재생 ('노래 틀어줘'처럼 무엇인지 없으면 AI 가 앞말을 보고 고름)
     m = re.fullmatch(r"(.+?)\s*(의\s*)?(노래|음악|곡|플리|플레이리스트|뮤비|뮤직비디오)\s*(좀\s*)?(하나\s*)?(틀어|재생해|재생|들려)" + _TAIL, t)
     if m and not re.search(r"(에서|으로|로)(\s|$)", m.group(1)) and not re.fullmatch(r"(그|저|이|아까|아까 그|방금|그런|아무|아무거나|다른|다음|이전|그 다음)", m.group(1).strip()):
-        return "youtube", {"query": f"{m.group(1).strip()} {m.group(3)}".strip(), "play": True}
+        who = re.sub(r"^(유튜브|유투브|youtube)\s*(앱|어플)?\s*", "", m.group(1).strip()).strip()
+        return "youtube", {"query": f"{who} {m.group(3)}".strip(), "play": True}
     # 방금 한 말 다시
     if re.fullmatch(r"(뭐라고|뭐라고요|뭐라구|네\?|응\?|다시\s*말해|다시\s*말해\s*줘|다시\s*한\s*번\s*말해\s*줘?|못\s*들었어|잘\s*못\s*들었어)\s*(요)?", t):
         return "repeat", {}
@@ -149,6 +150,19 @@ def parse_pc(t: str, raw: str):
     for pat, op in _WIN:
         if re.search(pat, t):
             return "window", {"op": op}
+
+    # 떠 있는 창을 앞으로 ('유튜브 앱 창 위로 올려줘', '카톡 앞으로 가져와', '디스코드 창 띄워줘')
+    m = re.search(r"^(.+?)\s*((?:앱|어플|프로그램)?\s*창?)\s*(?:을|를)?\s*(?:좀\s*)?(?:다시\s*)?"
+                  r"((?:화면\s*)?(?:맨\s*|제일\s*|가장\s*)?(?:위|앞)(?:으로|로|에)?)?\s*(?:좀\s*)?"
+                  r"(올려|띄워|가져와|가져 와|가지고 와|불러와|불러 와|꺼내|보여)" + _TAIL, t)
+    if m:
+        name = _clean_name(m.group(1))
+        marker = bool(m.group(2).strip() or m.group(3))
+        verb = m.group(4)
+        need_marker = verb in ("올려", "보여", "띄워")
+        if (name and name not in _NOT_APP and (marker or not need_marker)
+                and not re.search(r"(소리|볼륨|음량|밝기|목소리|노치|팝업|사진|이미지|그림|글자|자막|메모|목록|결과|날씨|뉴스|파일|폴더|다운|노래|영상|음악)", name)):
+            return "switch_window", {"name": name, "front": True}
 
     # 창 바꾸기 ('카톡 창으로 바꿔줘', '디스코드로 넘어가줘', '크롬 띄워줘'는 여는 거라 제외)
     m = re.search(r"^(.+?)\s*(?:창)?\s*(?:으로|로)\s*(?:좀\s*)?(?:바꿔|넘어가|넘어 가|전환|이동|돌아가|돌아 가|가\s*줘|가자|가)" + _TAIL, t)

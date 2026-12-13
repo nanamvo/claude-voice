@@ -106,6 +106,11 @@ SYSTEM = """너는 한국어 음성비서의 '할 일 고르기' 담당이야. �
 - 대상이나 수치가 불분명하면 추측하지 말고 clarify (예: '누구한테 보낼까요?').
 - computer 는 다른 도구로 안 될 때만. 결제·구매 확정·삭제·보내기를 직접 하지 마.
 - 값은 사용자 말에 있는 단어를 그대로 써. 받아쓰기 오타는 아는 이름으로 고쳐도 돼.
+- '방금 나눈 말'을 보고 이어지는 말로 해석해. 사용자가 고쳐 말하거나('말고', '~말이야', '~라니까') 답답해하면 바로 앞 요청을 다시 제대로 해.
+- '앱·창·떠 있는·재생 중인 ~'처럼 이미 열린 걸 가리키면 새로 열거나 검색하지 말고 열려 있는 창 목록에서 골라 switch_window.
+  '웹앱 창'은 크롬으로 설치한 앱이야 (예: '유튜브 (chrome 웹앱 창)' = 유튜브 앱).
+- '클로드'는 너(비서)의 이름이야. 클로드라는 앱을 열지 마.
+- 받아쓰기가 이상한 문장이면 낱말 몇 개(유튜브, 창, 앱, 위로 등)와 앞 대화로 뜻을 짐작해. 정말 모르겠으면 clarify.
 - type_text 에 쓸 내용을 지어야 하면(예: 장보기 목록) 짧고 자연스럽게 지어.
 예시:
 - '메모장 켜고 장보기 목록 적어줘' -> open_app(메모장), type_text(우유, 계란, 두부 ...)
@@ -125,7 +130,12 @@ SYSTEM = """너는 한국어 음성비서의 '할 일 고르기' 담당이야. �
 - '이거 좀 빨리 틀어 한 1.5배로' -> video(speed, speed=1.5)
 - '아까 그 페이지로 돌아가' -> page_key(back)
 - '눈 아파 화면 좀 어둡게' -> screen(darker)
-- '나 오늘 너무 피곤하다' -> chat"""
+- '나 오늘 너무 피곤하다' -> chat
+- '유튜브 앱 창 위로 올려줘' (열린 창: 유튜브 (chrome 웹앱 창), 카카오톡) -> switch_window(유튜브)
+- '창 말고 유튜브 앱' (방금: 사용자가 유튜브 창을 올려 달라고 함) -> switch_window(유튜브)
+- '지금 재생 중인 유튜브 말이야' -> switch_window(유튜브)
+- '유희왕 유튜브 창 아래로 내려가 있는 거' (받아쓰기 오류, 열린 창에 유튜브) -> switch_window(유튜브)
+- '디스코드 좀 앞으로' -> switch_window(디스코드)"""
 
 
 def _recent_text(recent: list[dict]) -> str:
@@ -140,10 +150,18 @@ _NO_EFFORT: set[str] = set()
 
 
 def _call(p: fb.Provider, text: str, recent: list[dict], apps: list[str], timeout: float,
-          active: str = "") -> dict:
+          active: str = "", windows: list[str] | None = None, turns: list[tuple[str, str]] | None = None,
+          hint: str = "") -> dict:
     user = f"최근 한 일:\n{_recent_text(recent)}\n"
+    if turns:
+        user += "방금 나눈 말 (오래된 것부터):\n" + "\n".join(
+            f"- {'사용자' if who == 'user' else '비서'}: {said[:80]}" for who, said in turns[-6:]) + "\n"
     if active:
         user += f"지금 맨 앞에 있는 창: {active[:120]}\n"
+    if windows:
+        user += "지금 열려 있는 창 (위에 있는 것부터): " + ", ".join(w[:40] for w in windows[:15]) + "\n"
+    if hint:
+        user += f"빠른 규칙의 추측 (틀릴 수 있음, 참고만): {hint[:120]}\n"
     if apps:
         user += "이 PC 에 등록된 프로그램: " + ", ".join(apps[:40]) + "\n"
     user += f"\n사용자 말: {text}"
@@ -185,8 +203,33 @@ def _calls(obj: dict) -> list[tuple[str, dict]]:
     return out[:4]
 
 
+def ready(settings: dict) -> bool:
+    """할 일 고르기에 쓸 AI(인터넷 API)가 있는지."""
+    try:
+        return any(p.kind == "http" for p in fb.order(settings))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def ask_back(kind: str, p: dict) -> str | None:
+    """AI 가 늦을 때 규칙의 추측으로 짧게 되묻는 말. 추측이 없으면 None."""
+    name, q = str(p.get("name") or ""), str(p.get("query") or "")
+    if kind == "switch_window" and name:
+        return f"{name} 창을 앞으로 가져올까요?"
+    if kind == "open_app" and name:
+        return f"{name} 켤까요?"
+    if kind == "close_app" and name:
+        return f"{name} 닫을까요?"
+    if kind == "youtube":
+        return f"유튜브에서 {q} 틀어 볼까요?" if q else "유튜브 열까요?"
+    if kind in ("search", "web_answer", "shop", "image") and q:
+        return f"{q} 찾아 볼까요?"
+    return None
+
+
 def ask(text: str, settings: dict, recent: list[dict] | None = None, apps: list[str] | None = None,
-        timeout: float | None = None, active: str = "") -> list[tuple[str, dict]] | None:
+        timeout: float | None = None, active: str = "", windows: list[str] | None = None,
+        turns: list[tuple[str, str]] | None = None, hint: str = "") -> list[tuple[str, dict]] | None:
     """고른 도구들 [(이름, 값)]. 못 고르면 None (-> 대화로)."""
     budget = float(timeout if timeout is not None else settings.get("intent_ai_sec", 2.5))
     provs = [p for p in fb.order(settings) if p.kind == "http"]
@@ -201,7 +244,7 @@ def ask(text: str, settings: dict, recent: list[dict] | None = None, apps: list[
             if left < 0.4:
                 return
             try:
-                obj = _call(p, text, recent or [], apps or [], left, active)
+                obj = _call(p, text, recent or [], apps or [], left, active, windows, turns, hint)
                 result["calls"] = _calls(obj)
                 result["by"] = p.label
                 return

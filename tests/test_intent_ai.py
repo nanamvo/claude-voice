@@ -241,7 +241,7 @@ def test_close_this_uses_front_window():
 def test_ai_gets_front_window(monkeypatch):
     seen = {}
 
-    def fake_call(p, text, recent, apps, timeout, active=""):
+    def fake_call(p, text, recent, apps, timeout, active="", *rest):
         seen["active"] = active
         return {"choices": [{"message": {"tool_calls": [{"function": {"name": "undo", "arguments": "{}"}}]}}]}
     monkeypatch.setattr(intent_ai, "_call", fake_call)
@@ -508,3 +508,94 @@ def test_memo_add_and_read(tmp_path, monkeypatch):
     assert "메모했어요" in a.said[-1]
     a.handle_segment(seg("클로드 메모 읽어줘"))
     assert "우유 사기" in a.said[-1]
+
+
+def test_youtube_app_window_comes_to_front_instead_of_search(monkeypatch):
+    import commands
+    import winctl
+    for s in ("유튜브 앱 창 위로 올려줘", "창 말고 유튜브 앱", "유튜브 앱? 열어 달라고. 지금 재생 중인 유튜브 말이야.",
+              "지금 재생 중인 유튜브 띄워줘", "유튜브 앞으로 가져와"):
+        it = commands.parse(s)
+        assert it.kind == "switch_window" and it.params["name"] == "유튜브", s
+    for s, q in (("유튜브에서 고양이 영상 틀어줘", "고양이"), ("유튜브에서 창문 청소 검색해줘", "창문 청소"),
+                 ("유튜브 아이유 노래 틀어줘", "아이유 노래")):
+        it = commands.parse(s)
+        assert it.kind == "youtube" and it.params["query"] == q, s
+    assert commands.parse("카톡 창 위로 올려줘").kind == "switch_window"
+    assert commands.parse("볼륨 올려줘").kind == "volume"
+    tab = winctl.Win(1, "고양이 - YouTube - Chrome", "chrome.exe")
+    app = winctl.Win(2, "YouTube", "chrome.exe")
+    monkeypatch.setattr(winctl, "windows", lambda: [tab, app])
+    a = make()
+    actions.performed.clear()
+    a.handle_segment(seg("클로드 유튜브 앱 창 위로 올려줘"))
+    assert ("win_focus", "YouTube") in actions.performed
+    assert not any(p[0] == "open_url" for p in actions.performed)
+    assert "유튜브" in a.said[-1]
+
+
+def test_name_only_does_not_launch_another_assistant():
+    import commands
+    assert commands.parse("클로드").kind == "wake_only"
+    a = make()
+    actions.performed.clear()
+    a.handle_segment(seg("클로드 클로드"))
+    assert not any(p[0] == "launch" for p in actions.performed)
+
+
+MIXED_LONG = [
+    "유희왕 유튜브 창 아래로 내려가 있는 거 이해 줘", "창 말고 유튜브 앱",
+    "유튜브 앱? 열어 달라고. 지금 재생 중인 유튜브 말이야.", "아니 유튜브 말고 크롬 창 닫으라고",
+    "유튜브에서 보던 거 그거 다시 앞으로 가져와 줘", "카톡 켜져 있는 거 좀 보여 줘",
+    "크롬에서 유튜브 틀어 놓은 거 소리 좀 줄여 봐", "디스코드 창이 뒤에 숨었는데 앞으로 꺼내 줘",
+    "아까 열었던 그 사이트 다시 띄워 줘", "메모장 말고 워드 켜 줘", "유튜브에서 아이유 노래 찾아서 틀어 줘",
+    "유튜브 뮤직 말고 그냥 유튜브로 노래 틀어 줘", "왜 자꾸 크롬을 여는 거야 유튜브 앱이라니까",
+]
+SHORT_SURE = ["볼륨 올려", "유튜브 꺼줘", "다음 곡", "롤 켜줘", "지금 몇 시야", "유튜브에서 아이유 밤편지 틀어줘",
+              "메모장 켜줘", "일시정지", "10초 뒤로", "크롬 닫아줘", "이거 꺼줘", "카톡 창 위로 올려줘", "클로드"]
+
+
+def test_mixed_long_sentences_go_to_ai_and_short_ones_stay_fast():
+    import commands
+    for s in MIXED_LONG:
+        assert not commands.is_sure(s, commands.parse(s)), s
+    for s in SHORT_SURE:
+        assert commands.is_sure(s, commands.parse(s)), s
+
+
+def test_ai_decides_with_recent_talk_and_open_windows(monkeypatch):
+    seen = {}
+
+    def fake_ask(text, settings, recent=None, apps=None, timeout=None, active="", windows=None, turns=None, hint=""):
+        seen.update(text=text, windows=windows, turns=turns, hint=hint)
+        return [("switch_window", {"name": "유튜브"})]
+    monkeypatch.setattr(intent_ai, "ready", lambda s: True)
+    monkeypatch.setattr(intent_ai, "ask", fake_ask)
+    tab = winctl.Win(1, "고양이 - YouTube - Chrome", "chrome.exe")
+    app = winctl.Win(2, "YouTube", "chrome.exe")
+    talk = winctl.Win(3, "카카오톡", "kakaotalk.exe")
+    monkeypatch.setattr(winctl, "windows", lambda: [talk, tab, app])
+    a = make()
+    a.handle_segment(seg("클로드 볼륨 올려"))
+    assert "text" not in seen      # 짧은 말은 AI 없이 바로
+    actions.performed.clear()
+    a.handle_segment(seg("창 말고 유튜브 앱"))
+    assert seen["text"] == "창 말고 유튜브 앱"
+    assert "유튜브 (chrome 웹앱 창)" in seen["windows"] and "kakaotalk" in seen["windows"]
+    assert any(who == "user" and "볼륨" in said for who, said in seen["turns"])
+    assert seen["hint"].startswith("switch_window")
+    assert ("win_focus", "YouTube") in actions.performed
+    assert not any(p[0] == "open_url" for p in actions.performed)
+
+
+def test_ai_too_slow_asks_back_with_rule_guess(monkeypatch):
+    monkeypatch.setattr(intent_ai, "ready", lambda s: True)
+    monkeypatch.setattr(intent_ai, "ask", lambda *a, **k: None)
+    app = winctl.Win(2, "YouTube", "chrome.exe")
+    monkeypatch.setattr(winctl, "windows", lambda: [app])
+    a = make()
+    a.handle_segment(seg("클로드 지금 재생 중인 유튜브 띄워줘"))
+    assert a.said[-1] == "유튜브 창을 앞으로 가져올까요?"
+    actions.performed.clear()
+    a.handle_segment(seg("응"))
+    assert ("win_focus", "YouTube") in actions.performed

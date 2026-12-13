@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import re
 import logging
 import queue
@@ -517,6 +518,7 @@ class Assistant:
 
     def _run_fast(self, intent: Intent, text: str) -> None:
         self.ui.show("thinking", user_text=text)
+        self._note_turn("user", text)
         if intent.kind == "end":
             self._say("네, 들어갈게요.")
             self._end_conversation()
@@ -543,8 +545,68 @@ class Assistant:
         self._learn_repeat(raw, text, intent)
         self._last_heard = {"text": raw, "audio": self._cur_audio, "kind": self._heard_kind(intent),
                             "at": time.time()}
-        self.run_intent(intent, text, follow_up)
+        self._dispatch(text, intent, follow_up)
         self._after_reply()
+
+    # ------------------------------------------------------------ 섞어서 판단
+    def _note_turn(self, who: str, said: str) -> None:
+        turns = getattr(self, "_turns", None)
+        if turns is None:
+            turns = self._turns = []
+        turns.append((who, said))
+        del turns[:-8]
+
+    def _dispatch(self, text: str, intent: Intent, follow_up: bool) -> None:
+        """짧고 딱 맞는 말은 규칙대로 바로, 나머지는 AI 가 앞 대화·열린 창을 보고 판단."""
+        import commands as _cmds
+        import intent_ai
+        self._note_turn("user", text)
+        sure = intent.kind == "chat" or _cmds.is_sure(text, intent)
+        if sure or not self.settings.get("intent_ai", True) or not self.brain.available \
+                or getattr(self, "_routing", False) or not intent_ai.ready(self.settings):
+            if not sure:
+                log.info("섞어서 판단: AI 를 못 써서 규칙대로 (%s)", intent.kind)
+            self.run_intent(intent, text, follow_up)
+            return
+        log.info("섞어서 판단: AI 에게 맡김 %r (규칙 추측 %s %s)", text, intent.kind, intent.params)
+        self._ai_first(text, follow_up, intent)
+
+    def _ai_first(self, text: str, follow_up: bool, rule: Intent) -> None:
+        import intent_ai
+        import winctl
+        try:
+            recent = history.items()[-3:] if history.enabled(self.settings) else []
+        except Exception:  # noqa: BLE001
+            recent = []
+        apps = [a.get("name", "") for a in self.settings.get("apps", []) if a.get("name")]
+        try:
+            fg = winctl.describe(winctl.foreground())
+            wins = winctl.describe_all()
+        except Exception:  # noqa: BLE001
+            fg, wins = "", []
+        hint = f"{rule.kind} {json.dumps(rule.params, ensure_ascii=False)}" if rule.kind != "chat" else ""
+        self._routing = True
+        try:
+            calls = intent_ai.ask(text, self.settings, recent, apps, active=fg or "", windows=wins,
+                                  turns=list(getattr(self, "_turns", []))[:-1], hint=hint)
+            if calls is None:
+                q = intent_ai.ask_back(rule.kind, rule.params)
+                if q:
+                    self.pending = {"type": "rule_confirm", "kind": rule.kind, "params": dict(rule.params), "text": text}
+                    self._say(q)
+                else:
+                    self.pending = {"type": "clarify", "orig": text, "question": "무엇을 할지 잘 못 알아들었어요"}
+                    self._say("잘 못 알아들었어요. 한 번만 다시 말씀해 주세요.")
+                return
+            steps = intent_ai.to_intents(calls, text)
+            if steps is None:
+                self._chat(text, follow_up)
+            elif not steps:
+                self.run_intent(rule, text, follow_up)
+            else:
+                self._run_ai_steps(steps, text, follow_up)
+        finally:
+            self._routing = False
 
     # ------------------------------------------------------------ 목소리 맞춤 학습
     def _heard_kind(self, intent: Intent) -> str:
@@ -719,6 +781,21 @@ class Assistant:
 
     REPEATABLE = {"volume", "yt_key", "yt_speed", "hotkey", "brightness", "window"}
 
+    def _youtube_front(self) -> bool:
+        """떠 있는 유튜브 창(앱 먼저)을 맨 앞으로. 없으면 설치된 유튜브 앱을 켬. 둘 다 못 하면 False."""
+        import winctl
+        w = winctl.youtube_window()
+        if w:
+            winctl.focus(w)
+            self._say("유튜브 앞으로 가져왔어요.")
+            return True
+        found = actions.find_app("YouTube", []) or actions.find_app("유튜브", [])
+        if found and "music" not in str(found[0]).lower() and "뮤직" not in str(found[0]):
+            if actions.launch(found[1]) is not False:
+                self._say("유튜브 앱 켰어요.")
+                return True
+        return False
+
     def run_intent(self, intent: Intent, text: str, follow_up: bool) -> None:
         k, p = intent.kind, intent.params
         if k in self.REPEATABLE or (k == "media" and p.get("cmd") in ("next", "prev")):
@@ -727,6 +804,11 @@ class Assistant:
         name = self.settings.get("user_name", "")
 
         if k == "empty":
+            return
+        if k == "wake_only":
+            self._say("네, 말씀하세요.")
+            return
+        if k == "youtube" and not p.get("query") and self._youtube_front():
             return
         if k == "youtube":
             q = p.get("query")
@@ -809,7 +891,12 @@ class Assistant:
         elif k == "open_app":
             found = actions.find_app(p["name"], apps)
             url = None if found else actions.site_url(p["name"])
-            if found:
+            if found and "설정" not in str(found[0]) and "settings" not in str(found[1]).lower() and (
+                    "claudevoice" in str(found[1]).lower().replace(" ", "")
+                    or re.search(r"클로드\s*(음성\s*)?비서", str(found[0]))):
+                # 비서 자신을 또 켜지 않음 (설정 창은 따로 '설정 열어 줘')
+                self._say("저는 이미 켜져 있어요. 말씀하세요.")
+            elif found:
                 ok = actions.launch(found[1])
                 if ok is not False:
                     self._remember("open_app", text, p["name"], str(found[1]))
@@ -1025,10 +1112,14 @@ class Assistant:
         steps = intent_ai.to_intents(calls, text)
         if not steps:
             return False
+        self._run_ai_steps(steps, text, follow_up)
+        return True
+
+    def _run_ai_steps(self, steps: list, text: str, follow_up: bool) -> None:
         if steps[0][0] == "clarify":
             self.pending = {"type": "clarify", "orig": text, "question": steps[0][1]["question"]}
             self._say(steps[0][1]["question"])
-            return True
+            return
         for i, (kind, params) in enumerate(steps):
             if i:
                 time.sleep(1.2 if steps[i - 1][0] in ("open_app", "open_site", "switch_window") else 0.3)
@@ -1040,7 +1131,6 @@ class Assistant:
                 self.run_intent(Intent(kind, params), text, follow_up)
             if self.pending:   # 확인을 기다리는 단계가 생기면 거기서 멈춤
                 break
-        return True
 
     def _find_file(self, p: dict) -> None:
         import winctl
@@ -1120,6 +1210,10 @@ class Assistant:
                                                                          name_ + " 켜줘", False), "close")
             self._remember("close_app", text, p["name"])
             self._say(f"{p['name']} 닫았어요.")
+        elif k == "switch_window" and p["name"].replace(" ", "").lower() in ("유튜브", "유투브", "youtube"):
+            if not self._youtube_front():
+                actions.youtube(None)
+                self._say("유튜브 열었어요.")
         elif k == "switch_window":
             wins, _ = winctl.find(p["name"], apps)
             if wins:
@@ -1448,6 +1542,14 @@ class Assistant:
             else:
                 self._say("그대로 둘게요.")
             return True
+        if typ == "rule_confirm":
+            if is_yes(text):
+                self.run_intent(Intent(pd["kind"], pd["params"]), pd["text"], True)
+                return True
+            if is_no(text):
+                self._say("알겠어요. 다시 말씀해 주세요.")
+                return True
+            return False
         if typ == "clarify":
             ans = text.strip()
             if is_no(ans) or _has_word(normalize(ans), "됐어", "취소", "그만"):
@@ -2313,6 +2415,7 @@ class Assistant:
         if not text or time.time() < self.speaker.hush_until:
             return   # 방금 말로 멈췄으면 같은 대답의 남은 말은 하지 않음
         self.ui.show(keep_ui or "speaking", reply=display or text)
+        self._note_turn("me", text)
         if len(text) > 8:
             self._last_reply = text
         self.speaker.say(text)
