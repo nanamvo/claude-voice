@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.54",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.54.zip",
-  "notes": "섞어서 판단: 짧고 딱 맞는 명령은 바로, 나머지는 AI가 최근 대화와 열린 창 목록을 보고 판단(2.5초 넘으면 되묻기). 유튜브 앱 창을 앞으로 가져오기. '클로드'만 부르면 호출만. 유튜브 노래 검색어 정리.",
-  "sha256": "5aae7ba8e5e21967c7d67a32b82b1e3098b244cb0778b4787353e4096460acf2",
-  "size": 800222,
-  "sig": "EAJ3SPYaKo8lJ9Ws4WtSqVcz2oPhQBK8zPlO6jNGzvUcA7SimpQ04YMkfWIQlx5IIelaJTFXhljYQjZux1fYCA=="
+  "version": "2026.12.13.55",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.55.zip",
+  "notes": "판단·대답 AI를 Claude(Pro) 먼저로, Gemini는 예비. Claude를 미리 켜 둬서 켜는 시간을 뺌. 계속 느리면 알아서 Gemini 먼저. 구글 캘린더 일정·읽지 않은 메일 제목·'비서 공용 메모'를 읽기만 해서 대답에 씀(30분마다). 속도 재기 도구(claude_bench.py).",
+  "sha256": "cb5c0ada35f51aee4a5a9cd8f334e1ddd2a3f79257c2f5bcf832f923f163a1b6",
+  "size": 809599,
+  "sig": "L4zUGkUaufeQbx2B9UxXLnpfUC3/IdSGomwt/wZmLxeKeJ3lZOcP66Lt28Jig4Q4MnL07hzzPv5yhybKlpoaBQ=="
 }
