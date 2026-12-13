@@ -36,6 +36,7 @@ STT = [
 ]
 CONSOLE_URL = "https://platform.claude.com/"
 GEMINI_KEY_URL = "https://aistudio.google.com/apikey"
+DEEPGRAM_KEY_URL = "https://console.deepgram.com/"
 ORDERS = [
     (["gemini", "claude_pro", "claude_api", "gpt", "grok"], "Gemini 먼저, 막히면 Claude Pro (가장 빠름, 추천)"),
     (["claude_pro", "gemini", "claude_api", "gpt", "grok"], "Claude Pro 먼저, 막히면 Gemini (Claude 우선, 몇 초 느림)"),
@@ -84,6 +85,7 @@ class SettingsWindow:
         self._tab_basic(nb)
         self._tab_ai(nb)
         self._tab_voice(nb)
+        self._tab_stt(nb)
         self._tab_apps(nb)
         self._tab_learned(nb)
 
@@ -401,7 +403,75 @@ class SettingsWindow:
                 from tts import Speaker
                 Speaker(voice, self.s.get("tts_rate", "+10%"), float(self.v_vol.get())).say(f"네, {name}님. 이 목소리로 대답할게요." if name else "네. 이 목소리로 대답할게요.")
             except Exception as e:  # noqa: BLE001
-                self.root.after(0, lambda: messagebox.showerror("목소리", f"재생하지 못했어요.\n{e}"))
+                self.root.after(0, lambda err=str(e): messagebox.showerror("목소리", f"재생하지 못했어요.\n{err}"))
+        threading.Thread(target=run, daemon=True).start()
+
+    # ---------- 받아쓰기 정확도 ----------
+    def _tab_stt(self, nb):
+        import fallback_ai as fb
+        t = ttk.Frame(nb)
+        nb.add(t, text="받아쓰기")
+
+        r = self._row(t, "Deepgram 받아쓰기 (인터넷, 더 정확)",
+                      "Deepgram 에 가입해서 만든 키를 붙여 넣으면, 말을 Deepgram 으로 받아써요. 설치된 앱·게임 이름과 "
+                      "고쳐 말해서 배운 말을 같이 알려 줘서 이름을 더 잘 알아들어요. 인터넷이 끊기거나, 키가 틀리거나, "
+                      "크레딧이 떨어지면 '목소리·마이크' 탭의 PC 받아쓰기로 알아서 바꿔요.")
+        self.v_dg = tk.BooleanVar(value=bool(self.s.get("deepgram", True)))
+        ttk.Checkbutton(r, text="키가 있으면 Deepgram 으로 받아쓰기", variable=self.v_dg).pack(anchor="w")
+        row = ttk.Frame(r)
+        row.pack(fill="x", pady=(4, 0))
+        self._dg_old = fb.api_key("DEEPGRAM_API_KEY")
+        self.e_dg = self._entry(row, self._dg_old, show="•", width=34)
+        self.e_dg.pack(side="left")
+        self._btn(row, "보기", lambda: self.e_dg.configure(show="" if self.e_dg.cget("show") else "•")).pack(side="left", padx=6)
+        self._btn(row, "키 만들러 가기", lambda: webbrowser.open(DEEPGRAM_KEY_URL)).pack(side="left")
+        row2 = ttk.Frame(r)
+        row2.pack(fill="x", pady=(6, 0))
+        self._btn(row2, "연결 확인", self._test_deepgram).pack(side="left")
+        self.l_dg = ttk.Label(row2, text="", style="Sub.TLabel", wraplength=420, justify="left")
+        self.l_dg.pack(side="left", padx=8)
+
+        r = self._row(t, "목소리 맞춤 학습 (이 PC 안에만 저장)",
+                      "잘못 알아들었을 때 '아니, 유희왕 마스터 듀얼'처럼 고쳐 말하면, 틀린 말과 맞는 말을 기억했다가 "
+                      "다음부터 알아서 고쳐요. 녹음 모으기를 켜면 잘못 알아들은 녹음과 맞는 문장을 모아 두었다가, "
+                      "나중에 받아쓰기를 목소리에 맞게 학습시키는 데 써요. 인터넷으로 보내지 않아요.")
+        self.v_vlearn = tk.BooleanVar(value=bool(self.s.get("voice_learn", True)))
+        ttk.Checkbutton(r, text="고쳐 말한 말 기억하기", variable=self.v_vlearn).pack(anchor="w")
+        self.v_vsamples = tk.BooleanVar(value=self.s.get("voice_samples") is True)
+        ttk.Checkbutton(r, text="잘못 알아들은 녹음을 이 PC 안에 모으기", variable=self.v_vsamples).pack(anchor="w")
+        self.l_vl = ttk.Label(r, text="", style="Sub.TLabel")
+        self.l_vl.pack(anchor="w", pady=(4, 0))
+        self._btn(r, "고친 말·녹음 모두 지우기", self._forget_voice).pack(anchor="w", pady=(4, 0))
+        self._voice_stats()
+
+    def _voice_stats(self):
+        try:
+            import voice_learn
+            n, sec = voice_learn.sample_stats()
+            pairs = len(voice_learn.load())
+            self.l_vl.configure(text=f"기억한 고친 말 {pairs}개 · 모은 녹음 {n}개 ({int(sec // 60)}분 {int(sec % 60)}초)")
+        except Exception:  # noqa: BLE001
+            self.l_vl.configure(text="")
+
+    def _forget_voice(self):
+        if not messagebox.askyesno("목소리 맞춤 학습", "기억한 고친 말과 모은 녹음을 모두 지울까요? 되돌릴 수 없어요."):
+            return
+        import voice_learn
+        voice_learn.forget_all()
+        voice_learn.delete_samples()
+        self._voice_stats()
+
+    def _test_deepgram(self):
+        import stt_deepgram
+        key = self.e_dg.get().strip()
+        if not key:
+            self.l_dg.configure(text="키를 먼저 붙여 넣어 주세요.")
+            return
+        self.l_dg.configure(text="확인하는 중…")
+
+        def run():
+            ok, msg = stt_deepgram.check(key)
+            self.root.after(0, lambda: self.l_dg.configure(text=msg))
         threading.Thread(target=run, daemon=True).start()
 
     # ---------- 앱·게임 ----------
@@ -557,6 +627,19 @@ class SettingsWindow:
                 fb.save_env_key("GEMINI_API_KEY", gem)
             except Exception as e:  # noqa: BLE001
                 messagebox.showerror("Gemini 키", f"키를 저장하지 못했어요.\n{e}")
+        dg = self.e_dg.get().strip()
+        if dg != self._dg_old:
+            try:
+                import fallback_ai as fb
+                fb.save_env_key("DEEPGRAM_API_KEY", dg)
+            except Exception as e:  # noqa: BLE001
+                messagebox.showerror("Deepgram 키", f"키를 저장하지 못했어요.\n{e}")
+        s["deepgram"] = bool(self.v_dg.get())
+        s["voice_learn"] = bool(self.v_vlearn.get())
+        if self.v_vsamples.get():
+            s["voice_samples"] = True
+        elif s.get("voice_samples") is True:
+            s["voice_samples"] = False
         s["tts_volume"] = round(float(self.v_vol.get()), 2)
         s["end_silence_sec"] = round(float(self.v_endsil.get()), 2)
         s["show_overlay"] = bool(self.v_overlay.get())

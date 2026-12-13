@@ -17,6 +17,7 @@ import kakao
 import learned as learned_store
 import recipes
 import stt_bench
+import voice_learn
 from audio import Listener, Segment
 from brain import Brain
 from commands import Intent, parse
@@ -24,6 +25,7 @@ from config import data_dir, load_settings, models_dir, save_settings
 from korean_time import parse_reminder, say_duration, say_time
 from reminders import Reminders
 from stt import WhisperSTT
+from stt_deepgram import DeepgramSTT
 from commands import _has as _has_word  # noqa: E402
 from text_utils import find_wake, has_end_phrase, is_no, is_yes, normalize, similarity, strip_ai_tags
 from tts import Speaker
@@ -53,6 +55,27 @@ class NullUI:
     def close_images(self) -> None: ...
 
 
+CORRECTABLE_PENDING = ("app_confirm", "steam_store", "game_choose", "youtube_ask", "reminder_ask",
+                       "propose_learn")
+
+
+def _deepgram_key() -> str:
+    try:
+        import fallback_ai
+        return fallback_ai.api_key("DEEPGRAM_API_KEY")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _euro(word: str) -> str:
+    """'일시정지' -> '로', '말귀' -> '로', '유튜브 검색' -> '으로' (받침 있으면 '으로', ㄹ받침은 '로')."""
+    ch = (word or " ").strip()[-1:] or " "
+    if "가" <= ch <= "힣":
+        jong = (ord(ch) - 0xAC00) % 28
+        return "로" if jong in (0, 8) else "으로"
+    return "로"
+
+
 class Assistant:
     def __init__(self, ui=None, settings: dict | None = None, start_audio: bool = True):
         self.settings = settings or load_settings()
@@ -67,6 +90,16 @@ class Assistant:
         self.brain = Brain(self.settings, BUILTIN_DESC)
         self.stt = WhisperSTT(self.settings.get("whisper_model", "small")) \
             if self.settings.get("stt_engine", "whisper") == "whisper" else None
+        self.cloud: DeepgramSTT | None = None   # Deepgram (키가 있고 켜져 있을 때만 씀, 안 되면 위의 Whisper)
+        if self.settings.get("deepgram", True) and self.settings.get("stt_engine", "whisper") != "vosk":
+            self.cloud = DeepgramSTT(_deepgram_key, self._stt_terms,
+                                     timeout=float(self.settings.get("deepgram_timeout_sec", 3.0)),
+                                     on_switch=self._cloud_switched)
+        self._terms: tuple[float, list[str]] = (0.0, [])
+        self._notice: str | None = None        # 다음 대답 뒤에 한 번 알려 줄 말
+        self._cur_audio: bytes | None = None   # 지금 처리 중인 말의 녹음 (목소리 맞춤 학습용)
+        self._last_heard: dict | None = None   # 방금 알아들은 말 (고쳐 말하기 대비)
+        self._held_sample: tuple[bytes, str] | None = None
         self.reminders = Reminders(self._on_reminder)
         self.awake_until = 0.0
         self.pending: dict | None = None
@@ -201,6 +234,14 @@ class Assistant:
                 self._say("처리하다가 오류가 났어요.")
 
     def _transcribe(self, seg: Segment) -> str:
+        if self.cloud and self.cloud.usable():
+            t = time.time()
+            text = self.cloud.transcribe(seg.audio)
+            if text:
+                if self._timing is not None:
+                    self._timing["stt_ms"] = int((time.time() - t) * 1000)
+                    self._timing["stt"] = "deepgram"
+                return text
         if self.stt:
             t = time.time()
             text = self.stt.transcribe(seg.audio)
@@ -255,6 +296,7 @@ class Assistant:
             if fast:
                 self._start_timing(seg, "빠른 명령")
                 log.info("호출+빠른 명령: vosk=%r -> %s", seg.text, fast.kind)
+                self._cur_audio = None
                 self._run_fast(fast, w[0])
                 return
             self._start_timing(seg, "호출+받아쓰기")
@@ -276,6 +318,7 @@ class Assistant:
                     self._say(self.settings.get("wake_reply", "네"), keep_ui="listening")
                 self._extend()
                 return
+            self._cur_audio = seg.audio
             self.handle_text(command, follow_up=False)
         else:
             self._extend()
@@ -284,6 +327,7 @@ class Assistant:
             if fast:
                 self._start_timing(seg, "빠른 명령")
                 log.info("이어듣기 빠른 명령: %r -> %s", seg.text, fast.kind)
+                self._cur_audio = None
                 self._run_fast(fast, seg.text)
                 return
             self.ui.show("thinking")
@@ -296,6 +340,7 @@ class Assistant:
             if not normalize(text):
                 self._timing = None
                 return
+            self._cur_audio = seg.audio
             self.handle_text(text, follow_up=True)
 
     def _run_fast(self, intent: Intent, text: str) -> None:
@@ -315,12 +360,117 @@ class Assistant:
             self._say("네, 들어갈게요.")
             self._end_conversation()
             return
+        if self._fix_last(text, follow_up):
+            self._after_reply()
+            return
         if self.pending and self._handle_pending(text):
             self._after_reply()
             return
+        raw = text
         text, intent = self._corrected(text)
+        self._learn_repeat(raw, text, intent)
+        self._last_heard = {"text": raw, "audio": self._cur_audio, "kind": self._heard_kind(intent),
+                            "at": time.time()}
         self.run_intent(intent, text, follow_up)
         self._after_reply()
+
+    # ------------------------------------------------------------ 목소리 맞춤 학습
+    def _heard_kind(self, intent: Intent) -> str:
+        if intent.kind == "open_app" and not actions.find_app(intent.params.get("name", ""),
+                                                               self.settings.get("apps", [])) \
+                and not actions.site_url(intent.params.get("name", "")):
+            return "open_app_missing"
+        return intent.kind
+
+    def _fix_last(self, text: str, follow_up: bool) -> bool:
+        """'아니, 유희왕 마스터 듀얼' 처럼 고쳐 말하면 방금 말을 고쳐서 실행하고, 틀린 말->맞는 말을 기억."""
+        if not self.settings.get("voice_learn", True):
+            return False
+        lh = self._last_heard
+        if not lh or time.time() - lh["at"] > 90:
+            return False
+        if self.pending and self.pending.get("type") not in CORRECTABLE_PENDING:
+            return False
+        fix = voice_learn.correction_of(text)
+        if not fix:
+            return False
+        self.pending = None
+        self._last_heard = None
+        merged, pair = voice_learn.merge(lh["text"], fix)
+        new = voice_learn.remember_pair(pair) if pair else False
+        log.info("고쳐 말함: %r + %r -> %r (배움 %r)", lh["text"], fix, merged, pair)
+        if pair:
+            self._keep_sample(lh.get("audio"), merged)
+        text2, intent = self._corrected(merged)
+        self._last_heard = {"text": merged, "audio": None, "kind": self._heard_kind(intent), "at": time.time()}
+        self.run_intent(intent, text2, follow_up)
+        if new and not self.pending:
+            self._say(f"다음부터 '{pair[1]}'{_euro(pair[1])} 알아들을게요.")
+        self._ask_samples()
+        return True
+
+    def _learn_repeat(self, raw: str, text: str, intent: Intent) -> None:
+        """못 알아들은 뒤 바로 다시 말해서 명령이 됐으면 조용히 배움."""
+        lh = self._last_heard
+        if not lh or not self.settings.get("voice_learn", True) or time.time() - lh["at"] > 20:
+            return
+        if lh["kind"] not in ("chat", "reminder_ask", "open_app_missing"):
+            return
+        if intent.kind in ("chat", "reminder_ask", "empty") or self._heard_kind(intent) == "open_app_missing":
+            return
+        s = similarity(normalize(lh["text"]), normalize(text))
+        if not 0.5 <= s < 0.97:
+            return
+        pair = voice_learn.learn(lh["text"], text)
+        if pair:
+            log.info("다시 말한 것에서 배움: %r -> %r", *pair)
+            self._keep_sample(lh.get("audio"), text)
+
+    def _keep_sample(self, audio: bytes | None, right: str) -> None:
+        if not audio:
+            return
+        ok = self.settings.get("voice_samples")
+        if ok is True:
+            try:
+                voice_learn.save_sample(audio, right)
+            except Exception:  # noqa: BLE001
+                log.exception("녹음 저장 실패")
+        elif ok is None and not self.settings.get("_asked_voice_samples"):
+            self._held_sample = (audio, right)
+
+    def _ask_samples(self) -> None:
+        if not self._held_sample or self.pending:
+            return
+        self.settings["_asked_voice_samples"] = True
+        try:
+            save_settings(self.settings)
+        except Exception:  # noqa: BLE001
+            log.exception("설정 저장 실패")
+        self.pending = {"type": "voice_samples_ok"}
+        self._say("고쳐 주신 말은 기억해 둘게요. 잘못 알아들은 녹음도 이 PC 안에만 모아 두면, 나중에 지훈님 "
+                  "목소리에 맞게 받아쓰기를 학습시킬 수 있어요. 모아 둘까요?".replace("지훈님", self._user()))
+
+    def _user(self) -> str:
+        n = (self.settings.get("user_name") or "").strip()
+        return f"{n}님" if n else "사용자님"
+
+    def _stt_terms(self) -> list[str]:
+        """Deepgram 에 미리 알려 줄 낱말: 고쳐서 배운 말 > 설치된 앱·게임 > 명령어."""
+        at, terms = self._terms
+        if time.time() - at < 60 and terms:
+            return terms
+        words = ["클로드"]
+        try:
+            words += voice_learn.hint_words(10)
+        except Exception:  # noqa: BLE001
+            pass
+        words += self._vocab()[:25] + list(correct.COMMAND_WORDS)
+        self._terms = (time.time(), words)
+        return words
+
+    def _cloud_switched(self, reason: str) -> None:
+        self._notice = {"key": "Deepgram 키가 맞지 않아서 PC 받아쓰기로 들을게요. 설정에서 키를 확인해 주세요.",
+                        "credit": "Deepgram 크레딧이 다 돼서 당분간 PC 받아쓰기로 들을게요."}.get(reason)
 
     def _vocab(self) -> list[str]:
         names = [a.get("name", "") for a in self.settings.get("apps", []) if isinstance(a, dict)]
@@ -337,6 +487,12 @@ class Assistant:
     def _corrected(self, text: str) -> tuple[str, Intent]:
         """받아쓴 말을 먼저 바로잡고 명령을 고름 (문맥 보정)."""
         learned = learned_store.load()
+        if self.settings.get("voice_learn", True):
+            fixed = voice_learn.apply(text)
+            if fixed != text:
+                log.info("배운 말로 고침: %r -> %r", text, fixed)
+                text = fixed
+                self.ui.show("thinking", user_text=text)
         if not self.settings.get("stt_correct", True):
             return text, parse(text, learned)
         names = self._vocab()
@@ -361,6 +517,9 @@ class Assistant:
         return text, intent
 
     def _after_reply(self) -> None:
+        if self._notice and not self.pending:
+            msg, self._notice = self._notice, None
+            self._say(msg)
         if self.awake or self.pending:
             self._extend()
             self.ui.show("listening")
@@ -625,6 +784,22 @@ class Assistant:
         pd = self.pending
         self.pending = None
         typ = pd["type"]
+        if typ == "voice_samples_ok":
+            held, self._held_sample = self._held_sample, None
+            if is_yes(text) or is_no(text):
+                self.settings["voice_samples"] = bool(is_yes(text))
+                try:
+                    save_settings(self.settings)
+                except Exception:  # noqa: BLE001
+                    log.exception("설정 저장 실패")
+                if is_yes(text):
+                    if held:
+                        voice_learn.save_sample(*held)
+                    self._say("네, 이 PC 안에만 모아 둘게요. 설정에서 언제든 끄고 지울 수 있어요.")
+                else:
+                    self._say("알겠어요. 녹음은 모으지 않고, 고친 말만 기억할게요.")
+                return True
+            return False
         if typ == "power":
             if is_yes(text):
                 actions.power(pd["cmd"])

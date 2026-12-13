@@ -65,7 +65,13 @@ class WhisperSTT:
             self._prompt_at = time.time()
             try:
                 import app_finder
-                self._prompt = build_prompt(app_finder.vocab())
+                names = []
+                try:
+                    import voice_learn
+                    names = voice_learn.hint_words(8)  # 지훈님이 고쳐 말해서 배운 말을 먼저
+                except Exception:  # noqa: BLE001
+                    pass
+                self._prompt = build_prompt(names + list(app_finder.vocab()))
             except Exception:  # noqa: BLE001
                 log.exception("받아쓰기 힌트 만들기 실패")
                 self._prompt = HINT

@@ -153,5 +153,9 @@
   "image_seconds": 15,
   "stt_correct": true,
   "stt_ai_correct": true,
-  "stt_ai_correct_sec": 2.5
+  "stt_ai_correct_sec": 2.5,
+  "deepgram": true,
+  "deepgram_timeout_sec": 3.0,
+  "voice_learn": true,
+  "voice_samples": null
 }
