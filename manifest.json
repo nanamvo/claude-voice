@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.53",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.53.zip",
-  "notes": "퍼센트·할인 계산 바로 대답(오늘 마지막 업데이트)",
-  "sha256": "92246706f6790570e4350a76932f54092cecb96f0d8dbad11f540813f2af0134",
-  "size": 796156,
-  "sig": "9tS7t+3a8AmcdmzfNG3v6yIT6Xxo3Az9OoO28vR9SHV24tqHq1UOpAQJT2ImDVHbSUJXDdsLVLE/MVY/sTb/Bw=="
+  "version": "2026.12.13.54",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.54.zip",
+  "notes": "섞어서 판단: 짧고 딱 맞는 명령은 바로, 나머지는 AI가 최근 대화와 열린 창 목록을 보고 판단(2.5초 넘으면 되묻기). 유튜브 앱 창을 앞으로 가져오기. '클로드'만 부르면 호출만. 유튜브 노래 검색어 정리.",
+  "sha256": "5aae7ba8e5e21967c7d67a32b82b1e3098b244cb0778b4787353e4096460acf2",
+  "size": 800222,
+  "sig": "EAJ3SPYaKo8lJ9Ws4WtSqVcz2oPhQBK8zPlO6jNGzvUcA7SimpQ04YMkfWIQlx5IIelaJTFXhljYQjZux1fYCA=="
 }
