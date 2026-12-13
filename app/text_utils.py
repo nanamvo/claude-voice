@@ -141,3 +141,33 @@ def is_yes(text: str) -> bool:
         if first.endswith(suffix) and first[:-1] in YES_FIRST:
             first = first[:-1]
     return first in YES_FIRST or any(p in n for p in YES_PHRASES)
+
+
+# ---------------------------------------------------------------- AI 내부 표시 떼기
+# AI 가 대답 앞에 붙이는 @none/@end/@ignore/@learn 표시. 앞뒤에 따옴표·별표·괄호가 붙거나
+# 문장 중간에 들어가도 절대 소리 내 읽지 않게 합니다 ("골뱅이 이그노어" 방지).
+AI_TAGS = ("none", "end", "ignore", "propose_learn", "learn")
+_TAG_CORE = r"[@＠]\s*(?:action\s*[:=]\s*)?(" + "|".join(AI_TAGS) + r")(?![a-z])"
+_WRAP = r"[\s*_`\"'“”‘’「」『』()\[\]{}<>#~:.\-]*"
+AI_TAG_ANY = re.compile(r"[*_`\"'“”‘’「『(\[]*" + _TAG_CORE + r"[*_`\"'”’」』)\]]*", re.I)
+AI_TAG_LEAD = re.compile(r"^" + _WRAP + _TAG_CORE + _WRAP, re.I)
+_LEAD_JUNK = re.compile(r"^" + _WRAP)
+
+
+def find_ai_tags(text: str) -> list[str]:
+    return [m.group(1).lower() for m in AI_TAG_ANY.finditer(text or "")]
+
+
+def strip_ai_tags(text: str) -> str:
+    """'@ignore', '**@none**', '"@end" 안녕히' -> 표시를 뺀 글. 남는 게 없으면 ''."""
+    t = AI_TAG_ANY.sub(" ", text or "")
+    t = re.sub(r"[ \t]{2,}", " ", t).strip()
+    # 표시만 있고 남은 게 꾸밈 글자뿐이면 말할 게 없음
+    if not re.search(r"[0-9A-Za-z가-힣ㄱ-ㅎㅏ-ㅣ]", t):
+        return ""
+    return t
+
+
+def lead_junk_len(text: str) -> int:
+    m = _LEAD_JUNK.match(text or "")
+    return m.end() if m else 0

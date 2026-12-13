@@ -21,7 +21,7 @@ from korean_time import parse_reminder, say_duration, say_time
 from reminders import Reminders
 from stt import WhisperSTT
 from commands import _has as _has_word  # noqa: E402
-from text_utils import find_wake, has_end_phrase, is_no, is_yes, normalize, similarity
+from text_utils import find_wake, has_end_phrase, is_no, is_yes, normalize, similarity, strip_ai_tags
 from tts import Speaker
 
 log = logging.getLogger("assistant")
@@ -380,6 +380,7 @@ class Assistant:
             if found:
                 actions.launch(found[1])
                 self._say(f"{p['name']} 켤게요.")
+                self._quiet_if_game(found[1])
             elif url:
                 actions.open_url(url)
                 self._say(f"{p['name']} 열었어요.")
@@ -461,13 +462,23 @@ class Assistant:
         if app.get("target"):
             actions.launch(app["target"])
             self._say(f"{app['name']} 켤게요.")
+            self._quiet_if_game(app["target"])
             return
         found = actions.find_app(app["name"], self.settings.get("apps", []))
         if found:
             actions.launch(found[1])
             self._say(f"{app['name']} 켤게요.")
+            self._quiet_if_game(found[1])
         else:
             self._find_and_launch(app["name"])
+
+    def _quiet_if_game(self, target) -> None:
+        """게임을 켰으면 이어듣기를 바로 닫음. 게임 소리·혼잣말을 AI 에 보내지 않아서
+        쓸데없는 AI 호출과 지연이 없고, 다음 명령은 다시 '클로드'로 부르면 됩니다."""
+        if app_finder.is_game_target(str(target or "")):
+            self.pending = None
+            self.awake_until = 0
+            self.ui.hide()
 
     def _find_and_launch(self, spoken: str) -> None:
         """설정에 없는 프로그램: 이 PC 에서 스스로 찾고, 애매하면 물어보고, 맞추면 기억함."""
@@ -478,10 +489,11 @@ class Assistant:
             actions.launch(e.target)
             if found.how != "remembered":
                 app_finder.remember(spoken, e)
-            self._say(f"{e.name} 켤게요.")
+            self._say(f"{app_finder.say_name(e)} 켤게요.")
+            self._quiet_if_game(e.target)
         elif e:
             self.pending = {"type": "app_confirm", "spoken": spoken, "entry": e.to_dict(), "asked": 0}
-            self._say(f"{e.name} 말씀이세요?")
+            self._say(f"{app_finder.say_name(e)} 말씀이세요?")
         else:
             self.pending = {"type": "steam_store", "query": spoken}
             self._say(f"이 컴퓨터에서 {spoken}은 못 찾았어요. 스팀 상점에서 찾아볼까요?")
@@ -522,7 +534,8 @@ class Assistant:
             if is_yes(text):
                 actions.launch(e.target)
                 app_finder.remember(pd["spoken"], e)
-                self._say(f"{e.name} 켤게요. 다음부터는 바로 켤게요.")
+                self._say(f"{app_finder.say_name(e)} 켤게요. 다음부터는 바로 켤게요.")
+                self._quiet_if_game(e.target)
                 return True
             if is_no(text) or pd["asked"] >= 1:
                 self._say("알겠어요. 프로그램 이름을 조금 다르게 다시 말씀해 주세요.")
@@ -746,6 +759,7 @@ class Assistant:
         return time.time() - max(last, self._last_activity) > quiet_sec
 
     def _say(self, text: str, keep_ui: str | None = None, display: str | None = None) -> None:
+        text = strip_ai_tags(text or "")
         if not text:
             return
         self.ui.show(keep_ui or "speaking", reply=display or text)

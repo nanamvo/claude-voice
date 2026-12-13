@@ -11,6 +11,7 @@ import threading
 from datetime import datetime
 
 import fallback_ai as fb
+from text_utils import AI_TAG_LEAD, find_ai_tags, lead_junk_len, strip_ai_tags
 
 log = logging.getLogger("brain")
 
@@ -76,7 +77,7 @@ STREAM_RULES = """
 - @learn 은 컴퓨터에서 무언가를 해 달라는 부탁인데 위 목록으로 안 되고, 웹 주소 열기·프로그램 켜기·단축키·글자 입력·미디어/볼륨 조작을 조합하면 될 것 같을 때만 쓰고, "이걸 새 명령으로 배워 둘까요?"라고 묻는다. 파일 삭제·결제·메시지 보내기처럼 위험한 일은 @learn 하지 말고 직접 해 달라고 안내한다.
 - 첫 문장은 짧게 써서 바로 읽기 시작할 수 있게 한다. 검색이 필요하면 검색부터 하고 대답한다."""
 
-TAG_RE = re.compile(r"^\s*@(none|end|ignore|learn)\b\s*", re.I)
+TAG_RE = AI_TAG_LEAD  # 예전 이름 (다른 곳에서 쓸 수 있음)
 SENT_END = re.compile(r"(.+?[.!?。…~])(\s+|$)", re.S)
 
 
@@ -101,25 +102,61 @@ def split_sentences(buf: str, final: bool = False) -> tuple[list[str], str]:
 
 
 def _tagged_sentences(pieces, state: dict):
-    """글자 조각 -> 문장. 맨 앞 '@none/@end/@ignore/@learn' 표시는 떼어서 state["action"] 에 넣음."""
-    buf, tag_done = "", False
+    """글자 조각 -> 문장. 맨 앞 '@none/@end/@ignore/@learn' 표시는 떼어서 state["action"] 에 넣음.
+
+    AI 가 표시 앞에 빈 줄·따옴표·별표를 붙이거나, 조각이 '@' 과 'ignore' 로 나뉘어 오거나,
+    문장 중간·끝에 표시를 넣어도 표시는 절대 소리 내 읽지 않습니다.
+    """
+    buf, tag_done, said = "", False, False
+
+    def take(sent: str):
+        nonlocal said
+        tags = find_ai_tags(sent)
+        if tags and not said and state["action"] == "none":
+            state["action"] = {"learn": "propose_learn"}.get(tags[0], tags[0])
+        sent = strip_ai_tags(re.sub(r"[*`#]+", "", sent))  # 표시·마크다운 기호는 읽지 않음
+        if sent:
+            said = True
+            return sent
+        return None
+
     for delta in pieces:
-        buf += delta
+        buf += delta or ""
         if not tag_done:
-            if len(buf) < 8 and buf.strip().startswith("@") and " " not in buf.strip():
-                continue
-            m = TAG_RE.match(buf)
+            head = buf[lead_junk_len(buf):]
+            if not head or (head[0] in "@＠" and len(head) < 16 and not AI_TAG_LEAD.match(buf)
+                            and not re.match(r"[@＠]\s*[a-z_]*[^a-z_\s:=]", head, re.I)):
+                continue  # 아직 표시가 다 안 왔을 수 있음
+            m = AI_TAG_LEAD.match(buf)
             if m:
                 state["action"] = {"learn": "propose_learn"}.get(m.group(1).lower(), m.group(1).lower())
                 buf = buf[m.end():]
             tag_done = True
+        if state["action"] == "ignore" and not said:
+            return
+        sents, buf = split_sentences(buf)
+        for sent in sents:
+            sent = take(sent)
+            if state["action"] == "ignore" and not said:
+                return
+            if sent:
+                yield sent
+    if state["action"] == "ignore" and not said:
+        return
+    if not tag_done:  # 표시만 오고 끝난 경우 ('@ignore' 한 단어 등)
+        m = AI_TAG_LEAD.match(buf)
+        if m:
+            state["action"] = {"learn": "propose_learn"}.get(m.group(1).lower(), m.group(1).lower())
+            buf = buf[m.end():]
             if state["action"] == "ignore":
                 return
-        sents, buf = split_sentences(buf)
-        yield from sents
-    if state["action"] != "ignore":
-        sents, _ = split_sentences(buf, final=True)
-        yield from sents
+    sents, _ = split_sentences(buf, final=True)
+    for sent in sents:
+        sent = take(sent)
+        if state["action"] == "ignore" and not said:
+            return
+        if sent:
+            yield sent
 
 
 class Brain:

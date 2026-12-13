@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from config import data_dir
+from text_utils import strip_ai_tags
 
 log = logging.getLogger("tts")
 IS_WIN = sys.platform == "win32"
@@ -105,7 +106,7 @@ class Speaker:
     # ------------------------------------------------------------ 바깥에서 쓰는 것
     def say(self, text: str) -> None:
         """말이 끝날 때까지 기다립니다. stop() 으로 중간에 끊을 수 있습니다."""
-        text = (text or "").strip()
+        text = strip_ai_tags((text or "").strip())  # AI 내부 표시(@ignore 등)는 절대 읽지 않음
         if not text:
             return
         with self._lock:
@@ -137,7 +138,7 @@ class Speaker:
         def produce():
             try:
                 for sent in sentences:
-                    sent = (sent or "").strip()
+                    sent = strip_ai_tags((sent or "").strip())
                     if not sent:
                         continue
                     if self._stop.is_set():

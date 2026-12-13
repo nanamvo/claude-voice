@@ -45,7 +45,8 @@ def download_models() -> None:
         size = settings.get("whisper_model", "small")
         print(f"[2/2] 받아쓰기 모델(Whisper {size}, small 기준 약 460MB)을 받습니다. 몇 분 걸릴 수 있어요.")
         from faster_whisper import WhisperModel
-        WhisperModel(size, device="cpu", compute_type="int8", download_root=str(dest / "whisper"))
+        from stt import model_id
+        WhisperModel(model_id(size), device="cpu", compute_type="int8", download_root=str(dest / "whisper"))
     print("모델 준비 완료.")
 
 

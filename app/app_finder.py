@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from config import load_json, save_json
-from text_utils import levenshtein, normalize, similarity
+from text_utils import levenshtein, normalize, similarity, to_jamo
 
 log = logging.getLogger("app_finder")
 IS_WIN = sys.platform == "win32"
@@ -243,7 +243,7 @@ def remember(spoken: str, entry: Entry) -> None:
     if not k:
         return
     data = load_json(ALIAS_FILE, {})
-    data[k] = entry.to_dict()
+    data[k] = dict(entry.to_dict(), said=spoken.strip()[:30])
     save_json(ALIAS_FILE, data)
 
 
@@ -253,6 +253,109 @@ def remembered(spoken: str) -> Entry | None:
         return Entry(d.get("name", spoken), d["target"], d.get("source", "start"))
     return None
 
+
+
+# ---------------------------------------------------------------- 한글 이름
+
+# 영어 이름에 들어 있는 말 -> 한국에서 부르는 이름. 받아쓰기 힌트와 이름 맞추기에 같이 씁니다.
+KO_NAMES: list[tuple[str, str]] = [
+    ("yu-gi-oh! master duel", "유희왕 마스터 듀얼"), ("yu-gi-oh", "유희왕"),
+    ("pubg", "배틀그라운드"), ("battlegrounds", "배틀그라운드"), ("league of legends", "리그 오브 레전드"),
+    ("valorant", "발로란트"), ("overwatch", "오버워치"), ("maplestory", "메이플스토리"), ("lost ark", "로스트아크"),
+    ("minecraft", "마인크래프트"), ("counter-strike", "카운터 스트라이크"), ("apex legends", "에이펙스 레전드"),
+    ("elden ring", "엘든 링"), ("grand theft auto", "지티에이"), ("lethal company", "리썰 컴퍼니"),
+    ("palworld", "팰월드"), ("stardew valley", "스타듀 밸리"), ("terraria", "테라리아"),
+    ("monster hunter", "몬스터 헌터"), ("dead by daylight", "데드 바이 데이라이트"),
+    ("baldur's gate", "발더스 게이트"), ("cyberpunk 2077", "사이버펑크"), ("diablo", "디아블로"),
+    ("starcraft", "스타크래프트"), ("hearthstone", "하스스톤"), ("destiny 2", "데스티니 가디언즈"),
+    ("dota 2", "도타"), ("rainbow six", "레인보우 식스"), ("sudden attack", "서든어택"),
+    ("fc online", "피파 온라인"), ("eternal return", "이터널 리턴"), ("genshin impact", "원신"),
+    ("honkai: star rail", "스타레일"), ("zenless zone zero", "젠레스 존 제로"), ("blue archive", "블루 아카이브"),
+    ("fall guys", "폴 가이즈"), ("among us", "어몽어스"), ("rocket league", "로켓 리그"), ("fortnite", "포트나이트"),
+    ("hollow knight", "할로우 나이트"), ("sekiro", "세키로"), ("dark souls", "다크 소울"), ("valheim", "발헤임"),
+    ("rust", "러스트"), ("the finals", "더 파이널스"), ("helldivers", "헬다이버즈"), ("raft", "래프트"),
+    ("discord", "디스코드"), ("steam", "스팀"), ("google chrome", "크롬"), ("kakaotalk", "카카오톡"),
+    ("notepad", "메모장"), ("calculator", "계산기"), ("spotify", "스포티파이"), ("photoshop", "포토샵"),
+    ("illustrator", "일러스트레이터"), ("premiere pro", "프리미어"), ("after effects", "애프터 이펙트"),
+    ("figma", "피그마"), ("notion", "노션"), ("ulanzi", "울란지"), ("curseforge", "커스포지"),
+    # 줄임말
+    ("minecraft", "마크"), ("league of legends", "롤"), ("pubg", "배그"), ("battlegrounds", "배그"),
+    ("overwatch", "옵치"), ("maplestory", "메이플"), ("lost ark", "로아"), ("discord", "디코"),
+    ("kakaotalk", "카톡"), ("yu-gi-oh! master duel", "마스터 듀얼"),
+    ("battle.net", "배틀넷"), ("epic games", "에픽게임즈"), ("microsoft edge", "엣지"), ("excel", "엑셀"),
+    ("powerpoint", "파워포인트"), ("visual studio code", "비주얼 스튜디오 코드"), ("obs studio", "오비에스"),
+]
+
+
+def ko_names(name: str) -> list[str]:
+    """'Yu-Gi-Oh! Master Duel' -> ['유희왕 마스터 듀얼', '유희왕']"""
+    low = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", name or "").lower())  # 스팀 이름엔 빈칸이 두 번 들어간 것도 있음
+    out = []
+    for en, ko in KO_NAMES:
+        if re.search(r"(?<![a-z])" + re.escape(en) + r"(?![a-z])", low) and ko not in out:
+            out.append(ko)
+    return out
+
+
+def say_name(e: "Entry") -> str:
+    """말로 할 때 쓸 이름 (영어 이름을 그대로 읽으면 어색하니 한글 이름이 있으면 그걸)."""
+    ko = ko_names(e.name)
+    return ko[0] if ko else e.name
+
+
+def is_game_target(target: str) -> bool:
+    t = (target or "").lower()
+    return t.startswith(("steam://rungameid", "com.epicgames.launcher://"))
+
+
+# 영어 글자 하나를 한글 읽는 소리로 ('유형 마스터 D' -> '유형 마스터 디')
+_LETTER_KO = dict(zip("abcdefghijklmnopqrstuvwxyz",
+                      ["에이", "비", "씨", "디", "이", "에프", "지", "에이치", "아이", "제이", "케이", "엘", "엠",
+                       "엔", "오", "피", "큐", "알", "에스", "티", "유", "브이", "더블유", "엑스", "와이", "지"]))
+
+
+def _ko_tokens(text: str) -> list[str]:
+    t = unicodedata.normalize("NFKC", text or "").lower()
+    t = re.sub(r"[^0-9a-z가-힣 ]", " ", t)
+    out = []
+    for w in t.split():
+        if len(w) == 1 and w in _LETTER_KO:
+            out.append(_LETTER_KO[w])
+        else:
+            out.append(w)
+    return out
+
+
+def _tok_sim(a: str, b: str) -> float:
+    if a == b:
+        return 1.0
+    ja, jb = to_jamo(a), to_jamo(b)
+    r = _ratio(ja, jb)
+    # 받아쓰기가 뒷부분을 놓친 경우 ('디' <- '듀얼', '마스터드' <- '마스터 듀얼')
+    if ja and jb and ja[0] == jb[0]:
+        r = max(r, 0.6 if len(ja) <= 2 else 0.0, 0.9 * _ratio(ja, jb[: len(ja)]) if len(jb) > len(ja) else 0.0)
+    return r
+
+
+def hangul_score(spoken: str, ko: str) -> float:
+    """한글 이름끼리 낱말 단위 소리 비교. '유형 마스터 D' ~ '유희왕 마스터 듀얼'."""
+    sa, sb = _ko_tokens(spoken), _ko_tokens(ko)
+    if not sa or not sb:
+        return 0.0
+    whole = _ratio(to_jamo("".join(sa)), to_jamo("".join(sb)))
+    if len(sa) == 1 and len(sb) > 1:
+        # 띄어 말한 이름을 붙여서 받아쓴 경우 ('마스터드' <- '마스터 듀얼')
+        for i in range(len(sb)):
+            for j in range(i + 2, len(sb) + 1):
+                whole = max(whole, 0.95 * _tok_sim(sa[0], "".join(sb[i:j])))
+    if len(sa) == 1 or len(sb) == 1:
+        return whole
+    # 순서대로 짝지어 평균 (말한 낱말 수 기준, 빠진 낱말은 조금 깎음)
+    n = min(len(sa), len(sb))
+    pair = sum(_tok_sim(sa[i], sb[i]) for i in range(n)) / max(len(sa), len(sb))
+    if len(sa) < len(sb):
+        pair = max(pair, sum(_tok_sim(sa[i], sb[i]) for i in range(n)) / len(sa) * 0.9)
+    return max(whole, pair)
 
 # ---------------------------------------------------------------- 소리로 비교
 
@@ -318,7 +421,7 @@ def sound_score(spoken: str, name: str) -> float:
     best = _ratio(ja, jb)
     # 긴 이름의 앞부분만 말하는 경우 ("엘든 링" ↔ "ELDEN RING NIGHTREIGN")
     if len(jb) > len(ja):
-        best = max(best, 0.93 * _ratio(ja, jb[: len(ja)]))
+        best = max(best, 0.86 * _ratio(ja, jb[: len(ja)]))
     return best
 
 
@@ -333,6 +436,14 @@ def local_score(spoken: str, e: Entry) -> float:
     score = sound_score(spoken, e.name)
     if not s.isascii() and not n.isascii():
         score = max(score, similarity(s, n))
+    if not s.isascii():
+        for ko in ko_names(e.name):
+            k = key_of(ko)
+            if s == k:
+                return 0.99
+            if len(s) >= 2 and (k.startswith(s) or (len(s) >= 3 and s in k)):
+                score = max(score, 0.92)
+            score = max(score, hangul_score(spoken, ko))
     return score
 
 
@@ -356,7 +467,8 @@ def ai_pick(spoken: str, items: list[Entry], settings: dict) -> tuple[Entry | No
     ranked = sorted(items, key=lambda e: -local_score(spoken, e))
     pool = ranked[:150] + [e for e in ranked[150:] if e.source in ("steam", "epic")]
     pool = pool[:250]
-    lines = "\n".join(f"{i}. {e.name}" for i, e in enumerate(pool))
+    lines = "\n".join(f"{i}. {e.name}" + (f" ({', '.join(ko_names(e.name))})" if ko_names(e.name) else "")
+                      for i, e in enumerate(pool))
     system = ("너는 윈도우 음성비서야. 사용자가 말로 켜 달라고 한 프로그램이 설치된 목록 중 어느 것인지 골라. "
               "말은 음성 받아쓰기라 틀릴 수 있어(예: '마스터드'는 '마스터 듀얼'). 한국어 발음 표기, 줄임말"
               "(롤=League of Legends, 배그=PUBG, 마크=Minecraft), 한글 이름과 영어 이름을 모두 고려해. "
@@ -399,6 +511,9 @@ def resolve(spoken: str, settings: dict | None = None, use_ai: bool = True) -> F
     second = ranked[1][0] if len(ranked) > 1 else 0.0
     if best_score >= 0.92 and best_score - second >= 0.05:
         return Found(best, True, "local")
+    # 받아쓰기가 조금 틀렸어도 후보가 하나뿐이면 묻지 않고 켬 (손 안 대고 쓰기)
+    if best_score >= 0.75 and best_score - second >= 0.3:
+        return Found(best, True, "local")
     if use_ai and settings is not None:
         pick, sure = ai_pick(spoken, items, settings)
         if pick:
@@ -415,3 +530,28 @@ def steam_store_url(query: str) -> str:
 
 def normalize_spoken(name: str) -> str:
     return normalize(name)
+
+
+# ---------------------------------------------------------------- 받아쓰기 힌트
+
+def vocab(limit: int = 40) -> list[str]:
+    """받아쓰기(Whisper)에 미리 알려 줄 이름들: 한 번 맞춘 이름, 설치된 게임, 자주 쓰는 프로그램."""
+    out: list[str] = []
+
+    def add(w: str):
+        w = (w or "").strip()
+        if w and w not in out and len(w) <= 30:
+            out.append(w)
+
+    for k, d in list(load_json(ALIAS_FILE, {}).items()):
+        if isinstance(d, dict):
+            add(d.get("said") or ("" if k.isascii() else k))
+    items = list(_index or [])
+    for e in [x for x in items if x.source in ("steam", "epic")] + [x for x in items if x.source not in ("steam", "epic")]:
+        for ko in ko_names(e.name):
+            add(ko)
+        if e.source in ("steam", "epic"):
+            add(re.sub(r"\s+", " ", re.sub(r"[™®©]", "", e.name)))
+        if len(out) >= limit:
+            break
+    return out[:limit]

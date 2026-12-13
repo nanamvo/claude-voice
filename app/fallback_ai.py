@@ -358,7 +358,7 @@ def _write_system(system: str) -> Path:
     return f
 
 
-TAG_HEAD = re.compile(r"^\s*@(none|end|ignore|learn)\b\s*", re.I)
+from text_utils import AI_TAG_LEAD as TAG_HEAD  # noqa: E402  (맨 앞 @none 등 표시)
 
 
 def cli_stream(p: Provider, system: str, messages: list[dict], settings: dict,
@@ -400,7 +400,7 @@ def cli_stream(p: Provider, system: str, messages: list[dict], settings: dict,
                     piece = ev["delta"].get("text") or ""
                     if pending is not None:
                         pending += piece
-                        if len(pending) < 8 and pending.strip().startswith("@"):
+                        if len(pending) < 16 and pending.strip().lstrip("*_`\"'").startswith(("@", "＠")) and not TAG_HEAD.match(pending):
                             continue
                         piece, pending = " " + TAG_HEAD.sub("", pending, count=1), None
                     if piece:

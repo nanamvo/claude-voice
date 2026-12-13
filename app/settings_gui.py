@@ -30,6 +30,7 @@ STT = [
     ("whisper:base", "빠름 (정확도 보통, 메모리 적게)"),
     ("whisper:small", "보통 (추천)"),
     ("whisper:medium", "정확함 (느림, 메모리 많이)"),
+    ("whisper:large-v3-turbo", "가장 정확함 (더 느림, 처음 한 번 1.6GB 받음)"),
     ("vosk", "가장 가벼움 (정확도 낮음)"),
 ]
 CONSOLE_URL = "https://platform.claude.com/"

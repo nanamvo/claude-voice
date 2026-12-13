@@ -92,13 +92,15 @@ def test_misheard_game_name_launches_and_is_remembered(monkeypatch):
     a = _make()
     a.handle_segment(_seg("클로드 유희왕 마스터드 틀어줘"))
     assert ("launch", "steam://rungameid/1449850") in actions.performed
-    assert any("Master Duel 켤게요" in s for s in a.said)
-    assert len(calls) == 1
+    assert any("유희왕 마스터 듀얼 켤게요" in s for s in a.said)  # 영어 이름 대신 한글 이름으로 말함
+    assert len(calls) <= 1   # 한글 이름표로 바로 맞추면 AI 도 안 부름
+    assert not a.awake       # 게임을 켜면 이어듣기를 닫음 (게임 소리를 AI 에 안 보냄)
     # 두 번째부터는 AI 없이 바로
+    calls.clear()
     actions.performed.clear()
-    a.handle_segment(_seg("유희왕 마스터드 틀어줘"))
+    a.handle_segment(_seg("클로드 유희왕 마스터드 틀어줘"))
     assert ("launch", "steam://rungameid/1449850") in actions.performed
-    assert len(calls) == 1
+    assert len(calls) == 0   # 기억해 둔 이름이라 AI 를 부르지 않음
 
 
 def test_unsure_asks_then_remembers(monkeypatch):
@@ -134,3 +136,12 @@ def test_sound_match():
     assert af.local_score("디스코드", GAMES[3]) >= 0.92
     assert af.rank("마인크래프트", GAMES, 1)[0][1].name == "Minecraft Launcher"
     assert af.rank("유희왕 마스터 듀얼", GAMES, 1)[0][1].name == "Yu-Gi-Oh! Master Duel"
+
+
+def test_misrecognized_master_duel_still_launches(monkeypatch):
+    """'유희왕 마스터 듀얼 열어줘'가 '유형 마스터 D 열어줘'로 받아써져도 묻지 않고 켬."""
+    _setup(monkeypatch, lambda user: {"index": None, "sure": False})
+    a = _make()
+    a.handle_segment(_seg("클로드 유형 마스터 D 열어줘"))
+    assert ("launch", "steam://rungameid/1449850") in actions.performed
+    assert not any("말씀이세요" in s for s in a.said)
