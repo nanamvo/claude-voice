@@ -71,8 +71,10 @@ class SettingsWindow:
         self.s = load_settings()
         root.title("클로드 음성비서 설정")
         root.configure(bg=BG)
-        root.geometry("640x760")
-        root.minsize(560, 600)
+        h = min(760, max(480, root.winfo_screenheight() - 100))
+        root.geometry(f"640x{h}")
+        root.minsize(560, 420)
+        self._pages: dict[str, tk.Canvas] = {}
         self._style()
 
         head = tk.Frame(root, bg=BG)
@@ -81,17 +83,21 @@ class SettingsWindow:
         tk.Label(head, text=" 클로드 음성비서", fg=FG, bg=BG, font=_font(15, True)).pack(side="left")
         tk.Label(head, text="  \"클로드\" 하고 부르면 깨어나요", fg=SUB, bg=BG, font=_font(10)).pack(side="left")
 
+        # 아래 버튼 줄은 창이 작아져도 항상 보이게 먼저 바닥에 붙임
+        bar = tk.Frame(root, bg=BG)
+        bar.pack(side="bottom", fill="x", padx=16, pady=(4, 14))
+
         nb = ttk.Notebook(root)
         nb.pack(fill="both", expand=True, padx=14, pady=6)
+        self.nb = nb
         self._tab_basic(nb)
         self._tab_ai(nb)
         self._tab_voice(nb)
         self._tab_stt(nb)
         self._tab_apps(nb)
         self._tab_learned(nb)
+        self._wheel_setup()
 
-        bar = tk.Frame(root, bg=BG)
-        bar.pack(fill="x", padx=16, pady=(4, 14))
         self._btn(bar, "저장하고 적용", self.save, primary=True).pack(side="right")
         self._btn(bar, "닫기", root.destroy).pack(side="right", padx=8)
         self._btn(bar, "업데이트 확인", self._update_click).pack(side="left")
@@ -102,6 +108,69 @@ class SettingsWindow:
             ver = "?"
         self.l_upd = tk.Label(bar, text=f"버전 {ver}", fg=SUB, bg=BG, font=_font(9))
         self.l_upd.pack(side="left", padx=8)
+
+    # ---------- 스크롤 ----------
+    def _page(self, nb, title):
+        """탭 하나: 내용이 창보다 길면 세로로 스크롤 (마우스 휠 포함)."""
+        outer = ttk.Frame(nb)
+        nb.add(outer, text=title)
+        canvas = tk.Canvas(outer, bg=BG, highlightthickness=0, bd=0, yscrollincrement=20)
+        sb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        inner = ttk.Frame(canvas)
+        win = canvas.create_window((0, 0), window=inner, anchor="nw")
+        canvas.configure(yscrollcommand=sb.set)
+        canvas.pack(side="left", fill="both", expand=True)
+
+        def refresh(_e=None):
+            canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), max(inner.winfo_reqheight(), 1)))
+            if inner.winfo_reqheight() > canvas.winfo_height() + 1:
+                if not sb.winfo_ismapped():
+                    sb.pack(side="right", fill="y", before=canvas)
+            else:
+                if sb.winfo_ismapped():
+                    sb.pack_forget()
+                canvas.yview_moveto(0)
+
+        inner.bind("<Configure>", refresh)
+        canvas.bind("<Configure>", lambda e: (canvas.itemconfigure(win, width=e.width), refresh()))
+        self._pages[str(outer)] = canvas
+        return inner
+
+    def _wheel_setup(self):
+        # 콤보 상자·숫자 상자는 휠로 값이 바뀌지 않게 하고, 그 대신 페이지가 내려가게
+        for cls in ("TCombobox", "TSpinbox"):
+            for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                try:
+                    self.root.unbind_class(cls, ev)
+                except tk.TclError:
+                    pass
+        for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.root.bind_all(ev, self._on_wheel, add="+")
+
+    def _on_wheel(self, e):
+        w = e.widget
+        try:
+            if isinstance(w, str) or w.winfo_toplevel() is not self.root:
+                return None
+            if w.winfo_class() in ("Treeview", "Listbox", "Text"):
+                return None   # 목록은 목록 자체가 스크롤
+        except (tk.TclError, AttributeError, KeyError):
+            return None
+        canvas = self._pages.get(self.nb.select())
+        if canvas is None:
+            return None
+        top, bottom = canvas.yview()
+        if top <= 0 and bottom >= 1:
+            return None
+        if getattr(e, "num", None) == 4:
+            step = -1
+        elif getattr(e, "num", None) == 5:
+            step = 1
+        else:
+            step = -1 if e.delta > 0 else 1
+            step *= max(1, abs(int(e.delta)) // 120)
+        canvas.yview_scroll(step * 3, "units")
+        return "break"
 
     # ---------- 공통 ----------
     def _style(self):
@@ -162,8 +231,7 @@ class SettingsWindow:
 
     # ---------- 기본 ----------
     def _tab_basic(self, nb):
-        t = ttk.Frame(nb)
-        nb.add(t, text="기본")
+        t = self._page(nb, "기본")
 
         r = self._row(t, "부르는 이름", "제가 부를 때 쓰는 이름이에요. 비워 두면 이름 없이 말해요.")
         self.e_name = self._entry(r, self.s.get("user_name", ""), width=20)
@@ -211,8 +279,7 @@ class SettingsWindow:
     # ---------- 대답 AI ----------
     def _tab_ai(self, nb):
         import fallback_ai as fb
-        t = ttk.Frame(nb)
-        nb.add(t, text="대답 AI")
+        t = self._page(nb, "대답 AI")
 
         r = self._row(t, "대답 순서",
                       "명령이 아닌 질문에 대답할 AI 순서예요. 앞의 AI 가 막히면(잔액 부족, 로그인 안 됨, 한도, 오류) "
@@ -342,8 +409,7 @@ class SettingsWindow:
 
     # ---------- 목소리·마이크 ----------
     def _tab_voice(self, nb):
-        t = ttk.Frame(nb)
-        nb.add(t, text="목소리·마이크")
+        t = self._page(nb, "목소리·마이크")
 
         r = self._row(t, "마이크")
         try:
@@ -414,8 +480,7 @@ class SettingsWindow:
     # ---------- 받아쓰기 정확도 ----------
     def _tab_stt(self, nb):
         import fallback_ai as fb
-        t = ttk.Frame(nb)
-        nb.add(t, text="받아쓰기")
+        t = self._page(nb, "받아쓰기")
 
         r = self._row(t, "Deepgram 받아쓰기 (인터넷, 더 정확)",
                       "Deepgram 에 가입해서 만든 키를 붙여 넣으면, 말을 Deepgram 으로 받아써요. 설치된 앱·게임 이름과 "
@@ -481,8 +546,7 @@ class SettingsWindow:
 
     # ---------- 앱·게임 ----------
     def _tab_apps(self, nb):
-        t = ttk.Frame(nb)
-        nb.add(t, text="앱·게임")
+        t = self._page(nb, "앱·게임")
         ttk.Label(t, text="\"클로드, 마크 켜줘\"처럼 부를 이름과 실행할 파일을 정해요. 경로를 비워 두면 시작 메뉴에서 찾아요.",
                   style="Sub.TLabel", wraplength=560).pack(anchor="w", padx=16, pady=(12, 6))
         cols = ("name", "aliases", "target", "type")
@@ -578,8 +642,7 @@ class SettingsWindow:
 
     # ---------- 배운 명령 ----------
     def _tab_learned(self, nb):
-        t = ttk.Frame(nb)
-        nb.add(t, text="배운 명령")
+        t = self._page(nb, "배운 명령")
         ttk.Label(t, text="\"클로드, 새 명령 배워\" 하고 알려 주신 명령이에요. 정해진 동작(웹 열기, 앱 켜기, 단축키 등)만 "
                           "할 수 있어서, 인터넷 코드를 몰래 실행하지 않아요.",
                   style="Sub.TLabel", wraplength=560).pack(anchor="w", padx=16, pady=(12, 6))

@@ -114,3 +114,10 @@ def test_shortcuts_start_outside_program_folder():
     assert "LNK_DIR=str(APP_DIR.parent.parent)" in src
     ps = (ROOT / "installer" / "install.ps1").read_text(encoding="utf-8")
     assert "-WorkingDirectory $prog" not in ps and '(Join-Path $prog "app")' not in ps
+
+
+def test_settings_window_scrolls_and_keeps_buttons():
+    src = (ROOT / "app" / "settings_gui.py").read_text(encoding="utf-8")
+    assert 'bar.pack(side="bottom"' in src and src.index('bar.pack(side="bottom"') < src.index("nb = ttk.Notebook(root)")
+    assert "t = ttk.Frame(nb)" not in src and src.count("t = self._page(nb,") == 6
+    assert "bind_all(ev, self._on_wheel" in src
