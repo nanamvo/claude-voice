@@ -32,7 +32,22 @@ def _clean_name(s: str) -> str:
     return s.strip()
 
 
+def is_undo(t: str) -> bool:
+    """방금 한 일 되돌리기 ('방금 거 취소', '되돌려 줘', '방금 거 다시 열어 줘')."""
+    return bool(re.fullmatch(r"(방금|아까|조금 전)?\s*(그거|그것|한 거|한 것|닫은 거|끈 거|거|것|볼륨|소리|창|탭)?\s*(좀\s*)?"
+                             r"(취소|되돌려|되돌리|원래대로|실행\s*취소|다시\s*열어|복구)\s*(해|시켜|돌려|놔)?" + _TAIL, t))
+
+
 def parse_pc(t: str, raw: str):
+    if is_undo(t):
+        return "undo", {}
+    fq = _file_query(t)
+    if fq:
+        return "find_file", fq
+    # 지금 보고 있는 것 닫기 ('이거 꺼 줘', '지금 보는 거 닫아')
+    if re.fullmatch(r"(이거|이것|얘|지금\s*(보는|켜진|켜져\s*있는|열린|열려\s*있는|틀어\s*놓은)\s*(거|것|창|탭)|이\s*탭|앞에\s*있는\s*(거|창))"
+                    r"\s*(좀\s*)?(닫아|꺼|종료\s*해|종료)\s*(버려)?" + _TAIL, t):
+        return "window", {"op": "close"}
     # 휴지통 비우기 (되돌릴 수 없어서 말로 확인받음)
     if re.search(r"휴지통\s*(을\s*|를\s*)?(좀\s*)?(비워|비우|정리|청소)", t):
         return "recycle_empty", {}
@@ -95,3 +110,40 @@ def parse_pc(t: str, raw: str):
     if re.search(r"^(너무\s*)?(안 ?들려|작아서 안 ?들려|소리가? 작아)", t):
         return "volume", {"dir": "up", "amount": 20}
     return None
+
+
+# 내 PC 파일 찾기 ('어제 받은 엑셀 파일 찾아줘', '견적서 파일 열어줘', '이력서 pdf 열어')
+_KIND_WORDS = "엑셀|한글|워드|피디에프|pdf|피피티|파워포인트|ppt|사진|이미지|영상|동영상|음악|압축|텍스트|메모"
+_KIND_ALONE = "엑셀|피디에프|pdf|피피티|파워포인트|ppt|워드"
+_FILE_FILLER = {"받은", "만든", "저장한", "다운받은", "다운로드한", "쓴", "작성한", "내", "그", "그거", "거", "것", "좀",
+                "저번에", "전에", "그때", "아까", "방금", "최근", "최근에", "이름", "이름이", "들어간", "있는", "제", "나"}
+
+
+def _file_query(t: str):
+    m = re.search(r"^(?P<what>.*?)\s*(?P<kind>" + _KIND_WORDS + r")?\s*(파일|문서)\s*(을\s*|를\s*)?(좀\s*)?"
+                  r"(?P<act>찾아|열어|어디|켜|보여|띄워)", t)
+    if not m:
+        m = re.search(r"^(?P<what>.*?)\s*(?P<kind>" + _KIND_ALONE + r")\s*(을\s*|를\s*)?(좀\s*)?"
+                      r"(?P<act>찾아|열어|어디|켜|보여|띄워)", t)
+    if not m:
+        return None
+    what = m.group("what") or ""
+    when = ""
+    wm = re.match(r"^(오늘|어제|그저께|그제|이번\s*주|지난\s*주|최근에?|방금|아까)\s*", what)
+    if wm:
+        when = wm.group(1).replace(" ", "")
+        what = what[wm.end():]
+    words = []
+    for w in what.split():
+        if w in _FILE_FILLER:
+            continue
+        w = re.sub(r"(을|를|이|가|은|는|의|에서|에|라는|이라는|라고)$", "", w)
+        if w and w not in _FILE_FILLER and not re.fullmatch(r"(바탕\s*화면|문서|다운로드)", w):
+            words.append(w)
+    kind = (m.group("kind") or "").lower()
+    if not words and not kind and not when:
+        return None
+    if not words and not when and not re.search(r"(파일|문서)", t):   # '엑셀 켜줘' 는 프로그램 실행
+        return None
+    act = "find" if m.group("act") in ("찾아", "어디") else "open"
+    return {"words": words[:4], "kind": kind, "when": when, "act": act}

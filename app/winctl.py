@@ -195,10 +195,17 @@ def foreground() -> Win | None:
     if _dry():
         return None
     import ctypes
-    hwnd = ctypes.windll.user32.GetForegroundWindow()
-    for w in windows():
+    u = ctypes.windll.user32
+    hwnd = u.GetForegroundWindow()
+    wins = windows()
+    for w in wins:
         if w.hwnd == hwnd:
             return w
+    # 비서 자신(노치)이 앞에 있으면 그 바로 뒤 창을 '지금 보는 창'으로 봄
+    pid = ctypes.c_ulong()
+    u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if pid.value == os.getpid() and wins:
+        return wins[0]
     return None
 
 
@@ -312,3 +319,93 @@ def newest_download():
     if not files:
         return None
     return max(files, key=lambda f: f.stat().st_mtime)
+
+
+# ---------------------------------------------------------------- 내 PC 파일 찾기 (이름으로, 사용자 폴더 안에서만)
+FILE_KINDS = {
+    "엑셀": (".xlsx", ".xls", ".xlsm", ".csv"), "한글": (".hwp", ".hwpx"), "워드": (".docx", ".doc"),
+    "피디에프": (".pdf",), "pdf": (".pdf",), "피피티": (".pptx", ".ppt"), "파워포인트": (".pptx", ".ppt"),
+    "ppt": (".pptx", ".ppt"), "사진": (".jpg", ".jpeg", ".png", ".heic", ".webp", ".gif"),
+    "이미지": (".jpg", ".jpeg", ".png", ".heic", ".webp", ".gif"), "영상": (".mp4", ".mov", ".mkv", ".avi"),
+    "동영상": (".mp4", ".mov", ".mkv", ".avi"), "음악": (".mp3", ".flac", ".m4a", ".wav"),
+    "압축": (".zip", ".7z", ".rar"), "텍스트": (".txt", ".md"), "메모": (".txt", ".md"),
+}
+RUN_EXTS = (".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".scr", ".com", ".lnk", ".jar", ".reg")
+_SKIP_DIRS = {"appdata", "node_modules", ".git", "$recycle.bin", "windows", "program files", "program files (x86)",
+              "__pycache__", ".venv", "venv", "site-packages"}
+FILE_ROOTS = None   # 시험용: [Path, ...]
+
+
+def _file_roots():
+    from pathlib import Path
+    if FILE_ROOTS is not None:
+        return list(FILE_ROOTS)
+    roots = []
+    for n in ("바탕화면", "문서", "다운로드", "사진", "동영상", "음악"):
+        p = folder_path(n)
+        if p and p.exists() and p not in roots:
+            roots.append(p)
+    od = Path(os.environ.get("USERPROFILE") or Path.home()) / "OneDrive"
+    if od.exists() and od not in roots:
+        roots.append(od)
+    return roots
+
+
+def find_files(words: list[str], exts: tuple = (), since: float = 0.0, budget: float = 1.5, limit: int = 5):
+    """이름에 words 가 다 들어간 파일을 최근 것부터. 사용자 폴더만, 깊이 5, budget 초 안에서."""
+    words = [w.lower().replace(" ", "") for w in words if w.strip()]
+    deadline = time.time() + budget
+    hits = []
+    seen = 0
+
+    def walk(d, depth):
+        nonlocal seen
+        if depth > 5 or time.time() > deadline:
+            return
+        try:
+            it = list(os.scandir(d))
+        except OSError:
+            return
+        for e in it:
+            seen += 1
+            if time.time() > deadline or seen > 60000:
+                return
+            name = e.name
+            if name.startswith((".", "~$")):
+                continue
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    if name.lower() not in _SKIP_DIRS:
+                        walk(e.path, depth + 1)
+                    continue
+                low = name.lower().replace(" ", "")
+                if exts and not low.endswith(exts):
+                    continue
+                if words and not all(w in low for w in words):
+                    continue
+                mt = e.stat().st_mtime
+                if mt < since:
+                    continue
+                hits.append((mt, e.path))
+            except OSError:
+                continue
+
+    for r in _file_roots():
+        walk(str(r), 0)
+    hits.sort(reverse=True)
+    from pathlib import Path
+    out, dup = [], set()
+    for _, p in hits:
+        if p not in dup:
+            dup.add(p)
+            out.append(Path(p))
+    return out[:limit]
+
+
+def reveal(path) -> None:
+    """탐색기에서 그 파일을 골라 보여 줌 (실행하지 않음)."""
+    actions._record("reveal", str(path))
+    if _dry():
+        return
+    import subprocess
+    subprocess.Popen(["explorer", "/select,", str(path)])

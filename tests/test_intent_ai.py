@@ -205,3 +205,83 @@ def test_chat_search_tag_runs_web_answer(monkeypatch):
     a.speaker.say_stream = lambda gen, **k: "".join(gen)
     a._chat("손흥민 어제 어땠어", False)
     assert got == ["손흥민 어제 경기"]
+
+
+def test_undo_reopens_closed_tab_and_volume():
+    winctl.FAKE_WINDOWS = [winctl.Win(1, "고양이 - YouTube - Chrome", "chrome.exe")]
+    try:
+        a = make()
+        a.handle_segment(seg("클로드 되돌려 줘"))
+        assert "되돌릴 수 있는 게 없어요" in a.said[-1]
+        a.handle_segment(seg("클로드 유튜브 꺼줘"))
+        actions.performed.clear()
+        a.handle_segment(seg("방금 거 다시 열어 줘"))
+        assert ("hotkey", ("ctrl", "shift", "t")) in actions.performed
+        a.handle_segment(seg("소리 줄여"))
+        actions.performed.clear()
+        a.handle_segment(seg("방금 거 취소"))
+        assert ("hotkey", ("volume_up",)) in actions.performed
+    finally:
+        winctl.FAKE_WINDOWS = None
+
+
+def test_close_this_uses_front_window():
+    winctl.FAKE_WINDOWS = [winctl.Win(1, "고양이 - YouTube - Chrome", "chrome.exe"), winctl.Win(2, "메모장", "notepad.exe")]
+    try:
+        a = make()
+        a.handle_segment(seg("클로드 이거 꺼줘"))
+        assert ("win_close_tab", "고양이 - YouTube - Chrome") in actions.performed
+        assert "탭을 닫았어요" in a.said[-1]
+        a.handle_segment(seg("다시 켜줘"))
+        assert ("hotkey", ("ctrl", "shift", "t")) in actions.performed
+    finally:
+        winctl.FAKE_WINDOWS = None
+
+
+def test_ai_gets_front_window(monkeypatch):
+    seen = {}
+
+    def fake_call(p, text, recent, apps, timeout, active=""):
+        seen["active"] = active
+        return {"choices": [{"message": {"tool_calls": [{"function": {"name": "undo", "arguments": "{}"}}]}}]}
+    monkeypatch.setattr(intent_ai, "_call", fake_call)
+    monkeypatch.setattr(fb, "order", lambda s: [fb.PROVIDERS["gemini"]])
+    calls = intent_ai.ask("저거 원상복구 좀", {}, [], [], timeout=1, active="메모장 (notepad.exe)")
+    assert seen["active"] == "메모장 (notepad.exe)"
+    assert intent_ai.to_intents(calls, "x") == [("undo", {})]
+
+
+def test_find_file_opens_newest_and_never_runs_programs(tmp_path):
+    import os
+    d = tmp_path / "Documents" / "회사"
+    d.mkdir(parents=True)
+    old = d / "견적서_1월.xlsx"
+    new = d / "견적서_3월.xlsx"
+    old.write_text("x")
+    new.write_text("x")
+    os.utime(old, (1, 1))
+    (tmp_path / "Downloads").mkdir()
+    (tmp_path / "Downloads" / "견적서_설치.exe").write_text("x")
+    (tmp_path / "AppData").mkdir()
+    (tmp_path / "AppData" / "견적서_숨김.xlsx").write_text("x")
+    winctl.FILE_ROOTS = [tmp_path]
+    try:
+        a = make()
+        a.handle_segment(seg("클로드 견적서 엑셀 파일 열어줘"))
+        assert ("open_path", str(new)) in actions.performed
+        assert "1개 더" in a.said[-1]
+        actions.performed.clear()
+        a.handle_segment(seg("클로드 견적서 파일 찾아줘"))
+        assert any(x[0] == "reveal" for x in actions.performed)
+        assert not any(x[0] == "open_path" and x[1].endswith(".exe") for x in actions.performed)
+        a.handle_segment(seg("클로드 계약서 파일 열어줘"))
+        assert "못 찾았어요" in a.said[-1]
+        found = winctl.find_files(["견적서"])
+        assert all("AppData" not in str(f) for f in found)
+    finally:
+        winctl.FILE_ROOTS = None
+
+
+def test_find_file_tool_mapping():
+    out = intent_ai.to_intents([("find_file", {"words": ["자기소개서"], "open": True})], "x")
+    assert out == [("find_file", {"words": ["자기소개서"], "kind": "", "when": "", "act": "open"})]

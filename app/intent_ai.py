@@ -51,6 +51,12 @@ TOOLS = [
     _fn("open_app", "PC 프로그램·게임 실행 (예: 메모장, 크롬, 롤, 마스터 듀얼)", {"name": _S}, ["name"]),
     _fn("open_site", "웹사이트 열기", {"name": _S}, ["name"]),
     _fn("close_app", "켜져 있는 프로그램이나 브라우저 속 사이트(유튜브 등) 닫기", {"name": _S}, ["name"]),
+    _fn("find_file", "내 PC(바탕화면·문서·다운로드)에서 파일을 이름으로 찾아 열거나 위치 보여주기",
+        {"words": {"type": "array", "items": _S, "description": "파일 이름에 들어갈 낱말"},
+         "kind": {"type": "string", "enum": ["", "엑셀", "한글", "워드", "pdf", "피피티", "사진", "영상", "음악", "압축", "텍스트"]},
+         "when": {"type": "string", "enum": ["", "오늘", "어제", "이번주", "지난주", "최근"]},
+         "open": {"type": "boolean"}}, ["words"]),
+    _fn("undo", "방금 한 일 되돌리기 (닫은 탭·창 다시 열기, 볼륨·창 크기 원래대로)", {}, []),
     _fn("switch_window", "이미 켜진 프로그램 창으로 전환", {"name": _S}, ["name"]),
     _fn("window", "지금 맨 앞 창 다루기", {"op": {"type": "string", "enum":
         ["min", "max", "close", "desktop", "fullscreen"]}}, ["op"]),
@@ -102,6 +108,9 @@ SYSTEM = """너는 한국어 음성비서의 '할 일 고르기' 담당이야. �
 - '삼십 분 있다가 빨래 꺼내라고 해줘' -> reminder(after_minutes=30, label=빨래 꺼내기)
 - '엄마한테 늦는다고 카톡해' -> kakao_draft(엄마, 오늘 좀 늦어요)
 - '크롬 닫는 법 알려줘' -> chat
+- '이거 꺼줘' (지금 맨 앞 창: 유튜브) -> close_app(유튜브)
+- '방금 거 다시 열어' -> undo
+- '지난번에 쓴 자기소개서 좀 띄워 봐' -> find_file(words=[자기소개서], open=true)
 - '나 오늘 너무 피곤하다' -> chat"""
 
 
@@ -116,8 +125,11 @@ def _recent_text(recent: list[dict]) -> str:
 _NO_EFFORT: set[str] = set()
 
 
-def _call(p: fb.Provider, text: str, recent: list[dict], apps: list[str], timeout: float) -> dict:
+def _call(p: fb.Provider, text: str, recent: list[dict], apps: list[str], timeout: float,
+          active: str = "") -> dict:
     user = f"최근 한 일:\n{_recent_text(recent)}\n"
+    if active:
+        user += f"지금 맨 앞에 있는 창: {active[:120]}\n"
     if apps:
         user += "이 PC 에 등록된 프로그램: " + ", ".join(apps[:40]) + "\n"
     user += f"\n사용자 말: {text}"
@@ -160,7 +172,7 @@ def _calls(obj: dict) -> list[tuple[str, dict]]:
 
 
 def ask(text: str, settings: dict, recent: list[dict] | None = None, apps: list[str] | None = None,
-        timeout: float | None = None) -> list[tuple[str, dict]] | None:
+        timeout: float | None = None, active: str = "") -> list[tuple[str, dict]] | None:
     """고른 도구들 [(이름, 값)]. 못 고르면 None (-> 대화로)."""
     budget = float(timeout if timeout is not None else settings.get("intent_ai_sec", 2.5))
     provs = [p for p in fb.order(settings) if p.kind == "http"]
@@ -175,7 +187,7 @@ def ask(text: str, settings: dict, recent: list[dict] | None = None, apps: list[
             if left < 0.4:
                 return
             try:
-                obj = _call(p, text, recent or [], apps or [], left)
+                obj = _call(p, text, recent or [], apps or [], left, active)
                 result["calls"] = _calls(obj)
                 result["by"] = p.label
                 return
@@ -206,6 +218,17 @@ def to_intents(calls: list[tuple[str, dict]], text: str):
     for name, a in calls:
         if name == "chat":
             return None
+        if name == "find_file":
+            words = [_s(w, 40) for w in (a.get("words") or []) if _s(w, 40)][:4]
+            kind = _s(a.get("kind"), 10)
+            when = _s(a.get("when"), 10)
+            if words or kind:
+                out.append(("find_file", {"words": words, "kind": kind if kind in winctl.FILE_KINDS else "",
+                                          "when": when, "act": "open" if a.get("open") else "find"}))
+            continue
+        if name == "undo":
+            out.append(("undo", {}))
+            continue
         if name == "clarify":
             q = _s(a.get("question"), 120)
             return [("clarify", {"question": q})] if q else None

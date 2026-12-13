@@ -187,6 +187,9 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("history_forget")
     if re.fullmatch(r"(내\s*)?기억\s*(을\s*|를\s*)?(다\s*|전부\s*|모두\s*|싹\s*)?(지워|삭제|없애)(\s*줘|\s*줄래|\s*주세요)?", t):
         return Intent("recipe_forget", {"all": True})
+    import pc_commands as _pcu
+    if _pcu.is_undo(t):
+        return Intent("undo")
     import history as _history
     rc = _history.parse(t)
     if rc:

@@ -81,7 +81,7 @@ def _deepgram_key() -> str:
 
 
 PC_KINDS = {"close_app", "switch_window", "window", "open_settings", "open_folder", "open_recent_download",
-            "clipboard_read", "clipboard_ask", "type_text", "hush", "recycle_empty"}
+            "clipboard_read", "clipboard_ask", "type_text", "hush", "recycle_empty", "undo", "find_file"}
 
 
 def _euro(word: str) -> str:
@@ -812,10 +812,21 @@ class Assistant:
                 self._say("화면을 잠글게요.")
         elif k == "volume":
             actions.volume(p["dir"], p.get("amount", 10))
+            back = {"up": "down", "down": "up", "mute": "mute"}.get(p["dir"])
+            if back:
+                amt = p.get("amount", 10)
+                self._set_undo("소리 원래대로", lambda: actions.volume(back, amt))
             self._say({"up": "소리 키웠어요.", "down": "소리 줄였어요.", "mute": "음소거를 바꿨어요.",
                        "set": f"볼륨 {p.get('amount')}으로 맞췄어요."}[p["dir"]])
         elif k == "media":
+            u = getattr(self, "_undo", None)
+            if (u and u[2] == "close" and time.time() - u[3] < 120
+                    and re.search(r"다시\s*(켜|열어)", text or "")):
+                self.run_intent(Intent("undo", {}), text, follow_up)
+                return
             actions.media(p["cmd"])
+            if p["cmd"] == "play_pause":
+                self._set_undo("재생 상태 되돌리기", lambda: actions.media("play_pause"))
             self.ui.show("speaking", reply={"next": "다음 곡", "prev": "이전 곡", "play_pause": "재생/일시정지",
                                             "stop": "정지"}[p["cmd"]])
         elif k == "reminder":
@@ -923,7 +934,13 @@ class Assistant:
             self._routing = False
 
     def _ai_route_now(self, intent_ai, text: str, follow_up: bool, recent: list, apps: list) -> bool:
-        calls = intent_ai.ask(text, self.settings, recent, apps)
+        try:
+            import winctl
+            w = winctl.foreground()
+            fg = f"{w.title} ({w.exe})" if w else ""
+        except Exception:  # noqa: BLE001
+            fg = ""
+        calls = intent_ai.ask(text, self.settings, recent, apps, active=fg or "")
         if not calls:
             return False
         steps = intent_ai.to_intents(calls, text)
@@ -946,6 +963,49 @@ class Assistant:
                 break
         return True
 
+    def _find_file(self, p: dict) -> None:
+        import winctl
+        from datetime import timedelta
+        now = datetime.now()
+        day0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        since = {"오늘": day0, "어제": day0 - timedelta(days=1), "그저께": day0 - timedelta(days=2),
+                 "그제": day0 - timedelta(days=2), "이번주": day0 - timedelta(days=now.weekday()),
+                 "지난주": day0 - timedelta(days=now.weekday() + 7), "최근": now - timedelta(days=3),
+                 "최근에": now - timedelta(days=3), "방금": now - timedelta(hours=3),
+                 "아까": now - timedelta(hours=6)}.get(p.get("when") or "")
+        exts = winctl.FILE_KINDS.get(p.get("kind") or "", ())
+        words = list(p.get("words") or [])
+        label = " ".join(words) or (p.get("kind") or "") or "그"
+        self.ui.show("thinking", reply=f"{label} 파일 찾는 중")
+        files = winctl.find_files(words, exts, since.timestamp() if since else 0.0)
+        if not files:
+            self._say(f"바탕화면, 문서, 다운로드에서 {label} 파일을 못 찾았어요.")
+            return
+        f = files[0]
+        more = f" 비슷한 파일이 {len(files) - 1}개 더 있어요." if len(files) > 1 else ""
+        if p.get("act") == "open" and f.suffix.lower() not in winctl.RUN_EXTS:
+            actions.open_path(str(f))
+            self._remember("open_file", f"{label} 파일", f.name, str(f))
+            self._say(f"{f.stem} 열었어요.{more}")
+        else:
+            winctl.reveal(f)
+            where = f.parent.name or str(f.parent)
+            self._say(f"{where} 폴더에 있는 {f.name}이에요. 탐색기로 보여 드릴게요.{more}")
+
+    def _set_undo(self, label: str, fn, kind: str = "") -> None:
+        """방금 한 일을 되돌리는 방법 하나만 기억 ('방금 거 취소')."""
+        self._undo = (label, fn, kind, time.time())
+
+    def _reopen_tabs(self, wins: list) -> None:
+        import winctl
+        if not wins:
+            return
+        winctl.focus(wins[0])
+        time.sleep(0.15)
+        for _ in wins:
+            actions.hotkey("ctrl", "shift", "t")
+            time.sleep(0.1)
+
     def _pc_intent(self, k: str, p: dict, text: str, follow_up: bool) -> None:
         import winctl
         apps = self.settings.get("apps", [])
@@ -955,12 +1015,17 @@ class Assistant:
                 self._say(f"켜져 있는 {p['name']} 창을 못 찾았어요.")
                 return
             if in_browser:
-                for w in wins[:3]:
+                closed = wins[:3]
+                for w in closed:
                     winctl.close_tab(w)
                     time.sleep(0.15)
+                self._set_undo(f"{p['name']} 다시 열기", lambda: self._reopen_tabs(closed), "close")
             else:
                 for w in wins[:6]:
                     winctl.close(w)
+                name_ = p["name"]
+                self._set_undo(f"{name_} 다시 켜기", lambda: self.run_intent(Intent("open_app", {"name": name_}),
+                                                                         name_ + " 켜줘", False), "close")
             self._remember("close_app", text, p["name"])
             self._say(f"{p['name']} 닫았어요.")
         elif k == "switch_window":
@@ -976,6 +1041,7 @@ class Assistant:
             op = p["op"]
             if op == "desktop":
                 winctl.show_desktop()
+                self._set_undo("창 다시 띄우기", winctl.show_desktop)
                 self._say("바탕화면이에요.")
                 return
             fg = winctl.foreground()
@@ -990,10 +1056,17 @@ class Assistant:
                 self._say("앞에 있는 창을 못 찾았어요.")
                 return
             if op == "close":
-                winctl.close(fg)
-                self._say("창을 닫았어요.")
+                if fg.exe in winctl.BROWSERS:
+                    winctl.close_tab(fg)
+                    self._set_undo("닫은 탭 다시 열기", lambda: self._reopen_tabs([fg]), "close")
+                    self._say("탭을 닫았어요.")
+                else:
+                    winctl.close(fg)
+                    self._undo = None
+                    self._say("창을 닫았어요.")
             else:
                 winctl.show(fg, op)
+                self._set_undo("창 크기 되돌리기", lambda: winctl.show(fg, "restore"))
                 self._say("창을 내렸어요." if op == "min" else "창을 크게 했어요.")
         elif k == "open_settings":
             winctl.open_settings(p.get("uri") or "ms-settings:")
@@ -1031,9 +1104,24 @@ class Assistant:
                 self._chat(text, follow_up, context="복사해 둔 글:\n" + clip[:4000], record=False)
         elif k == "type_text":
             actions.type_text(p["text"])
+            self._set_undo("입력한 글 지우기", lambda: actions.hotkey("ctrl", "z"))
             self._say("입력했어요.")
         elif k == "hush":
             self.ui.show("listening")
+        elif k == "find_file":
+            self._find_file(p)
+        elif k == "undo":
+            u = getattr(self, "_undo", None)
+            if not u or time.time() - u[3] > 600:
+                self._say("되돌릴 수 있는 게 없어요.")
+                return
+            self._undo = None
+            try:
+                u[1]()
+                self._say(f"{u[0]} 했어요.")
+            except Exception:  # noqa: BLE001
+                log.exception("되돌리기 실패")
+                self._say("되돌리지 못했어요.")
         elif k == "recycle_empty":
             self.pending = {"type": "recycle_empty"}
             self._say("휴지통을 비우면 되돌릴 수 없어요. 비울까요?")
