@@ -215,6 +215,74 @@ def calc(t: str) -> str | None:
     return f"{out}{'예요' if last in '2459' else '이에요'}."
 
 
+_WD = "월화수목금토일"
+
+
+def date_answer(t: str, now=None) -> str | None:
+    """'크리스마스까지 며칠 남았어', '다음 주 금요일 며칠이야', '3월 1일 무슨 요일이야' 를 바로 계산합니다."""
+    import datetime as _dt
+    now = now or _dt.datetime.now()
+    today = now.date()
+    if not re.search(r"(며칠\s*(이야|이지|이에요|이냐|인지|야|남았|$)|몇\s*일\s*(이야|남았)|무슨\s*요일|몇\s*요일|디데이|d ?데이|까지\s*며칠)", t):
+        return None
+    target, name = None, ""
+    m = re.search(r"(\d{1,2})\s*월\s*(\d{1,2})\s*일", t)
+    if m:
+        try:
+            target = _dt.date(today.year, int(m.group(1)), int(m.group(2)))
+        except ValueError:
+            return None
+        name = f"{int(m.group(1))}월 {int(m.group(2))}일"
+        if target < today and re.search(r"(남았|까지|디데이)", t):
+            target = target.replace(year=today.year + 1)
+    elif "크리스마스" in t:
+        target, name = _dt.date(today.year, 12, 25), "크리스마스"
+        if target < today:
+            target = target.replace(year=today.year + 1)
+    elif re.search(r"(새해|신정|연말)", t):
+        target, name = _dt.date(today.year + 1, 1, 1), "새해"
+    else:
+        m = re.search(r"(이번\s*주|다음\s*주|다다음\s*주|저번\s*주|지난\s*주)?\s*([월화수목금토일])요일", t)
+        if m and m.group(1):
+            off = {"이번": 0, "다음": 7, "다다음": 14, "저번": -7, "지난": -7}[re.sub(r"\s*주", "", m.group(1))]
+            monday = today - _dt.timedelta(days=today.weekday())
+            target = monday + _dt.timedelta(days=off + _WD.index(m.group(2)))
+            name = f"{m.group(1)} {m.group(2)}요일"
+        else:
+            for w, d in (("모레", 2), ("내일", 1), ("어제", -1), ("그저께", -2), ("글피", 3)):
+                if w in t:
+                    target, name = today + _dt.timedelta(days=d), w
+                    break
+            m2 = re.search(r"(\d+)\s*일\s*(뒤|후)", t)
+            if m2 and not target:
+                target, name = today + _dt.timedelta(days=int(m2.group(1))), f"{m2.group(1)}일 뒤"
+    if not target:
+        return None
+    if re.fullmatch(r"\d+월 \d+일", name) and target < today and not re.search(r"(지났|였|었)", t):
+        target = target.replace(year=today.year + 1)
+    wd = _WD[target.weekday()]
+    days = (target - today).days
+
+    def eun(w: str) -> str:
+        c = w[-1]
+        if "가" <= c <= "힣":
+            return w + ("은" if (ord(c) - 0xAC00) % 28 else "는")
+        return w + "은"
+    if "요일" in name:
+        what = f"{target.month}월 {target.day}일이에요."
+    elif re.fullmatch(r"\d+월 \d+일", name):
+        what = f"{wd}요일이에요."
+    else:
+        what = f"{target.month}월 {target.day}일 {wd}요일이에요."
+    if re.search(r"(남았|까지|디데이|d ?데이)", t):
+        if days == 0:
+            return f"{eun(name)} 오늘이에요."
+        if days < 0:
+            return f"{eun(name)} {-days}일 지났어요."
+        return f"{name}까지 {days}일 남았어요. {target.month}월 {target.day}일 {wd}요일이에요."
+    return f"{eun(name)} {what}"
+
+
 def split_compound(t: str) -> list[tuple[str, str]]:
     """'A 하고 B' 를 나눌 수 있는 후보들 [(A 명령형, B)]."""
     out = []
@@ -548,6 +616,9 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     # 11) 시간/날짜
     if re.search(r"(지금\s*)?몇\s*시(야|에요|예요|지|니|냐)?$", t) or _has(t, "시간 알려", "현재 시간"):
         return Intent("time")
+    da = date_answer(t)
+    if da:
+        return Intent("calc", {"say": da})
     if _has(t, "며칠", "몇 월 며칠", "무슨 요일", "오늘 날짜"):
         return Intent("date")
 

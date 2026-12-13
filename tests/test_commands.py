@@ -27,3 +27,14 @@ def test_what_can_you_do_answers_locally():
     import commands
     assert commands.parse("뭐 할 수 있어").kind == "help"
     assert commands.parse("오늘 뭐 할까").kind == "chat"
+
+
+def test_date_questions_answer_locally():
+    import datetime as dt
+    import commands
+    now = dt.datetime(2026, 12, 13, 20, 0)
+    assert commands.date_answer("크리스마스까지 며칠 남았어", now) == "크리스마스까지 12일 남았어요. 12월 25일 금요일이에요."
+    assert commands.date_answer("다음 주 금요일 며칠이야", now) == "다음 주 금요일은 12월 18일이에요."
+    assert commands.date_answer("3월 1일 무슨 요일이야", now) == "3월 1일은 월요일이에요."
+    assert commands.date_answer("택배 내일 언제 와", now) is None
+    assert commands.date_answer("배송 며칠 걸려", now) is None
