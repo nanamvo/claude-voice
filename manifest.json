@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.17",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.17.zip",
-  "notes": "박수로 부르기 기능과 설정 스위치를 뺐어요",
-  "sha256": "b544d14c764f3f852f29be910e56fd44c9ccdc6276df1c35859e1f7555df5845",
-  "size": 677034,
-  "sig": "jiuO/qMoUlwuQ5pO58lS2xIulexvFXw8Nqyk54wuiDoYkMQo1C1H1NZpqWyIfGZo5qZaywlC9/5G3qvQmBPpBg=="
+  "version": "2026.12.13.18",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.18.zip",
+  "notes": "화면 보고 답하기(이거 뭐야·번역·요약·에러), 최근 기록 기억(아까 보던 영상 다시·기록 지워)",
+  "sha256": "7b97c373092f483ca7dd8eae89df955b41a92003298f07a0234280acbf4d52b8",
+  "size": 690562,
+  "sig": "ffcR1CCW+89Sym7xlemMIa1wVtzVSw7Nh9QEPfyQoNtozy7YROa+sU+QQaWj6Qb5ZadrN9E8/+SJl6AbTmTtCw=="
 }
