@@ -81,7 +81,7 @@ def _deepgram_key() -> str:
 
 
 PC_KINDS = {"close_app", "switch_window", "window", "open_settings", "open_folder", "open_recent_download",
-            "clipboard_read", "clipboard_ask", "type_text", "hush", "recycle_empty", "undo", "find_file", "repeat", "now_playing", "thanks", "yt_key", "yt_speed"}
+            "clipboard_read", "clipboard_ask", "type_text", "hush", "recycle_empty", "undo", "find_file", "repeat", "now_playing", "thanks", "yt_key", "yt_speed", "multi", "monitor_off", "dark_mode", "brightness"}
 
 
 def _iga(word: str) -> str:
@@ -1123,7 +1123,31 @@ class Assistant:
                 self._say("창을 내렸어요." if op == "min" else "창을 크게 했어요.")
         elif k == "open_settings":
             winctl.open_settings(p.get("uri") or "ms-settings:")
-            self._say(f"{p.get('name') or ''} 설정을 열었어요.".strip())
+            if p.get("toggle"):
+                self._say(f"{p.get('name')} 켜고 끄기는 윈도우가 막아 둬서 설정 화면을 열었어요. 거기서 눌러 주세요.")
+            else:
+                self._say(f"{p.get('name') or ''} 설정을 열었어요.".strip())
+        elif k == "monitor_off":
+            self._say("화면을 끌게요. 마우스를 움직이면 다시 켜져요.")
+            threading.Thread(target=actions.monitor_off, daemon=True).start()
+        elif k == "dark_mode":
+            try:
+                was = actions.dark_mode(p["on"])
+            except Exception:  # noqa: BLE001
+                log.exception("어두운 모드 바꾸기 실패")
+                winctl.open_settings("ms-settings:colors")
+                self._say("바로 바꾸지 못해서 색 설정을 열었어요.")
+                return
+            self._set_undo("화면 모드 원래대로", lambda: actions.dark_mode(was))
+            self._say("어두운 모드로 바꿨어요." if p["on"] else "밝은 모드로 바꿨어요.")
+        elif k == "brightness":
+            self.ui.show("thinking", reply="밝기 바꾸는 중")
+            v = actions.brightness(p.get("dir", ""), p.get("value"))
+            if v is None:
+                winctl.open_settings("ms-settings:display")
+                self._say("이 모니터는 밝기를 말로 못 바꿔요. 디스플레이 설정을 열었어요. 모니터 버튼으로도 바꿀 수 있어요.")
+            else:
+                self._say(f"밝기를 {v}%로 했어요.")
         elif k == "open_folder":
             path = winctl.folder_path(p["name"])
             if path and path.exists():
@@ -1174,6 +1198,8 @@ class Assistant:
             self._find_file(p)
         elif k in ("yt_key", "yt_speed"):
             self._video_keys(k, p)
+        elif k == "multi":
+            self._run_steps(p["steps"], text, follow_up)
         elif k == "undo":
             u = getattr(self, "_undo", None)
             if (not u or time.time() - u[3] > 600) and p.get("ctrlz"):
@@ -1193,6 +1219,22 @@ class Assistant:
         elif k == "recycle_empty":
             self.pending = {"type": "recycle_empty"}
             self._say("휴지통을 비우면 되돌릴 수 없어요. 비울까요?")
+
+    def _run_steps(self, steps: list, text: str, follow_up: bool) -> None:
+        """여러 단계를 차례로. 중간 대답은 모아서 마지막에 한 번에 말함."""
+        said: list[str] = []
+        self._collect = said
+        try:
+            for i, (kind, params, part) in enumerate(steps):
+                if i:
+                    time.sleep(1.2 if steps[i - 1][0] in ("open_app", "open_site", "switch_window") else 0.3)
+                self.run_intent(Intent(kind, params), part, follow_up)
+                if self.pending:
+                    break
+        finally:
+            self._collect = None
+        if said:
+            self._say(" ".join(dict.fromkeys(said)))
 
     def _video_keys(self, k: str, p: dict) -> None:
         """유튜브 영상 조작: 유튜브 창을 앞으로 가져와 단축키를 누름."""
@@ -2181,6 +2223,9 @@ class Assistant:
 
     def _say(self, text: str, keep_ui: str | None = None, display: str | None = None) -> None:
         text = strip_ai_tags(text or "")
+        if getattr(self, "_collect", None) is not None and text:
+            self._collect.append(text)
+            return
         if not text or time.time() < self.speaker.hush_until:
             return   # 방금 말로 멈췄으면 같은 대답의 남은 말은 하지 않음
         self.ui.show(keep_ui or "speaking", reply=display or text)

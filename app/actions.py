@@ -489,5 +489,60 @@ def power(cmd: str) -> None:
         subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], creationflags=0x08000000)
 
 
+def monitor_off() -> None:
+    """화면만 끔 (마우스를 움직이거나 키를 누르면 다시 켜짐)."""
+    _record("monitor_off")
+    if not IS_WIN:
+        return
+    import ctypes
+    time.sleep(2.5)   # 말이 끝난 뒤에 끄도록 잠깐 기다림
+    ctypes.windll.user32.PostMessageW(0xFFFF, 0x0112, 0xF170, 2)
+
+
+def dark_mode(on: bool) -> bool:
+    """윈도우 앱·작업 표시줄 어두운 모드 켜고 끄기. 바꾸기 전 값을 돌려줌 (되돌리기용)."""
+    _record("dark_mode", on)
+    if not IS_WIN:
+        return not on
+    import winreg
+    key = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+        try:
+            was_dark = winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
+        except OSError:
+            was_dark = False
+        for name in ("AppsUseLightTheme", "SystemUsesLightTheme"):
+            winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, 0 if on else 1)
+    try:   # 열린 창들이 바로 바뀌도록 알림
+        import ctypes
+        res = ctypes.c_ulong()
+        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "ImmersiveColorSet", 2, 300, ctypes.byref(res))
+    except Exception:  # noqa: BLE001
+        pass
+    return was_dark
+
+
+def brightness(dir_: str = "", value: int | None = None) -> int | None:
+    """모니터 밝기 (노트북·일부 모니터만). 바뀐 값, 못 바꾸면 None."""
+    _record("brightness", dir_, value)
+    if not IS_WIN:
+        return 50 if value is None else value
+    ps = ("$m=Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop|Select -First 1;"
+          "$c=[int]$m.CurrentBrightness;")
+    if value is not None:
+        ps += f"$n={int(value)};"
+    else:
+        ps += "$n=$c" + ("+20" if dir_ == "up" else "-20") + ";"
+    ps += ("if($n -gt 100){$n=100};if($n -lt 0){$n=0};"
+           "(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods|Select -First 1)|"
+           "Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout=1;Brightness=[byte]$n}|Out-Null;$n")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                             timeout=6, creationflags=0x08000000)
+        return int(out.stdout.strip().splitlines()[-1]) if out.returncode == 0 and out.stdout.strip() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def screenshot() -> None:
     hotkey("win", "shift", "s")

@@ -393,3 +393,37 @@ def test_ctrl_z_when_nothing_to_undo_but_user_says_execute_undo():
     actions.performed.clear()
     a.handle_segment(seg("클로드 실행 취소"))
     assert ("hotkey", ("ctrl", "z")) in actions.performed
+
+
+def test_two_orders_in_one_sentence_run_in_order():
+    from commands import parse
+    i = parse("크롬 열고 네이버 들어가")
+    assert i.kind == "multi" and [s[0] for s in i.params["steps"]] == ["open_app", "open_site"]
+    i = parse("유튜브 켜고 아이유 노래 틀어줘")
+    assert i.kind == "youtube" and i.params["query"] == "아이유 노래"
+    i = parse("메모장 켜서 안녕하세요라고 써줘")
+    assert [s[0] for s in i.params["steps"]] == ["open_app", "type_text"]
+    for t in ("나 오늘 피곤하고 졸려", "공부하고 싶은데 노래 추천해줘", "유튜브에서 고양이 영상 틀어줘", "검색해서 알려줘"):
+        assert parse(t).kind != "multi", t
+    a = make()
+    actions.performed.clear()
+    a.handle_segment(seg("클로드 볼륨 줄이고 유튜브 멈춰"))
+    assert ("hotkey", ("volume_down",)) in actions.performed
+    assert len(a.said) >= 1 and "소리" in a.said[-1]
+
+
+def test_screen_settings_by_voice():
+    from commands import parse
+    assert parse("모니터 꺼").kind == "monitor_off"
+    assert parse("다크 모드로 바꿔").params == {"on": True}
+    assert parse("라이트 모드로").params == {"on": False}
+    assert parse("밝기 50으로").params == {"value": 50}
+    assert parse("다크 모드가 뭐야").kind == "chat"
+    a = make()
+    actions.performed.clear()
+    a.handle_segment(seg("클로드 다크 모드로 바꿔"))
+    assert ("dark_mode", True) in actions.performed and "어두운 모드" in a.said[-1]
+    a.handle_segment(seg("되돌려 줘"))
+    assert ("dark_mode", False) in actions.performed
+    a.handle_segment(seg("클로드 와이파이 꺼줘"))
+    assert "와이파이 켜고 끄기는" in a.said[-1]

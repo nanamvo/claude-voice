@@ -78,6 +78,30 @@ def parse_pc(t: str, raw: str):
     if re.search(r"휴지통\s*(을\s*|를\s*)?(좀\s*)?(비워|비우|정리|청소)", t):
         return "recycle_empty", {}
 
+    # 화면 끄기, 어두운 모드, 밝기, 와이파이·블루투스
+    if re.fullmatch(r"(모니터|화면|디스플레이)\s*(좀\s*)?(꺼|끄기|꺼\s*놔|꺼\s*둬)" + _TAIL, t):
+        return "monitor_off", {}
+    m = re.fullmatch(r"(다크\s*모드|어두운\s*모드|라이트\s*모드|밝은\s*모드|화이트\s*모드)\s*(로|으로)?\s*(좀\s*)?(켜|꺼|바꿔|해|변경해|전환해)?" + _TAIL, t)
+    if m and (m.group(4) or m.group(2)):
+        dark = bool(re.match(r"(다크|어두운)", m.group(1)))
+        if m.group(4) == "꺼":
+            dark = not dark
+        return "dark_mode", {"on": dark}
+    m = re.fullmatch(r"(화면\s*|모니터\s*)?밝기\s*(를\s*|좀\s*)*(올려|높여|밝게|키워|내려|낮춰|어둡게|줄여|(\d+)\s*(으로|로)?\s*(해|맞춰)?)" + _TAIL, t) or \
+        re.fullmatch(r"화면\s*(좀\s*)?(더\s*)?(밝게|어둡게)\s*(해)?" + _TAIL, t)
+    if m:
+        num = re.search(r"\d+", t)
+        if num:
+            return "brightness", {"value": int(num.group())}
+        return "brightness", {"dir": "up" if re.search(r"(올려|높여|밝게|키워)", t) else "down"}
+    m = re.fullmatch(r"(와이\s*파이|wifi|블루투스|야간\s*모드|비행기\s*모드|방해\s*금지)\s*(좀\s*)?(켜|꺼|연결해|끊어)" + _TAIL, t)
+    if m:
+        import winctl
+        word = m.group(1).replace(" ", "") if "와이" in m.group(1) else m.group(1)
+        word = {"와이파이": "와이파이", "wifi": "와이파이"}.get(word, word)
+        uri = winctl.settings_page(word) or ("ms-settings:network-airplanemode" if "비행기" in word else "ms-settings:")
+        return "open_settings", {"name": word, "uri": uri, "toggle": m.group(3)}
+
     # 윈도우 설정 화면
     m = re.search(r"^(.+?)\s*설정\s*(창|화면|페이지)?\s*(좀\s*)?(열어|켜|들어가|보여|띄워|가|바꾸|바꿔)", t) or \
         re.fullmatch(r"(.+?)\s*설정\s*(창|화면)?\s*(좀)?", t)

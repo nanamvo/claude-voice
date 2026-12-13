@@ -142,7 +142,58 @@ def is_live_question(t: str) -> bool:
     return bool(re.search(_ASK, t)) or bool(re.search(r"(오늘|어제|내일|지금|요즘|최근|이번 ?주|올해)", t))
 
 
+
+# ---- 한 번에 두 가지 시키기 ("크롬 열고 네이버 들어가", "볼륨 줄이고 유튜브 멈춰")
+_STEM = {"켜": "켜", "열": "열어", "열어": "열어", "끄": "꺼", "꺼": "꺼", "줄이": "줄여", "올리": "올려",
+         "낮추": "낮춰", "높이": "높여", "멈추": "멈춰", "닫": "닫아", "닫아": "닫아", "틀": "틀어", "틀어": "틀어",
+         "들어가": "들어가", "찾": "찾아", "찾아": "찾아", "검색하": "검색해", "검색해": "검색해", "하": "해", "해": "해",
+         "띄우": "띄워", "띄워": "띄워", "재생하": "재생해", "실행하": "실행해", "실행해": "실행해",
+         "최소화하": "최소화해", "정지하": "정지해", "음소거하": "음소거해", "알려 주": "알려 줘", "보여 주": "보여 줘"}
+
+
+def split_compound(t: str) -> list[tuple[str, str]]:
+    """'A 하고 B' 를 나눌 수 있는 후보들 [(A 명령형, B)]."""
+    out = []
+    for m in re.finditer(r"(고\s*나서|고서|고|어서|아서|서|그리고)\s+", t):
+        left, right = t[: m.start()].strip(), t[m.end():].strip()
+        if not left or len(right) < 2:
+            continue
+        word = re.sub(r"\s", "", m.group(1))
+        if word == "그리고":
+            out.append((left, right))
+            continue
+        if word in ("어서", "아서"):
+            out.append((left + word[0], right))
+        for k in sorted(_STEM, key=len, reverse=True):
+            if left.endswith(k):
+                out.append((left[: len(left) - len(k)] + _STEM[k], right))
+                break
+    return out
+
+
+MULTI_OK = {"open_app", "open_site", "close_app", "volume", "media", "youtube", "search", "type_text", "hotkey",
+            "window", "switch_window", "yt_key", "yt_speed", "time", "weather", "reminder", "find_file", "open_folder"}
+
+
 def parse(text: str, learned: list[dict] | None = None) -> Intent:
+    one = _parse_one(text, learned)
+    t = normalize(text)
+    if one.kind in MULTI_OK and not re.search(r"(고|서|그리고)\s", t):
+        return one
+    for left, right in split_compound(t):
+        a, b = _parse_one(left, learned), _parse_one(right, learned)
+        if a.kind in MULTI_OK and b.kind in MULTI_OK:
+            steps = [(a.kind, a.params, left), (b.kind, b.params, right)]
+            # "유튜브 켜고 아이유 노래 틀어줘": 유튜브 여는 건 뒤 단계가 알아서 함
+            if b.kind == "youtube" and a.kind in ("open_site", "open_app", "youtube") and "유튜브" in left and not a.params.get("query"):
+                steps = steps[1:]
+            if len(steps) == 1:
+                return Intent(b.kind, b.params)
+            return Intent("multi", {"steps": steps})
+    return one
+
+
+def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     raw = text
     t = normalize(text)
     if not t:
@@ -278,7 +329,7 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
     if _has(t, "알려", "알림", "알람", "타이머", "깨워", "리마인드"):
         pr = parse_reminder(t)
         if pr:
-            return Intent("reminder", {"due": pr.due, "label": pr.label, "kind": pr.kind})
+            return Intent("reminder", {"due": pr.due, "label": ("기상" if pr.label == "알림" and "깨워" in t else pr.label), "kind": pr.kind})
         if _has(t, "알림", "알람", "타이머", "깨워", "리마인드") or \
                 re.search(r"(이따가?|나중에|있다가|이따 ?가|잊지 않게|까먹지 않게).*알려", t):
             return Intent("reminder_ask", {"request": raw})
