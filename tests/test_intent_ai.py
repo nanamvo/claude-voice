@@ -455,3 +455,11 @@ def test_chat_knows_what_was_just_done(tmp_path, monkeypatch):
     b.settings = {}
     note = b._note(False)
     assert "아이유 노래" in note and "방금" in note
+
+
+def test_common_mishearings_fixed():
+    import correct
+    assert correct.rule_fix("유튜브 꺼져") == "유튜브 꺼줘"
+    assert correct.rule_fix("불이 켜져 있는데") == "불이 켜져 있는데"
+    assert correct.rule_fix("넷플렉스 틀어줘") == "넷플릭스 틀어줘"
+    assert correct.rule_fix("1.5 배석") == "1.5배속"
