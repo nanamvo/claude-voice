@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.19",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.19.zip",
-  "notes": "대답 도중 '클로드, 그만'으로 멈추기, 설정창 새 디자인, '잠시만요' 하고 사라지지 않게 고침",
-  "sha256": "0cdc7dffdf1ad23042e3ff8bd25746750716c5800c212af66d3f5a988c7c053d",
-  "size": 710929,
-  "sig": "qEh82njTPu04JTtEmYFjvtKwc+zKAyPHvc9s/FfNcKXP04B/7Oob55fA06IA87h2JZkClApgwy1G8xs9iHcwCA=="
+  "version": "2026.12.13.20",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.20.zip",
+  "notes": "메아리 제거(스피커로 들어도 '그만'·'클로드' 인식), 목소리 12개와 말투 7개, 빠르기·높낮이 조절과 미리 듣기, 목소리 서버가 느릴 때 8초 뒤 PC 목소리로 전환",
+  "sha256": "7f178d93a834d1d2686d479f41d9d1ebccb4da4e64023b089b1e0b5ac7ce367a",
+  "size": 720860,
+  "sig": "fB2HI2f4/b+e8ftQYnCr7KfOQS+F2HdqNt8JhLrDzK3JYa8w7AUVphsNfAY1AMc+lFRKFoPNSky/H7/RNvMtCA=="
 }
