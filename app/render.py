@@ -120,7 +120,7 @@ class View:
     scale: float = 1.0           # 화면 배율 (125% = 1.25)
     style: str = "calm"          # 노치 색: calm | coral | color
     orb: tuple | None = None     # 지금 구슬 색 (상태가 바뀔 때 부드럽게 넘어가도록 overlay 가 섞어서 줌)
-    look: str = "sphere"         # 노치 모양: sphere | rings | strands | simple
+    look: str = "sphere"         # 노치 모양: notch_fx.LOOKS 의 키 (sphere | rings | strands | ripple | ribbon | aurora | simple)
     born: float = 9.0            # 노치가 나타난 지 몇 초 (처음에 빛 구슬이 살짝 커졌다 자리 잡음)
 
 
@@ -135,7 +135,13 @@ FX_W, FX_H, FX_SIZE = 184, 44, 28   # 아하: 구 지름 28, 중심 왼쪽 26·�
 
 
 def is_fx(v: View) -> bool:
-    return v.look in ("sphere", "rings", "strands")
+    import notch_fx
+    return v.look in notch_fx.FX_LOOKS
+
+
+def is_wave(v: View) -> bool:
+    import notch_fx
+    return notch_fx.is_wave(v.look)
 
 
 def notch_target(v: View) -> tuple[float, float]:
@@ -324,11 +330,12 @@ def _fx(img: Image.Image, v: View, cx: float, cy: float, s: float, clip: bool = 
     import notch_fx
     st = v.state if v.state not in ("hidden", "hiding") else "idle"
     cols = _fx_cols(v)
-    if v.look == "strands" and st != "error":
+    if notch_fx.is_wave(v.look) and st != "error":
         # 왼쪽엔 상태 색 작은 빛, 오른쪽엔 빛 실 (예전 막대 자리)
         notch_fx._paste_glow(img, cx * s, cy * s, notch_fx._mix(cols[0], (255, 255, 255), 0.3), 7 * s)
-        em = notch_fx.draw("strands", st, v.level, v.t, FX_SIZE, cols, v.born, s)
-        x = (right_x if right_x is not None else v.w - 9 - 34) * s
+        em = notch_fx.draw(v.look, st, v.level, v.t, FX_SIZE, cols, v.born, s)
+        half = em.width / s / 2
+        x = (right_x if right_x is not None else v.w - 9 - max(34.0, half - 6)) * s
     else:
         em = notch_fx.draw(v.look, st, v.level, v.t, FX_SIZE, cols, v.born, s)
         x = cx * s
@@ -360,13 +367,13 @@ def _notch_text(img: Image.Image, v: View) -> None:
             f = font(int(12 * sc))
             tw = text_w(label, f)
             if fx:
-                x = (54 if v.look != "strands" else 44) * sc
+                x = (54 if not is_wave(v) else 44) * sc
             else:
                 x = img.width / 2 - tw / 2
             d.text((x, cy * sc), label, font=f, fill=_fade(LABEL if fx else SUB, a), anchor="lm")
         return
     ft = font(int(14 * sc), True)
-    x0 = ((54 if v.look != "strands" else 44) if fx else ear + 34) * sc
+    x0 = ((54 if not is_wave(v) else 44) if fx else ear + 34) * sc
     d.text((x0, cy * sc), "클로드", font=ft, fill=_fade(FG, a), anchor="lm")
     if label:
         d.text((x0 + text_w("클로드", ft) + 8 * sc, cy * sc), label, font=font(int(12 * sc)),
@@ -433,7 +440,7 @@ def render_popup(v: View) -> Image.Image:
     # 글자
     d = ImageDraw.Draw(out)
     ft = font(int(14 * sc), True)
-    tx = ox + (52 if is_fx(v) and v.look != "strands" else 42)
+    tx = ox + (52 if is_fx(v) and not is_wave(v) else 42)
     d.text((tx * sc, (oy + 26) * sc), "클로드", font=ft, fill=FG, anchor="lm")
     st = v.state if v.state not in ("hidden", "hiding") else "idle"
     lab = STATE_LABEL.get(st, "")

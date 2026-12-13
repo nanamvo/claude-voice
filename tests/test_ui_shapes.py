@@ -32,3 +32,15 @@ def test_fields_are_rounded_rect_not_capsule():
     UI._state["shape"] = "square"
     assert UI.radius(34, "field", px) == 4
     UI._state["shape"] = "round"
+
+
+def test_segmented_shared_variable_selects_nothing_for_other_values():
+    """노치 모양 두 줄(빛 구슬 / 선 물결)이 같은 값을 나눠 써도, 다른 줄 값이면 아무것도 안 골라진 것으로."""
+    import ui_shapes
+    seg = ui_shapes.Segmented.__new__(ui_shapes.Segmented)
+    seg.opts = [("sphere", "별빛 구"), ("rings", "빛 고리")]
+    class V:
+        def get(self):
+            return "aurora"
+    seg.var = V()
+    assert seg._index() == -1

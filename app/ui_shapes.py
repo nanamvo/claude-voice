@@ -278,7 +278,7 @@ class Segmented(tk.Canvas):
     def _index(self):
         keys = [k for k, _ in self.opts]
         v = self.var.get()
-        return keys.index(v) if v in keys else 0
+        return keys.index(v) if v in keys else -1   # 다른 줄의 Segmented 가 같은 값을 나눠 쓸 때 (노치 모양 두 줄)
 
     def _pick(self, i):
         self.var.set(self.opts[i][0])

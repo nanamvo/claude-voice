@@ -99,6 +99,8 @@ class Assistant:
         # 고른 목소리 대신 다른 목소리를 쓰게 되면 대답 끝에 한 번만 이유를 알려 줌
         self.speaker.on_fallback = self._notice_later
         self.speaker.record_status = True
+        self.speaker.notify_voice = str(self.settings.get("notify_voice", "auto"))
+        self.speaker.notify_online = bool(self.settings.get("notify_online", False))
         self._timing: dict | None = None
         self._warmed = 0.0
         self.brain = Brain(self.settings, BUILTIN_DESC)

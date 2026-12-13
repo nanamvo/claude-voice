@@ -271,8 +271,8 @@ class Overlay:
         style = str(self.settings.get("notch_style", "calm"))
         look = str(self.settings.get("notch_look", "sphere"))
         st = self.state if self.state not in ("hidden", "hiding") else "idle"
-        if look in ("sphere", "rings", "strands"):
-            import notch_fx
+        import notch_fx
+        if look in notch_fx.FX_LOOKS:
             hi, deep = notch_fx.colors(st)
             target = tuple(hi) + tuple(deep)   # 밝은 색 + 깊은 색을 같이 섞어 넘어감
         else:

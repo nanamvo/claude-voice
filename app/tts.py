@@ -74,7 +74,8 @@ class Speaker:
                 import json as _json
                 from config import data_dir as _dd
                 (_dd() / "voice_status.json").write_text(_json.dumps(
-                    {"chosen": self.voice, "used": voice, "reason": reason, "at": time.time()},
+                    {"chosen": self.voice, "used": voice, "reason": reason, "at": time.time(),
+                     "notify": getattr(self, "_notify_logged", None)},
                     ensure_ascii=False), encoding="utf-8")
             except Exception:  # noqa: BLE001
                 pass
@@ -153,7 +154,7 @@ class Speaker:
                 pass
         # 인터넷 목소리가 안 되면: PC 안 Supertonic 이 받아져 있으면 그걸로 (윈도우 기본 음성보다 훨씬 자연스러움)
         if not supertonic_tts.is_voice(self.voice) and (self.supertonic_engine is not None or supertonic_tts.ready()):
-            alt = "supertonic:M1" if self._is_male(self.voice) else "supertonic:F1"
+            alt = self.notify_voice_for()   # 설정의 '비슷한 PC 안 목소리' (없으면 같은 성별 1번)
             got = self._synth_supertonic(text, alt)
             if got:
                 self._note_used(alt, "인터넷 목소리 서버가 응답하지 않아서")
@@ -244,7 +245,9 @@ class Speaker:
             self._stop.clear()
             self.speaking.set()
             try:
-                path = self._local_neural(text)
+                path = self._online_notify(text) if self.notify_online else None
+                if path is None:
+                    path = self._local_neural(text)
                 if path:
                     try:
                         self._play_mp3(path)
@@ -263,11 +266,69 @@ class Speaker:
         """알림용: Supertonic 이 준비돼 있으면 PC 안에서 자연스러운 목소리로 (인터넷으로 안 보냄)."""
         if self.supertonic_engine is None and not supertonic_tts.ready():
             return None
-        voice = self.voice if supertonic_tts.is_voice(self.voice) else supertonic_tts.PREFIX + "F1"
+        voice = self.notify_voice_for()
+        if voice != getattr(self, "_notify_logged", None):
+            self._notify_logged = voice
+            log.info("알림 읽는 목소리: %s (고른 목소리 %s, 남이 보낸 글은 PC 안에서만 읽음)", voice, self.voice)
+            self._note_notify(voice)
         path = self.cache / f"notify_{threading.get_ident()}_{int(time.time() * 1000)}.wav"
         if supertonic_tts.synth(text[:600], voice, self.rate, path, engine=self.supertonic_engine):
             return path   # 캐시에 넣지 않음: 다 읽으면 지움
         return None
+
+    notify_voice = "auto"   # 설정 '알림 목소리': auto = 고른 목소리와 같은 성별의 PC 안 목소리
+    notify_online = False   # 설정 '알림도 고른 목소리로': 켜면 알림 글을 마이크로소프트 목소리 서버로 보내 고른 목소리로 읽음
+
+    def _online_notify(self, text: str) -> Path | None:
+        """알림을 고른 인터넷 목소리 그대로 (설정에서 켰을 때만). 캐시에 남기지 않고 다 읽으면 지움."""
+        if self.voice == "local" or supertonic_tts.is_voice(self.voice):
+            return None
+        path = self.cache / f"notify_{threading.get_ident()}_{int(time.time() * 1000)}.mp3"
+        try:
+            import edge_tts
+
+            async def run():
+                await edge_tts.Communicate(text[:600], self.voice, rate=self.rate, pitch=self.pitch).save(str(path))
+
+            asyncio.run(asyncio.wait_for(run(), timeout=self.synth_timeout))
+            if path.exists() and path.stat().st_size > 0:
+                if getattr(self, "_notify_logged", None) != self.voice:
+                    self._notify_logged = self.voice
+                    log.info("알림 읽는 목소리: %s (고른 목소리 그대로, 설정에서 켬)", self.voice)
+                    self._note_notify(self.voice)
+                return path
+        except Exception as e:  # noqa: BLE001
+            log.warning("알림을 고른 목소리로 만들지 못해 PC 안 목소리로 읽어요: %s", e or type(e).__name__)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return None
+
+    def notify_voice_for(self) -> str:
+        """알림(남이 보낸 글)을 읽을 PC 안 목소리. 고른 목소리가 PC 안 목소리면 그대로,
+        아니면 설정에서 고른 알림 목소리, 그것도 없으면 같은 성별 (남성 → M1, 여성 → F1)."""
+        if supertonic_tts.is_voice(self.voice):
+            return self.voice
+        if supertonic_tts.is_voice(self.notify_voice):
+            return self.notify_voice
+        return supertonic_tts.PREFIX + ("M1" if self._is_male(self.voice) else "F1")
+
+    def _note_notify(self, voice: str) -> None:
+        if not self.record_status:
+            return
+        try:
+            import json as _json
+            from config import data_dir as _dd
+            p = _dd() / "voice_status.json"
+            try:
+                d = _json.loads(p.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                d = {"chosen": self.voice, "used": self.used_voice or self.voice, "reason": self.fallback_reason}
+            d["notify"] = voice
+            p.write_text(_json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
 
     def say(self, text: str) -> None:
         """말이 끝날 때까지 기다립니다. stop() 으로 중간에 끊을 수 있습니다."""

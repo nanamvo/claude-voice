@@ -4,6 +4,10 @@
 - "sphere"  별빛 구   : 점 56개가 이어진 빛의 그물 공. 천천히 돌고, 말소리에 맞춰 점들이 바깥으로 퍼짐.
 - "rings"   빛 고리   : 기울어진 고리 세 개가 서로 다른 방향으로 도는 자이로. 가운데 빛 알맹이가 목소리에 맞춰 커짐.
 - "strands" 빛 실     : 세 가닥의 빛 실이 꼬이며 흐름. 말소리가 크면 물결이 커짐.
+선 물결 (점 없이 선만, 노치 오른쪽에 가로로 길게):
+- "ripple"  겹물결   : 가는 선 다섯 줄이 서로 다른 박자로 겹쳐 일렁임. 양 끝은 잔잔하고 가운데가 출렁임.
+- "ribbon"  빛 리본  : 한 장의 리본이 비틀리며 흐름. 앞면은 밝고, 뒤집히는 곳은 가는 선만 남음.
+- "aurora"  오로라   : 머리카락처럼 가는 선 아홉 줄이 다발로 흘러 비단처럼 퍼졌다 모임.
 
 색: 듣기=얼음빛 파랑, 생각=보라, 대답=금빛, 알림=흰빛, 오류=호박색. 깜빡이지 않고 '움직임'으로만 살아 있음을 보여 줌.
 가벼움: 점 위치는 미리 계산해 두고 회전만 함. 그림 크기는 노치 안 작은 칸(지름 30px 안팎)뿐이라
@@ -21,6 +25,9 @@ LOOKS = [
     ("sphere", "별빛 구 · 이어진 빛의 그물 공 (추천)"),
     ("rings", "빛 고리 · 서로 다르게 도는 고리 세 개"),
     ("strands", "빛 실 · 꼬이며 흐르는 세 가닥"),
+    ("ripple", "겹물결 · 가는 선 다섯 줄이 겹쳐 일렁임"),
+    ("ribbon", "빛 리본 · 비틀리며 흐르는 한 장의 리본"),
+    ("aurora", "오로라 · 비단처럼 퍼졌다 모이는 선 다발"),
     ("simple", "단순하게 · 지난 버전의 작은 점과 막대"),
 ]
 
@@ -46,6 +53,15 @@ PALETTE = {
 }
 # 상태별 도는 빠르기 (라디안/초)
 SPIN = {"listening": 0.55, "thinking": 2.2, "speaking": 0.9, "alert": 0.4, "error": 0.25, "idle": 0.15}
+
+
+# 노치 오른쪽에 가로로 길게 그리는 선 모양 (왼쪽엔 작은 상태 빛)
+WAVES = ("strands", "ripple", "ribbon", "aurora")
+FX_LOOKS = ("sphere", "rings") + WAVES
+
+
+def is_wave(look: str) -> bool:
+    return look in WAVES
 
 
 def colors(state: str) -> tuple:
@@ -130,6 +146,10 @@ def draw(look: str, state: str, level: float, t: float, size: float, col=None, b
         lvl = 0.0
     pop = 1.0 + 0.32 * math.exp(-born * 7.0) * math.cos(born * 9.0) if born < 0.9 else 1.0
     W = H = max(4, int(size * ss * 1.5))   # 퍼지는 빛을 위해 여유
+    if look in ("ripple", "ribbon", "aurora") and state == "thinking":
+        lvl = 0.22 + 0.12 * math.sin(t * 3.0)     # 생각 중에도 선이 살아 흐르게 (납작한 줄 방지)
+    if look in ("ripple", "ribbon", "aurora") and state != "error":
+        W, H = max(4, int(size * ss * 2.3)), max(4, int(size * ss * 1.3))
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     cx, cy = W / 2, H / 2
     R = size * ss * 0.5 * pop
@@ -139,6 +159,12 @@ def draw(look: str, state: str, level: float, t: float, size: float, col=None, b
         _rings(img, cx, cy, R, state, lvl, t, hi, deep)
     elif look == "strands":
         _strands(img, cx, cy, R, state, lvl, t, hi, deep)
+    elif look == "ripple":
+        _ripple(img, cx, cy, R, state, lvl, t, hi, deep)
+    elif look == "ribbon":
+        _ribbon(img, cx, cy, R, state, lvl, t, hi, deep)
+    elif look == "aurora":
+        _aurora(img, cx, cy, R, state, lvl, t, hi, deep)
     else:
         _sphere(img, cx, cy, R, state, lvl, t, hi, deep)
     return img
@@ -249,6 +275,121 @@ def _strands(img, cx, cy, R, state, lvl, t, hi, deep):
             prev = (x, y)
     out = _glow_pass(layer, R / 13, 1.5)
     img.alpha_composite(out)
+
+
+def _wave_speed(state: str) -> float:
+    return 1.6 + SPIN.get(state, 0.5) * 1.6
+
+
+def _poly(d, pts, col, a, lw):
+    if len(pts) > 1:
+        d.line(pts, fill=_rgba(col, a), width=lw, joint="curve")
+
+
+def _ripple(img, cx, cy, R, state, lvl, t, hi, deep):
+    """겹물결: 굵은 주선 한 줄(약 1.5px, 밝게) + 가는 보조선 세 줄(1px, 흐리게).
+    저마다 파장·속도·방향이 달라 겹쳤다 갈라짐. 양 끝은 (1-u²)² 로 한 점에 모이고,
+    가운데가 말소리만큼 출렁임. 빛 번짐은 주선에만 (보조선까지 번지면 뿌옇게 보임)."""
+    main = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    thin = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    dm, dt = ImageDraw.Draw(main), ImageDraw.Draw(thin)
+    span = img.width * 0.46
+    amp = R * (0.10 + 0.78 * lvl)
+    sp = _wave_speed(state)
+    n = 48
+    lw_main, lw_thin = max(2, round(R / 9.3)), max(1, round(R / 14))
+    specs = [  # (파장, 속도 배율, 위상, 밝기) 첫 줄이 주선
+        (3.1, 1.00, 0.0, 0.92),
+        (4.3, -0.80, 1.7, 0.58),
+        (2.4, 0.65, 3.1, 0.50),
+        (5.6, 1.35, 4.4, 0.42),
+    ]
+    for i, (k, v, ph, br) in enumerate(specs):
+        breathe = 0.65 + 0.35 * math.sin(t * (0.9 + 0.3 * i) + ph)
+        pts = []
+        for j in range(n + 1):
+            u = j / n * 2 - 1
+            env = (1 - u * u) ** 2
+            y = math.sin(u * k + t * sp * v + ph) * amp * env * breathe
+            if state == "thinking":   # 생각 중: 물결이 한쪽으로 흘러감
+                y += math.sin(u * 7 - t * 6 + i) * R * 0.06 * env
+            pts.append((cx + u * span, cy + y))
+        if i == 0:
+            _poly(dm, pts, _mix(deep, hi, 0.92), br, lw_main)
+        else:
+            _poly(dt, pts, _mix(deep, hi, 0.30 + 0.5 * br), br, lw_thin)
+    img.alpha_composite(thin)
+    img.alpha_composite(_glow_pass(main, R / 14, 0.9))
+
+
+def _ribbon(img, cx, cy, R, state, lvl, t, hi, deep):
+    """빛 리본: 가운데 줄을 따라 폭이 cos 로 바뀌어 비틀리는 것처럼 보임.
+    앞면(폭이 넓은 곳)은 반투명하게 채우고, 두 가장자리는 밝은 선."""
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    span = img.width * 0.45
+    amp = R * (0.10 + 0.45 * lvl)
+    sp = _wave_speed(state)
+    width = R * (0.30 + 0.25 * lvl)
+    n = 40
+    top, bot = [], []
+    for j in range(n + 1):
+        u = j / n * 2 - 1
+        env = (1 - u * u) ** 1.5
+        mid = math.sin(u * 2.6 + t * sp * 0.8) * amp * env
+        tw = math.cos(u * 4.4 - t * sp * 0.9)          # 비틀림: +1 앞면, 0 옆면, -1 뒷면
+        w = width * tw * env
+        x = cx + u * span
+        top.append((x, cy + mid - w, tw))
+        bot.append((x, cy + mid + w, tw))
+    # 면: 칸마다 사다리꼴로 채움, 앞면일수록 진하게
+    for j in range(n):
+        a0, a1, b0, b1 = top[j], top[j + 1], bot[j], bot[j + 1]
+        f = (a0[2] + a1[2]) / 2
+        face = abs(f)
+        col = _mix(deep, hi, 0.5 + 0.5 * f)
+        d.polygon([a0[:2], a1[:2], b1[:2], b0[:2]], fill=_rgba(col, 0.05 + 0.20 * face * face))
+    lw = max(1, int(R / 14))
+    _poly(d, [p[:2] for p in top], _mix(deep, hi, 0.9), 0.95, lw)
+    _poly(d, [p[:2] for p in bot], _mix(deep, hi, 0.55), 0.75, lw)
+    out = _glow_pass(layer, R / 13, 1.4)
+    img.alpha_composite(out)
+
+
+def _aurora(img, cx, cy, R, state, lvl, t, hi, deep):
+    """오로라: 다섯 줄이 같은 물결을 조금씩 어긋나게 타서 다발처럼 흐름.
+    왼쪽 1/3 에서는 한 줄로 모였다가 오른쪽으로 갈수록 부채처럼 퍼짐 (좌우가 달라 흔한 파형과 구분).
+    가운데 주선만 굵고 밝게(약 1.5px), 빛 번짐도 주선에만."""
+    main = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    thin = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    dm, dt = ImageDraw.Draw(main), ImageDraw.Draw(thin)
+    span = img.width * 0.46
+    amp = R * (0.14 + 0.62 * lvl)
+    spread = R * (0.30 + 0.40 * lvl + 0.06 * math.sin(t * 0.8))
+    sp = _wave_speed(state)
+    lw_main, lw_thin = max(2, round(R / 9.3)), max(1, round(R / 14))
+    lines = 5
+    n = 44
+    for i in range(lines):
+        f = i / (lines - 1) * 2 - 1                    # -1..1 다발 안 위치 (0 이 주선)
+        lag = f * 0.55
+        pts = []
+        for j in range(n + 1):
+            u = j / n * 2 - 1
+            env = (1 - u * u) ** 1.6
+            x = (u + 1 / 3) / (4 / 3)                  # 왼쪽 1/3 까지 0, 오른쪽 끝 1
+            fanw = 0.0 if x <= 0 else x * x * (3 - 2 * x)
+            base = math.sin(u * 3.0 + t * sp * 0.9 + lag * fanw) * 0.7 \
+                + math.sin(u * 5.3 - t * sp * 0.5 + lag * 1.7 * fanw) * 0.3
+            fan = (0.75 + 0.25 * math.sin(u * 2.2 + t * 1.1)) * spread * f * fanw
+            pts.append((cx + u * span, cy + base * amp * env + fan * (0.7 + 0.3 * env)))
+        if f == 0:
+            _poly(dm, pts, _mix(deep, hi, 0.92), 0.92, lw_main)
+        else:
+            c = 1 - abs(f)
+            _poly(dt, pts, _mix(deep, hi, 0.35 + 0.5 * c), 0.45 + 0.20 * c, lw_thin)
+    img.alpha_composite(thin)
+    img.alpha_composite(_glow_pass(main, R / 14, 0.9))
 
 
 def _error_mark(img, cx, cy, R, col):

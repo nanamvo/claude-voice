@@ -54,6 +54,16 @@ def load_defaults() -> dict:
         return json.load(f)
 
 
+# 프로그램마다 '처음 읽은 설정' 을 기억해 둠. 저장할 때 그 뒤에 이 프로그램이 바꾼 칸만 파일에 씀.
+# (비서가 켜져 있는 동안 설정 창에서 목소리를 바꿔 저장해도, 비서가 예전 설정 통째로 덮어써서
+#  목소리가 SunHi 로 돌아가던 문제 고침 — 2026-12-13 PC 기록: 저장값이 SunHi 로 남아 있었음)
+_bases: dict[int, dict] = {}
+
+
+def _remember(settings: dict) -> None:
+    _bases[id(settings)] = copy.deepcopy(settings)
+
+
 def load_settings() -> dict:
     """기본값 위에 사용자 설정을 덮어서 돌려줍니다."""
     with _lock:
@@ -77,6 +87,7 @@ def load_settings() -> dict:
             hc = find_hey_claude()
             if hc:
                 settings["anthropic_api_key"] = _env_value(hc / ".env", "ANTHROPIC_API_KEY")
+        _remember(settings)
         return settings
 
 
@@ -117,13 +128,46 @@ def _env_value(path: Path, key: str) -> str:
     return ""
 
 
+_MISSING = object()
+
+
+def changed_keys(settings: dict) -> dict:
+    """처음 읽은 뒤로 이 프로그램이 바꾼 칸만."""
+    base = _bases.get(id(settings))
+    if base is None:
+        return dict(settings)
+    return {k: v for k, v in settings.items() if base.get(k, _MISSING) != v}
+
+
 def save_settings(settings: dict) -> None:
+    """바꾼 칸만 지금 파일 위에 덮어씀. 다른 프로그램(설정 창·비서)이 그사이 저장한 값은 지키고,
+    그 새 값은 이 프로그램의 settings 에도 넣어 줌. 처음 읽은 기록이 없는 dict 는 예전처럼 통째로 씀."""
     with _lock:
         path = settings_path()
+        base = _bases.get(id(settings))
+        if base is None:
+            out = settings
+        else:
+            out = {}
+            if path.exists():
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        out = json.load(f)
+                except (OSError, json.JSONDecodeError):
+                    out = {}
+            mine = changed_keys(settings)
+            gone = [k for k in base if k not in settings]
+            out.update(mine)
+            for k in gone:
+                out.pop(k, None)
+            for k, v in out.items():          # 남이 저장한 새 값도 받아 둠
+                if k not in mine:
+                    settings[k] = v
         tmp = path.with_suffix(".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(settings, f, ensure_ascii=False, indent=2)
+            json.dump(out, f, ensure_ascii=False, indent=2)
         os.replace(tmp, path)
+        _remember(settings)
 
 
 def load_json(name: str, default):

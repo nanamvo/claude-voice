@@ -60,7 +60,7 @@ def _glow_sum(img):
 
 def test_fx_looks_move_but_do_not_blink():
     """빛 구슬은 돌면서 움직이지만, 조용할 땐 밝기가 깜빡이듯 오르내리지 않아야 함 (±15% 안)."""
-    for look in ("sphere", "rings", "strands"):
+    for look in ("sphere", "rings", "strands", "ripple", "ribbon", "aurora"):
         sums = []
         for k in range(12):
             v = R.View(state="listening", t=0.5 + k * 0.37, level=0.0, look=look)
@@ -72,10 +72,16 @@ def test_fx_looks_move_but_do_not_blink():
 
 def test_fx_reacts_to_voice_and_fits_notch():
     import notch_fx
-    for look in ("sphere", "rings", "strands"):
+    for look in ("sphere", "rings", "strands", "ripple", "ribbon", "aurora"):
         quiet = notch_fx.draw(look, "listening", 0.0, 1.0, 32)
         loud = notch_fx.draw(look, "listening", 1.0, 1.0, 32)
-        assert _glow_sum(loud) > _glow_sum(quiet) * 1.1, look
+        if notch_fx.is_wave(look):   # 선 물결은 밝기보다 물결 높이로 반응
+            def height(img):
+                box = img.getchannel("A").point(lambda a: 255 if a > 60 else 0).getbbox()
+                return box[3] - box[1] if box else 0
+            assert height(loud) > height(quiet) * 1.3, look
+        else:
+            assert _glow_sum(loud) > _glow_sum(quiet) * 1.1, look
         v = R.View(state="speaking", t=1.0, level=0.8, look=look)
         v.w, v.h = R.notch_target(v)
         img = R.render_notch(v)
@@ -87,4 +93,4 @@ def test_fx_state_colors():
     import notch_fx
     assert notch_fx.colors("speaking")[0][0] > notch_fx.colors("speaking")[0][2]   # 금빛
     assert notch_fx.colors("listening")[0][2] > notch_fx.colors("listening")[0][0]  # 파랑
-    assert {k for k, _ in notch_fx.LOOKS} == {"sphere", "rings", "strands", "simple"}
+    assert {k for k, _ in notch_fx.LOOKS} == {"sphere", "rings", "strands", "ripple", "ribbon", "aurora", "simple"}
