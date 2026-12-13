@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.6",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.6.zip",
-  "notes": "CurseForge 인스턴스(더지랜드) 찾기, 커즈포지 받아쓰기, 대답 없을 때 생각 중으로 멈추지 않기",
-  "sha256": "ea6b991e1dd6bd73ac7491cc50c36627327557c0a10b1b495503b2074b5d3e08",
-  "size": 621321,
-  "sig": "7J8UydekzhL5UvOOAtssTZufqGMAwpeI2ig1gQSA5XZDIub5MNgze3Ymqrud5avti4S6JJ3wbBH6zGAJ+S4kDA=="
+  "version": "2026.12.13.7",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.7.zip",
+  "notes": "더지랜드 같은 CurseForge 인스턴스의 Play 버튼을 대신 누르기",
+  "sha256": "b752c1a0364ffee9bbbeeda00217a4d41a36c601aced33be29639385e5fb0c92",
+  "size": 624526,
+  "sig": "I/A+VwIQWZZoXNghfs/Za7a0sGBfGvfxgN+Wk9mMz5AmO+2SuJXWT/2zdgvMeCsuNX57A7axR42/39zWgneLCw=="
 }
