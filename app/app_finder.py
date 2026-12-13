@@ -5,6 +5,7 @@
 - Windows 앱 목록 (Get-StartApps: 스토어 앱, Xbox 게임 포함)
 - Steam 라이브러리 (steam://rungameid/<appid>)
 - Epic Games 런처
+- CurseForge 마인크래프트 인스턴스 (예: "더지랜드 26.3")
 
 말한 이름이 영어 이름과 달라도 ("유희왕 마스터 듀얼" ↔ "Yu-Gi-Oh! Master Duel"),
 받아쓰기가 조금 틀려도 ("마스터드") 맞출 수 있게
@@ -44,7 +45,7 @@ _SKIP = re.compile(r"(uninstall|제거|readme|help|도움말|redistributable|ste
 class Entry:
     name: str
     target: str
-    source: str  # start / store / steam / epic / desktop
+    source: str  # start / store / steam / epic / desktop / curseforge
 
     def to_dict(self) -> dict:
         return {"name": self.name, "target": self.target, "source": self.source}
@@ -176,10 +177,24 @@ def scan_epic() -> list[Entry]:
     return out
 
 
+_custom_cf_dir: str | None = None
+
+
+def set_curseforge_dir(path: str | None) -> None:
+    global _custom_cf_dir
+    _custom_cf_dir = path or None
+
+
+def scan_curseforge() -> list[Entry]:
+    import curseforge
+    return [Entry(name, curseforge.target_for(folder), "curseforge")
+            for name, folder in curseforge.scan(_custom_cf_dir)]
+
+
 def scan_all() -> list[Entry]:
-    """중복은 게임 런처 쪽을 먼저 남김 (steam/epic > 바로가기 > 앱 목록)."""
+    """중복은 게임 런처 쪽을 먼저 남김 (steam/epic/curseforge > 바로가기 > 앱 목록)."""
     seen: dict[str, Entry] = {}
-    for group in (scan_steam(), scan_epic(), scan_shortcuts(), scan_store_apps()):
+    for group in (scan_steam(), scan_epic(), scan_curseforge(), scan_shortcuts(), scan_store_apps()):
         for e in group:
             k = key_of(e.name)
             if k and k not in seen:
@@ -233,7 +248,10 @@ def start_background() -> None:
 
 
 def games() -> list[Entry]:
-    return [e for e in index() if e.source in ("steam", "epic")]
+    return [e for e in index() if e.source in GAME_SOURCES]
+
+
+GAME_SOURCES = ("steam", "epic", "curseforge")
 
 
 # ---------------------------------------------------------------- 기억한 이름
@@ -278,6 +296,7 @@ KO_NAMES: list[tuple[str, str]] = [
     ("notepad", "메모장"), ("calculator", "계산기"), ("spotify", "스포티파이"), ("photoshop", "포토샵"),
     ("illustrator", "일러스트레이터"), ("premiere pro", "프리미어"), ("after effects", "애프터 이펙트"),
     ("figma", "피그마"), ("notion", "노션"), ("ulanzi", "울란지"), ("curseforge", "커스포지"),
+    ("curseforge", "커즈포지"), ("curseforge", "컬스포지"),
     # 줄임말
     ("minecraft", "마크"), ("league of legends", "롤"), ("pubg", "배그"), ("battlegrounds", "배그"),
     ("overwatch", "옵치"), ("maplestory", "메이플"), ("lost ark", "로아"), ("discord", "디코"),
@@ -303,9 +322,26 @@ def say_name(e: "Entry") -> str:
     return ko[0] if ko else e.name
 
 
+def launch_line(e: "Entry", ok: bool = True, tail: str = "") -> str:
+    """켤 때 할 말. CurseForge 인스턴스는 바로 실행하는 방법이 없어서 Play 만 눌러 달라고 함."""
+    if e.target.startswith("curseforge-instance:"):
+        if not ok:
+            return "커스포지 프로그램을 이 컴퓨터에서 못 찾았어요."
+        return f"커스포지를 열었어요. {e.name}에서 플레이만 눌러 주세요."
+    return f"{say_name(e)} 켤게요.{(' ' + tail) if tail else ''}"
+
+
+def curseforge_app() -> "Entry | None":
+    """CurseForge 프로그램 바로가기 (인스턴스 말고)."""
+    for e in index():
+        if e.source != "curseforge" and "curseforge" in e.name.lower():
+            return e
+    return None
+
+
 def is_game_target(target: str) -> bool:
     t = (target or "").lower()
-    return t.startswith(("steam://rungameid", "com.epicgames.launcher://"))
+    return t.startswith(("steam://rungameid", "com.epicgames.launcher://", "curseforge-instance:"))
 
 
 # 영어 글자 하나를 한글 읽는 소리로 ('유형 마스터 D' -> '유형 마스터 디')
@@ -465,7 +501,7 @@ def ai_pick(spoken: str, items: list[Entry], settings: dict) -> tuple[Entry | No
         return None, False
     # 소리가 가까운 것부터, 게임은 모두 넣고, 최대 250개
     ranked = sorted(items, key=lambda e: -local_score(spoken, e))
-    pool = ranked[:150] + [e for e in ranked[150:] if e.source in ("steam", "epic")]
+    pool = ranked[:150] + [e for e in ranked[150:] if e.source in GAME_SOURCES]
     pool = pool[:250]
     lines = "\n".join(f"{i}. {e.name}" + (f" ({', '.join(ko_names(e.name))})" if ko_names(e.name) else "")
                       for i, e in enumerate(pool))
@@ -496,10 +532,30 @@ class Found:
     how: str = ""       # remembered / local / ai / guess
 
 
+_LAUNCHER_WORDS = ("커스포지", "스팀", "에픽", "에픽게임즈", "배틀넷", "마크", "마인크래프트")
+
+
+def strip_launcher(spoken: str) -> str:
+    """'커즈포즈의 더지랜드' -> '더지랜드' (앞에 붙은 런처 이름은 빼고 찾기). 못 빼면 그대로."""
+    m = re.match(r"^\s*(\S+?)(?:의|에서|에)?\s+(\S.*)$", spoken or "")
+    if not m:
+        return spoken
+    head = m.group(1)
+    for w in _LAUNCHER_WORDS:
+        if head == w or (len(head) >= 3 and hangul_score(head, w) >= 0.7):
+            return m.group(2).strip()
+    return spoken
+
+
 def resolve(spoken: str, settings: dict | None = None, use_ai: bool = True) -> Found:
     spoken = (spoken or "").strip()
     if not spoken:
         return Found(None, False)
+    rest = strip_launcher(spoken)
+    if rest != spoken:
+        found = resolve(rest, settings, use_ai=False)
+        if found.entry and found.sure:
+            return found
     e = remembered(spoken)
     if e:
         return Found(e, True, "remembered")
@@ -547,10 +603,14 @@ def vocab(limit: int = 40) -> list[str]:
         if isinstance(d, dict):
             add(d.get("said") or ("" if k.isascii() else k))
     items = list(_index or [])
-    for e in [x for x in items if x.source in ("steam", "epic")] + [x for x in items if x.source not in ("steam", "epic")]:
+    order = ([x for x in items if x.source == "curseforge"] + [x for x in items if x.source in ("steam", "epic")]
+             + [x for x in items if x.source not in GAME_SOURCES])
+    for e in order:
+        if e.source == "curseforge":
+            add(re.sub(r"\s*[\d.]+$", "", e.name))  # '더지랜드 26.3' -> '더지랜드'
         for ko in ko_names(e.name):
             add(ko)
-        if e.source in ("steam", "epic"):
+        if e.source in GAME_SOURCES:
             add(re.sub(r"\s+", " ", re.sub(r"[™®©]", "", e.name)))
         if len(out) >= limit:
             break

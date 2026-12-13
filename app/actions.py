@@ -308,22 +308,32 @@ def find_app(spoken: str, apps: list[dict], index: list[tuple[str, str]] | None 
     return None
 
 
-def launch(target: str) -> None:
+def launch(target: str) -> bool:
+    """켜기. CurseForge 인스턴스는 바로 실행하는 공식 방법이 없어서 CurseForge 를 엽니다.
+    켤 것을 못 찾으면 False."""
+    if str(target or "").startswith("curseforge-instance:"):
+        import app_finder
+        app = app_finder.curseforge_app()
+        if not app:
+            _record("launch_failed", target)
+            return False
+        target = app.target
     _record("launch", target)
     if not IS_WIN:
-        return
+        return True
     if target.lower().startswith("shell:appsfolder"):
         subprocess.Popen(["explorer.exe", target], creationflags=0x08000000)
-        return
+        return True
     if "://" in target:
         os.startfile(target)
-        return
+        return True
     p = Path(os.path.expandvars(target))
     if p.exists():
         os.startfile(str(p))
     else:
         # notepad.exe 처럼 경로 없이 이름만 있는 경우
         subprocess.Popen(["cmd", "/c", "start", "", target], creationflags=0x08000000)
+    return True
 
 
 def open_path(path: str) -> None:

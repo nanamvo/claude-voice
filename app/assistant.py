@@ -84,6 +84,7 @@ class Assistant:
                                      device=self.settings.get("mic_device"), is_muted=self._muted,
                                      end_silence=float(self.settings.get("end_silence_sec", 0.8)))
             self.listener.start()
+            app_finder.set_curseforge_dir(self.settings.get("curseforge_instances_dir"))
             app_finder.start_background()  # 설치된 프로그램·게임 목록을 스스로 모음
         threading.Thread(target=self._worker, daemon=True, name="worker").start()
         threading.Thread(target=self._watch_timeout, daemon=True, name="timeout").start()
@@ -378,8 +379,8 @@ class Assistant:
             found = actions.find_app(p["name"], apps)
             url = None if found else actions.site_url(p["name"])
             if found:
-                actions.launch(found[1])
-                self._say(f"{p['name']} 켤게요.")
+                ok = actions.launch(found[1])
+                self._say(self._launch_said(p["name"], found[1], ok))
                 self._quiet_if_game(found[1])
             elif url:
                 actions.open_url(url)
@@ -460,17 +461,22 @@ class Assistant:
 
     def _launch_app(self, app: dict) -> None:
         if app.get("target"):
-            actions.launch(app["target"])
-            self._say(f"{app['name']} 켤게요.")
+            ok = actions.launch(app["target"])
+            self._say(self._launch_said(app["name"], app["target"], ok))
             self._quiet_if_game(app["target"])
             return
         found = actions.find_app(app["name"], self.settings.get("apps", []))
         if found:
-            actions.launch(found[1])
-            self._say(f"{app['name']} 켤게요.")
+            ok = actions.launch(found[1])
+            self._say(self._launch_said(app["name"], found[1], ok))
             self._quiet_if_game(found[1])
         else:
             self._find_and_launch(app["name"])
+
+    @staticmethod
+    def _launch_said(name: str, target, ok) -> str:
+        src = "curseforge" if str(target or "").startswith("curseforge-instance:") else "start"
+        return app_finder.launch_line(app_finder.Entry(name, str(target or ""), src), ok is not False)
 
     def _quiet_if_game(self, target) -> None:
         """게임을 켰으면 이어듣기를 바로 닫음. 게임 소리·혼잣말을 AI 에 보내지 않아서
@@ -486,10 +492,10 @@ class Assistant:
         found = app_finder.resolve(spoken, self.settings)
         e = found.entry
         if e and found.sure:
-            actions.launch(e.target)
-            if found.how != "remembered":
+            ok = actions.launch(e.target)
+            if found.how != "remembered" and ok is not False:
                 app_finder.remember(spoken, e)
-            self._say(f"{app_finder.say_name(e)} 켤게요.")
+            self._say(app_finder.launch_line(e, ok is not False))
             self._quiet_if_game(e.target)
         elif e:
             self.pending = {"type": "app_confirm", "spoken": spoken, "entry": e.to_dict(), "asked": 0}
@@ -532,9 +538,9 @@ class Assistant:
         if typ == "app_confirm":
             e = app_finder.Entry(**pd["entry"])
             if is_yes(text):
-                actions.launch(e.target)
+                ok = actions.launch(e.target)
                 app_finder.remember(pd["spoken"], e)
-                self._say(f"{app_finder.say_name(e)} 켤게요. 다음부터는 바로 켤게요.")
+                self._say(app_finder.launch_line(e, ok is not False, "다음부터는 바로 켤게요."))
                 self._quiet_if_game(e.target)
                 return True
             if is_no(text) or pd["asked"] >= 1:
@@ -669,6 +675,10 @@ class Assistant:
                 self._timing = None
                 self._end_conversation(silent=True)
                 return
+            if not (spoken or "").strip():
+                # 대답이 하나도 안 왔으면 '생각 중'으로 남겨 두지 않고 짧게 말함
+                log.warning("AI 대답이 비어 있음: %r", text)
+                self._say("지금은 대답을 못 받았어요. 다시 말씀해 주세요.")
             self._extend()
         else:
             res = self.brain.chat(text, follow_up)
