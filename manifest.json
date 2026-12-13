@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.55",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.55.zip",
-  "notes": "판단·대답 AI를 Claude(Pro) 먼저로, Gemini는 예비. Claude를 미리 켜 둬서 켜는 시간을 뺌. 계속 느리면 알아서 Gemini 먼저. 구글 캘린더 일정·읽지 않은 메일 제목·'비서 공용 메모'를 읽기만 해서 대답에 씀(30분마다). 속도 재기 도구(claude_bench.py).",
-  "sha256": "cb5c0ada35f51aee4a5a9cd8f334e1ddd2a3f79257c2f5bcf832f923f163a1b6",
-  "size": 809599,
-  "sig": "L4zUGkUaufeQbx2B9UxXLnpfUC3/IdSGomwt/wZmLxeKeJ3lZOcP66Lt28Jig4Q4MnL07hzzPv5yhybKlpoaBQ=="
+  "version": "2026.12.13.56",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.56.zip",
+  "notes": "구글 읽기 도구를 PC에서 직접 찾아 읽기만 허용, 비서 상태를 PC 안 파일(health.json)에 숫자로만 기록, 속도 측정 도구 오류 고침",
+  "sha256": "a0738f641a7f551ffcabfc93a54c56f7b079ff8a6998fa0d19cc640ca0935630",
+  "size": 813371,
+  "sig": "0myhgG0q2JHNho1kVf32iirBDi87Loz6dksSxY9aPATGZMwoxl2MD+/72BhdDvIUIxYun4kLlliFzvY2HycECg=="
 }
