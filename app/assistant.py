@@ -884,6 +884,8 @@ class Assistant:
         elif k == "reminder_cancel":
             n = self.reminders.cancel(p.get("all", False))
             self._say("지울 알림이 없어요." if n == 0 else f"알림 {n}개 지웠어요.")
+        elif k == "calc":
+            self._say(p["say"])
         elif k == "time":
             now = datetime.now()
             self._say(f"지금 {say_time(now, now)}이에요.")

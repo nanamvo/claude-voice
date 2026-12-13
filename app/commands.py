@@ -151,6 +151,70 @@ _STEM = {"켜": "켜", "열": "열어", "열어": "열어", "끄": "꺼", "꺼":
          "최소화하": "최소화해", "정지하": "정지해", "음소거하": "음소거해", "알려 주": "알려 줘", "보여 주": "보여 줘"}
 
 
+
+_KD = {"영": 0, "공": 0, "일": 1, "이": 2, "삼": 3, "사": 4, "오": 5, "육": 6, "칠": 7, "팔": 8, "구": 9}
+_KU = {"십": 10, "백": 100, "천": 1000}
+
+
+def ko_num(w: str) -> float | None:
+    """'12', '3.5', '삼십오', '백이십', '이만' -> 숫자. 못 읽으면 None."""
+    w = w.replace(",", "").strip()
+    if re.fullmatch(r"\d+(\.\d+)?", w):
+        return float(w)
+    if not w or not re.fullmatch(r"[영공일이삼사오육칠팔구십백천만]+", w):
+        return None
+    total, part, digit = 0, 0, 0
+    for ch in w:
+        if ch in _KD:
+            digit = _KD[ch]
+        elif ch in _KU:
+            part += (digit or 1) * _KU[ch]
+            digit = 0
+        elif ch == "만":
+            total += ((part + digit) or 1) * 10000
+            part, digit = 0, 0
+    return float(total + part + digit)
+
+
+_OPS = {"더하기": "+", "플러스": "+", "빼기": "-", "마이너스": "-", "곱하기": "*", "곱": "*", "나누기": "/", "나누면": "/",
+        "+": "+", "-": "-", "x": "*", "*": "*", "×": "*", "/": "/", "÷": "/"}
+
+
+def calc(t: str) -> str | None:
+    """간단한 사칙연산이면 답(문장), 아니면 None. AI 를 거치지 않으니 바로 대답합니다."""
+    t = re.sub(r"(은|는|이|가)?\s*(얼마|몇)(야|예요|에요|이야|지|냐|인지)?\s*(알려\s*줘|계산해\s*줘|계산해)?\s*\??$", "", t.strip(" ?"))
+    t = re.sub(r"\s*(계산해\s*줘|계산해|하면)\s*$", "", t)
+    t = re.sub(r"(?<=\S)(은|는|을|를|면)$", "", t)
+    t = re.sub(r"(?<=\d)(이|가)$", "", t)
+    t = re.sub(r"(\d)([+\-*/×÷x])(\d)", r"\1 \2 \3", t)
+    words = t.split()
+    if len(words) < 3 or len(words) > 9 or len(words) % 2 == 0:
+        return None
+    nums, ops = [], []
+    for i, w in enumerate(words):
+        if i % 2 == 0:
+            w = re.sub(r"(에서|에|을|를|으로|로|과|와)$", "", w)
+            n = ko_num(w)
+            if n is None:
+                return None
+            nums.append(n)
+        else:
+            if w not in _OPS:
+                return None
+            ops.append(_OPS[w])
+    expr = " ".join(f"{n!r}" + (f" {ops[i]}" if i < len(ops) else "") for i, n in enumerate(nums))
+    try:
+        v = eval(expr, {"__builtins__": {}}, {})  # 숫자와 + - * / 만 들어 있음
+    except ZeroDivisionError:
+        return "0으로는 나눌 수 없어요."
+    if abs(v - round(v)) < 1e-9:
+        out = f"{int(round(v)):,}"
+    else:
+        out = f"{v:,.4f}".rstrip("0").rstrip(".")
+    last = out.replace(",", "")[-1]
+    return f"{out}{'예요' if last in '2459' else '이에요'}."
+
+
 def split_compound(t: str) -> list[tuple[str, str]]:
     """'A 하고 B' 를 나눌 수 있는 후보들 [(A 명령형, B)]."""
     out = []
@@ -314,6 +378,11 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     # 2-2) 조용히 (말하는 중이 아닐 때 들어온 '그만', '조용히 해')
     if re.fullmatch(r"(아\s*)?(그만|그만해|조용히|조용히 해|조용|쉿|됐어|됐어요)(\s*(좀|줘|해 ?줘|요))?", t):
         return Intent("hush")
+
+    # 간단한 계산은 바로 ("2 더하기 3은?", "15 곱하기 4")
+    ans = calc(t) or calc(raw)
+    if ans:
+        return Intent("calc", {"say": ans})
 
     # 시간 묻기 ("시간 알려줘")는 알림보다 먼저
     if _has(t, "시간 알려", "현재 시간", "지금 시간") or re.search(r"(지금\s*)?몇\s*시(야|에요|예요|지|니|냐|인지)", t):
