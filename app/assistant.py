@@ -41,7 +41,10 @@ log = logging.getLogger("assistant")
 
 BUILTIN_DESC = ("유튜브 켜기·검색, 게임/프로그램 켜기, 저장(Ctrl+S), 컴퓨터 끄기·재시작·절전·잠금, "
                 "알림·타이머, 볼륨 조절, 음악 다음 곡/일시정지, 캡처, 구글·네이버 검색, 시간·날짜 알려주기, "
-                "새 음성 명령 배우기, 화면을 보면서 마우스·키보드로 직접 조작하기(한 번 성공한 순서는 기억)")
+                "새 음성 명령 배우기, 화면을 보면서 마우스·키보드로 직접 조작하기(한 번 성공한 순서는 기억), "
+                "창 닫기·전환·최소화·최대화·바탕화면, 브라우저 속 유튜브 탭만 닫기, 윈도우 설정 화면 열기, "
+                "폴더·방금 받은 파일 열기, 복사한 글 읽기·요약, 커서 자리에 글 입력, 휴지통 비우기(확인 후), "
+                "날씨·코인 시세·환율·뉴스 검색해서 대답, 사진 띄우기, 카톡·메일 초안, 화면 보고 답하기")
 
 
 # Vosk(빠른 인식) 결과만으로 바로 실행해도 되는 명령. 검색어·알림 내용처럼 글자가 정확해야 하는
@@ -75,6 +78,10 @@ def _deepgram_key() -> str:
         return fallback_ai.api_key("DEEPGRAM_API_KEY")
     except Exception:  # noqa: BLE001
         return ""
+
+
+PC_KINDS = {"close_app", "switch_window", "window", "open_settings", "open_folder", "open_recent_download",
+            "clipboard_read", "clipboard_ask", "type_text", "hush", "recycle_empty"}
 
 
 def _euro(word: str) -> str:
@@ -768,6 +775,11 @@ class Assistant:
                 actions.open_url(url)
                 self._remember("open_site", text, p["name"], url)
                 self._say(f"{p['name']} 열었어요.")
+            elif re.search(r"(노래|음악|영상|동영상|그거|그것|이거|저거|아까|방금|아무거나|뭐|좋은|신나는|조용한|(거|것)$)",
+                           p["name"]) or len(p["name"]) > 14:
+                # 프로그램 이름이 아니라 '그 노래 틀어줘'처럼 다른 뜻이면 AI 로 할 일을 다시 고름
+                if not self._ai_route(text, follow_up, force=True):
+                    self._find_and_launch(p["name"])
             else:
                 self._find_and_launch(p["name"])
         elif k == "game_choose":
@@ -882,10 +894,149 @@ class Assistant:
             r = recipes.match(text) if self.settings.get("computer_control", True) else None
             if r:
                 self._start_recipe(r, text)
-            else:
+            elif not self._ai_route(text, follow_up):
                 self._chat(text, follow_up)
+        elif k in PC_KINDS:
+            self._pc_intent(k, p, text, follow_up)
         else:
             self._say("아직 할 줄 모르는 일이에요.")
+
+    # ------------------------------------------------------------ AI 로 할 일 고르기, PC 조작
+    def _ai_route(self, text: str, follow_up: bool, force: bool = False) -> bool:
+        """규칙이 못 알아들은 명령을 AI 도구 호출로 골라 실행. 실행(또는 되물음)했으면 True."""
+        import intent_ai
+        if not self.settings.get("intent_ai", True) or not self.brain.available:
+            return False
+        if not force and not intent_ai.worth_trying(text):
+            return False
+        try:
+            recent = history.items()[-3:] if history.enabled(self.settings) else []
+        except Exception:  # noqa: BLE001
+            recent = []
+        apps = [a.get("name", "") for a in self.settings.get("apps", []) if a.get("name")]
+        if getattr(self, "_routing", False):
+            return False
+        self._routing = True
+        try:
+            return self._ai_route_now(intent_ai, text, follow_up, recent, apps)
+        finally:
+            self._routing = False
+
+    def _ai_route_now(self, intent_ai, text: str, follow_up: bool, recent: list, apps: list) -> bool:
+        calls = intent_ai.ask(text, self.settings, recent, apps)
+        if not calls:
+            return False
+        steps = intent_ai.to_intents(calls, text)
+        if not steps:
+            return False
+        if steps[0][0] == "clarify":
+            self.pending = {"type": "clarify", "orig": text, "question": steps[0][1]["question"]}
+            self._say(steps[0][1]["question"])
+            return True
+        for i, (kind, params) in enumerate(steps):
+            if i:
+                time.sleep(1.2 if steps[i - 1][0] in ("open_app", "open_site", "switch_window") else 0.3)
+            if kind == "rephrase":
+                self.run_intent(parse(params["text"], learned_store.load()), params["text"], follow_up)
+            elif kind == "chat":
+                self._chat(text, follow_up)
+            else:
+                self.run_intent(Intent(kind, params), text, follow_up)
+            if self.pending:   # 확인을 기다리는 단계가 생기면 거기서 멈춤
+                break
+        return True
+
+    def _pc_intent(self, k: str, p: dict, text: str, follow_up: bool) -> None:
+        import winctl
+        apps = self.settings.get("apps", [])
+        if k == "close_app":
+            wins, in_browser = winctl.find(p["name"], apps)
+            if not wins:
+                self._say(f"켜져 있는 {p['name']} 창을 못 찾았어요.")
+                return
+            if in_browser:
+                for w in wins[:3]:
+                    winctl.close_tab(w)
+                    time.sleep(0.15)
+            else:
+                for w in wins[:6]:
+                    winctl.close(w)
+            self._remember("close_app", text, p["name"])
+            self._say(f"{p['name']} 닫았어요.")
+        elif k == "switch_window":
+            wins, _ = winctl.find(p["name"], apps)
+            if wins:
+                winctl.focus(wins[0])
+                self._say(f"{p['name']}{_euro(p['name'])} 바꿨어요.")
+            elif actions.find_app(p["name"], apps):
+                self.run_intent(Intent("open_app", {"name": p["name"]}), text, follow_up)
+            elif getattr(self, "_routing", False) or not self._ai_route(text, follow_up, force=True):
+                self._say(f"켜져 있는 {p['name']} 창을 못 찾았어요.")
+        elif k == "window":
+            op = p["op"]
+            if op == "desktop":
+                winctl.show_desktop()
+                self._say("바탕화면이에요.")
+                return
+            fg = winctl.foreground()
+            if op == "fullscreen" or op == "fullscreen_off":
+                if fg and "youtube" in fg.title.lower():
+                    actions.press("f")
+                else:
+                    actions.press("f11")
+                self._say("전체 화면으로 바꿨어요." if op == "fullscreen" else "전체 화면을 풀었어요.")
+                return
+            if not fg:
+                self._say("앞에 있는 창을 못 찾았어요.")
+                return
+            if op == "close":
+                winctl.close(fg)
+                self._say("창을 닫았어요.")
+            else:
+                winctl.show(fg, op)
+                self._say("창을 내렸어요." if op == "min" else "창을 크게 했어요.")
+        elif k == "open_settings":
+            winctl.open_settings(p.get("uri") or "ms-settings:")
+            self._say(f"{p.get('name') or ''} 설정을 열었어요.".strip())
+        elif k == "open_folder":
+            path = winctl.folder_path(p["name"])
+            if path and path.exists():
+                actions.open_path(str(path))
+                self._say(f"{p['name']} 폴더를 열었어요.")
+            else:
+                self._say(f"{p['name']} 폴더를 못 찾았어요.")
+        elif k == "open_recent_download":
+            f = winctl.newest_download()
+            if not f:
+                self._say("다운로드 폴더에 파일이 없어요.")
+            elif f.suffix.lower() in (".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".scr", ".com", ".lnk"):
+                actions.open_path(str(f.parent))
+                self._say(f"제일 최근 파일은 {f.name}이에요. 실행 파일이라 바로 열지 않고 폴더를 열었어요.")
+            else:
+                actions.open_path(str(f))
+                self._say(f"{f.name} 열었어요.")
+        elif k == "clipboard_read":
+            clip = winctl.clipboard_text()
+            if not clip:
+                self._say("복사해 둔 글이 없어요.")
+            elif len(clip) > 400:
+                self._say(clip[:400] + " ... 길어서 여기까지 읽었어요.")
+            else:
+                self._say(clip)
+        elif k == "clipboard_ask":
+            clip = winctl.clipboard_text()
+            if not clip:
+                self._say("복사해 둔 글이 없어요.")
+            else:
+                self._chat(text, follow_up, context="복사해 둔 글:\n" + clip[:4000], record=False)
+        elif k == "type_text":
+            actions.type_text(p["text"])
+            self._say("입력했어요.")
+        elif k == "hush":
+            self.ui.show("listening")
+        elif k == "recycle_empty":
+            self.pending = {"type": "recycle_empty"}
+            self._say("휴지통을 비우면 되돌릴 수 없어요. 비울까요?")
 
     def _launch_app(self, app: dict) -> None:
         if app.get("target"):
@@ -984,6 +1135,27 @@ class Assistant:
                     self._say("알겠어요. 녹음은 모으지 않고, 고친 말만 기억할게요.")
                 return True
             return False
+        if typ == "recycle_empty":
+            if is_yes(text):
+                import winctl
+                ok = winctl.empty_recycle_bin()
+                self._say("휴지통을 비웠어요." if ok else "휴지통을 비우지 못했어요.")
+            else:
+                self._say("그대로 둘게요.")
+            return True
+        if typ == "clarify":
+            ans = text.strip()
+            if is_no(ans) or _has_word(normalize(ans), "됐어", "취소", "그만"):
+                self._say("알겠어요.")
+                return True
+            text2, intent = self._corrected(ans)
+            if intent.kind != "chat":
+                self.run_intent(intent, text2, True)
+                return True
+            merged = f"{pd['orig']} (내가 '{pd['question']}' 하고 물었고 대답은 '{ans}')"
+            if not self._ai_route(merged, True, force=True):
+                self._chat(f"{pd['orig']} {ans}", True)
+            return True
         if typ == "power":
             if is_yes(text):
                 actions.power(pd["cmd"])
@@ -1317,7 +1489,8 @@ class Assistant:
             return
         self.ui.show("thinking", user_text=text, reply="찾는 중")
         try:
-            found = web_lookup.lookup(query, budget=float(self.settings.get("lookup_budget_sec", 3)))
+            found = web_lookup.lookup(query, budget=float(self.settings.get("lookup_budget_sec", 3)),
+                                      home_city=self.settings.get("home_city") or "서울")
             ctx = found.as_text()
         except Exception:
             log.exception("빠른 검색 실패")

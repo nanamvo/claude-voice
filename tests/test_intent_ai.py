@@ -1,0 +1,183 @@
+"""규칙이 못 알아들은 명령을 AI 도구 호출로 고르는 층 + 창 다루기 (AI 는 가짜로)."""
+import io
+import json
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+os.environ.setdefault("CLAUDE_VOICE_DATA", tempfile.mkdtemp())
+os.environ.setdefault("CLAUDE_VOICE_MODELS", tempfile.mkdtemp())
+os.environ["CLAUDE_VOICE_DRYRUN"] = "1"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+
+import actions  # noqa: E402
+import fallback_ai as fb  # noqa: E402
+import intent_ai  # noqa: E402
+import winctl  # noqa: E402
+from tests_helpers_flow import make, seg  # noqa: E402
+
+
+def test_worth_trying_only_command_like():
+    assert intent_ai.worth_trying("메모장 켜고 장보기 목록 적어줘")
+    assert intent_ai.worth_trying("아까 그거 다시")
+    assert intent_ai.worth_trying("저 노래 좀 크게 틀어봐")
+    assert not intent_ai.worth_trying("파이썬이 뭐야")
+    assert not intent_ai.worth_trying("양자역학 쉽게 설명해줘")
+    assert not intent_ai.worth_trying("")
+
+
+def test_to_intents_maps_and_checks_values():
+    got = intent_ai.to_intents([("open_app", {"name": "메모장"}), ("type_text", {"text": "우유"}),
+                                ("volume", {"dir": "set", "amount": 300}), ("window", {"op": "explode"})], "x")
+    assert got == [("open_app", {"name": "메모장"}), ("type_text", {"text": "우유"}),
+                   ("volume", {"dir": "set", "amount": 100})]
+    assert intent_ai.to_intents([("chat", {})], "x") is None
+    assert intent_ai.to_intents([("clarify", {"question": "누구한테요?"})], "x") == [("clarify", {"question": "누구한테요?"})]
+    r = intent_ai.to_intents([("reminder", {"after_minutes": 10, "label": "라면"})], "x")
+    assert r == [("rephrase", {"text": "10분 뒤에 라면 알려줘"})]
+    assert intent_ai.to_intents([("open_settings", {"page": "블루투스"})], "x")[0][1]["uri"] == "ms-settings:bluetooth"
+
+
+class _Resp(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_call_reads_tool_calls_and_retries_without_effort(monkeypatch):
+    bodies = []
+
+    def post(p, body, timeout, key=None):
+        bodies.append(dict(body))
+        if "reasoning_effort" in body:
+            raise fb.FallbackError("Gemini 400 bad field")
+        msg = {"tool_calls": [{"function": {"name": "close_app", "arguments": json.dumps({"name": "유튜브"})}},
+                              {"function": {"name": "rm_rf", "arguments": "{}"}}]}
+        return _Resp(json.dumps({"choices": [{"message": msg}]}).encode())
+
+    monkeypatch.setattr(fb, "_post", post)
+    monkeypatch.setattr(fb, "order", lambda s: [fb.PROVIDERS["gemini"]])
+    intent_ai._NO_EFFORT.clear()
+    calls = intent_ai.ask("유튜브 좀 꺼봐", {}, timeout=2)
+    assert calls == [("close_app", {"name": "유튜브"})]   # 모르는 도구는 버림
+    assert "reasoning_effort" in bodies[0] and "reasoning_effort" not in bodies[1]
+    assert bodies[1]["tools"] and bodies[1]["tool_choice"] == "auto"
+
+
+def test_slow_ai_falls_back_to_chat(monkeypatch):
+    def post(p, body, timeout, key=None):
+        time.sleep(1.0)
+        raise fb.FallbackError("늦음")
+    monkeypatch.setattr(fb, "_post", post)
+    monkeypatch.setattr(fb, "order", lambda s: [fb.PROVIDERS["gemini"]])
+    t0 = time.time()
+    assert intent_ai.ask("뭐 좀 켜줘", {}, timeout=0.5) is None
+    assert time.time() - t0 < 0.9
+
+
+def test_compound_command_runs_in_order(monkeypatch):
+    a = make()
+    monkeypatch.setattr(intent_ai, "ask", lambda *a_, **k: [("open_app", {"name": "메모장"}),
+                                                             ("type_text", {"text": "우유, 계란"})])
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    a.handle_segment(seg("클로드 메모장 켜고 장보기 목록 적어줘"))
+    assert ("type_text", "우유, 계란") in actions.performed
+    assert not a.brain.calls       # 대화로 새지 않음
+
+
+def test_clarify_then_answer(monkeypatch):
+    a = make()
+    seen = []
+
+    def ask(text, *a_, **k):
+        seen.append(text)
+        if len(seen) == 1:
+            return [("clarify", {"question": "어떤 노래요?"})]
+        return [("youtube", {"query": "아이유 밤편지", "play": True})]
+    monkeypatch.setattr(intent_ai, "ask", ask)
+    a.handle_segment(seg("클로드 그 노래 틀어줘"))
+    assert a.said[-1] == "어떤 노래요?" and a.pending["type"] == "clarify"
+    a.handle_segment(seg("아이유 밤편지"))
+    assert "아이유 밤편지" in seen[1] and "그 노래 틀어줘" in seen[1]
+    assert any(x[0] == "open_url" and "youtube" in x[1] for x in actions.performed)
+
+
+def test_ai_chat_choice_goes_to_chat(monkeypatch):
+    a = make()
+    monkeypatch.setattr(intent_ai, "ask", lambda *a_, **k: [("chat", {})])
+    a.handle_segment(seg("클로드 오늘 좀 피곤한데 뭐 할까 정해줘"))
+    assert a.brain.calls
+
+
+def test_close_youtube_tab_not_whole_browser():
+    winctl.FAKE_WINDOWS = [winctl.Win(1, "고양이 - YouTube - Chrome", "chrome.exe"),
+                           winctl.Win(2, "메모장", "notepad.exe")]
+    try:
+        a = make()
+        a.handle_segment(seg("클로드 유튜브 좀 꺼줘"))
+        assert ("win_close_tab", "고양이 - YouTube - Chrome") in actions.performed
+        assert not any(x[0] == "open_url" for x in actions.performed)
+        a.handle_segment(seg("메모장 닫아줘"))
+        assert ("win_close", "메모장") in actions.performed
+        a.handle_segment(seg("디스코드 닫아"))
+        assert "못 찾았어요" in a.said[-1]
+    finally:
+        winctl.FAKE_WINDOWS = None
+
+
+def test_switch_window_and_desktop():
+    winctl.FAKE_WINDOWS = [winctl.Win(1, "크롬", "chrome.exe"), winctl.Win(5, "카카오톡", "kakaotalk.exe")]
+    try:
+        a = make()
+        a.handle_segment(seg("클로드 카톡 창으로 바꿔줘"))
+        assert ("win_focus", "카카오톡") in actions.performed
+        a.handle_segment(seg("바탕화면 보여줘"))
+        assert ("hotkey", ("win", "d")) in actions.performed
+    finally:
+        winctl.FAKE_WINDOWS = None
+
+
+def test_recycle_bin_needs_yes():
+    a = make()
+    a.handle_segment(seg("클로드 휴지통 비워줘"))
+    assert ("empty_recycle_bin",) not in actions.performed and "되돌릴 수 없어요" in a.said[-1]
+    a.handle_segment(seg("응"))
+    assert ("empty_recycle_bin",) in actions.performed
+
+
+def test_type_and_clipboard(monkeypatch):
+    monkeypatch.setenv("CLAUDE_VOICE_FAKE_CLIP", "복사한 문장")
+    a = make()
+    a.handle_segment(seg("클로드 안녕하세요 라고 써줘"))
+    assert ("type_text", "안녕하세요") in actions.performed
+    a.handle_segment(seg("복사한 거 읽어줘"))
+    assert a.said[-1] == "복사한 문장"
+
+
+def test_weather_coin_fx_facts(monkeypatch):
+    import web_lookup as w
+
+    def fake(url, timeout=3.0):
+        if "geocoding" in url:
+            assert "%EB%B6%80%EC%82%B0" in url   # 부산
+            return {"results": [{"name": "부산", "latitude": 35.1, "longitude": 129.0}]}
+        if "forecast" in url:
+            return {"current": {"temperature_2m": 7.4, "apparent_temperature": 4.1, "weather_code": 3,
+                                "wind_speed_10m": 12},
+                    "daily": {"weather_code": [3, 61], "temperature_2m_min": [2, 3], "temperature_2m_max": [9, 8],
+                              "precipitation_probability_max": [10, 80]}}
+        if "upbit" in url:
+            return [{"trade_price": 150000000.0, "signed_change_rate": -0.012}]
+        if "er-api" in url:
+            return {"rates": {"KRW": 9.1}, "time_last_update_utc": "Sun, 13 Dec 2026 00:00:01 +0000"}
+        raise AssertionError(url)
+    monkeypatch.setattr(w, "_json", fake)
+    t = w.facts("오늘 부산 날씨 어때")
+    assert "부산" in t and "흐림" in t and "내일: 약한 비" in t and "80%" in t
+    assert "150,000,000원" in w.facts("비트코인 지금 얼마야")
+    assert "100 JPY = 910.0원" in w.facts("엔화 환율 얼마야")
+    assert w.facts("파이썬이 뭐야") == ""

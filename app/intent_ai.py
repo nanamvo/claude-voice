@@ -1,0 +1,265 @@
+"""정해진 문장 규칙이 못 알아들은 말을 AI 한 번 불러서 '할 일'로 바꿉니다 (도구 호출 방식).
+
+흐름: 규칙(commands.parse)이 '대화'로 판정 -> 명령처럼 들리거나 '그거/아까/다시' 같은 말이 있으면
+      여기서 AI(Gemini flash 먼저)에게 도구 목록을 주고 하나(또는 순서대로 몇 개)를 고르게 함.
+      고른 도구는 기존 실행 코드(Intent)로 바꿔서 실행. 대화면 그냥 대화로.
+- 2.5초 안에 답이 없으면 포기하고 대화로 넘어갑니다 (늦게 온 답은 버림).
+- 보내기·결제·삭제처럼 되돌리기 어려운 일은 여기서 바로 하지 않습니다. 카톡·메일은 초안만,
+  나머지는 원래 있던 말 확인 단계를 그대로 거칩니다.
+- AI 가 고른 값은 그대로 믿지 않고, 아는 도구·허용된 값인지 검사한 뒤 씁니다.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+import time
+
+import fallback_ai as fb
+
+log = logging.getLogger("intent_ai")
+
+_IMPERATIVE = re.compile(
+    r"(줘|줄래|줄 ?수 ?있어|주세요|주라|해|해라|하자|켜|꺼|틀어|닫아|열어|바꿔|보여|찾아|봐|가자|넘겨|올려|내려|"
+    r"적어|써|읽어|띄워|돌려|멈춰|맞춰|키워|줄여|눌러|들어가|나가|저장|실행|재생|정지|종료|최소화|최대화|복사|붙여)"
+    r"\s*(요|라|봐)?[.!?]*$")
+_REFER = re.compile(r"(그거|그것|저거|이거|아까|방금|다시|또|한 번 더|한번 더|같은 거|그 영상|그 노래|그 창|그 사이트)")
+_CHATTY = re.compile(r"(설명해|알려 ?줘|말해 ?줘|이야기해|얘기해|추천해|생각해|어떻게 생각|의견|요약해|번역해|써 ?줄래|지어 ?줘)")
+
+
+def worth_trying(text: str) -> bool:
+    """규칙이 '대화'로 본 말 중에 AI 로 할 일을 골라 볼 만한지 (아니면 바로 대화로 -> 빠름)."""
+    t = text.strip()
+    if not t or len(t) > 90:
+        return False
+    if _REFER.search(t):
+        return True
+    if _CHATTY.search(t) and not re.search(r"(켜고|열고|틀고|닫고)", t):
+        return False
+    return bool(_IMPERATIVE.search(t)) or bool(re.search(r"(켜고|열고|틀고|닫고|끄고)", t))
+
+
+def _fn(name, desc, props=None, req=None):
+    return {"type": "function", "function": {
+        "name": name, "description": desc,
+        "parameters": {"type": "object", "properties": props or {}, "required": req or []}}}
+
+
+_S = {"type": "string"}
+TOOLS = [
+    _fn("open_app", "PC 프로그램·게임 실행 (예: 메모장, 크롬, 롤, 마스터 듀얼)", {"name": _S}, ["name"]),
+    _fn("open_site", "웹사이트 열기", {"name": _S}, ["name"]),
+    _fn("close_app", "켜져 있는 프로그램이나 브라우저 속 사이트(유튜브 등) 닫기", {"name": _S}, ["name"]),
+    _fn("switch_window", "이미 켜진 프로그램 창으로 전환", {"name": _S}, ["name"]),
+    _fn("window", "지금 맨 앞 창 다루기", {"op": {"type": "string", "enum":
+        ["min", "max", "close", "desktop", "fullscreen"]}}, ["op"]),
+    _fn("youtube", "유튜브에서 찾기(play=false) 또는 바로 틀기(play=true)",
+        {"query": _S, "play": {"type": "boolean"}}, ["query"]),
+    _fn("web_answer", "날씨·시세·뉴스·경기 결과처럼 지금 바뀌는 사실을 검색해서 말로 대답", {"query": _S}, ["query"]),
+    _fn("web_search", "브라우저에 검색 결과 띄우기", {"query": _S}, ["query"]),
+    _fn("shop", "쇼핑몰에서 상품 찾기 (결제는 절대 안 함)", {"query": _S, "site": _S}, ["query"]),
+    _fn("image", "사진 찾아서 화면에 띄우기", {"query": _S}, ["query"]),
+    _fn("media", "재생 중인 음악·영상 조작", {"cmd": {"type": "string", "enum": ["play_pause", "next", "prev", "stop"]}},
+        ["cmd"]),
+    _fn("volume", "PC 볼륨", {"dir": {"type": "string", "enum": ["up", "down", "mute", "set"]},
+                             "amount": {"type": "integer"}}, ["dir"]),
+    _fn("reminder", "알림·타이머 맞추기. after_minutes 또는 at(24시간 HH:MM) 중 하나",
+        {"after_minutes": {"type": "integer"}, "at": _S, "label": _S}),
+    _fn("type_text", "지금 커서가 있는 곳에 글 입력", {"text": _S}, ["text"]),
+    _fn("clipboard_read", "복사해 둔 글 읽어 주기"),
+    _fn("open_settings", "윈도우 설정 화면 열기 (블루투스, 와이파이, 디스플레이, 소리 등)", {"page": _S}, ["page"]),
+    _fn("open_folder", "폴더 열기 (다운로드, 문서, 사진, 바탕화면 등)", {"name": _S}, ["name"]),
+    _fn("screenshot", "화면 캡처 도구 열기"),
+    _fn("kakao_draft", "카톡 메시지 초안 쓰기 (보내기 전 꼭 확인받음)", {"to": _S, "message": _S}, ["to"]),
+    _fn("mail_draft", "메일 초안 쓰기 (보내기는 사용자가 누름)", {"to": _S, "about": _S}, ["about"]),
+    _fn("screen_question", "지금 화면에 보이는 것에 대해 답하기 (이거 뭐야, 이 에러 뭐야, 번역해 줘)",
+        {"mode": {"type": "string", "enum": ["what", "translate", "summary"]}}),
+    _fn("computer", "다른 도구로 안 되는 여러 단계 화면 조작을 마우스·키보드로 직접 하기. 사용자가 해 달라고 한 일일 때만",
+        {"goal": _S}, ["goal"]),
+    _fn("clarify", "대상·값이 분명하지 않을 때 짧게 되묻기 (한 문장)", {"question": _S}, ["question"]),
+    _fn("chat", "PC 조작이 아니라 질문·대화·설명·추천이면 이걸 고름"),
+]
+NAMES = {t["function"]["name"] for t in TOOLS}
+
+SYSTEM = """너는 한국어 음성비서의 '할 일 고르기' 담당이야. 사용자의 말(받아쓰기라 오타가 있을 수 있음)을 보고 도구를 골라.
+규칙:
+- 보통은 도구 하나. '메모장 켜고 장보기 목록 적어줘'처럼 순서가 분명한 여러 일이면 순서대로 여러 개.
+- '크롬 닫는 법 알려줘', '크롬 닫지 마'는 닫기 명령이 아니야. 방법·설명·의견·잡담은 chat.
+- '그거/아까 그거/다시'는 아래 최근 한 일 목록에서 대상을 찾아 구체적인 값으로 채워. 후보가 여럿이거나 없으면 clarify.
+- 대상이나 수치가 불분명하면 추측하지 말고 clarify (예: '누구한테 보낼까요?').
+- computer 는 다른 도구로 안 될 때만. 결제·구매 확정·삭제·보내기를 직접 하지 마.
+- 값은 사용자 말에 있는 단어를 그대로 써. 받아쓰기 오타는 아는 이름으로 고쳐도 돼.
+- type_text 에 쓸 내용을 지어야 하면(예: 장보기 목록) 짧고 자연스럽게 지어."""
+
+
+def _recent_text(recent: list[dict]) -> str:
+    lines = []
+    for d in recent[-3:]:
+        lines.append(f"- {d.get('kind')}: {d.get('title') or d.get('target') or ''} (말: {d.get('said', '')})")
+    return "\n".join(lines) or "- 없음"
+
+
+# Gemini 생각(reasoning)을 줄이는 값을 못 받는 모델이면 다음부터 안 보냄
+_NO_EFFORT: set[str] = set()
+
+
+def _call(p: fb.Provider, text: str, recent: list[dict], apps: list[str], timeout: float) -> dict:
+    user = f"최근 한 일:\n{_recent_text(recent)}\n"
+    if apps:
+        user += "이 PC 에 등록된 프로그램: " + ", ".join(apps[:40]) + "\n"
+    user += f"\n사용자 말: {text}"
+    body = {"model": p.model, "max_tokens": 400, "temperature": 0,
+            "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}],
+            "tools": TOOLS, "tool_choice": "auto"}
+    if p.key == "gemini" and p.model not in _NO_EFFORT:
+        body["reasoning_effort"] = "low"
+    try:
+        resp = fb._post(p, body, timeout)
+    except fb.FallbackError as e:
+        if "reasoning_effort" in body and " 400 " in f" {e} ":
+            _NO_EFFORT.add(p.model)
+            body.pop("reasoning_effort")
+            resp = fb._post(p, body, timeout)
+        else:
+            raise
+    with resp:
+        return json.loads(resp.read().decode("utf-8", "ignore"))
+
+
+def _calls(obj: dict) -> list[tuple[str, dict]]:
+    out = []
+    try:
+        msg = obj["choices"][0]["message"]
+    except (KeyError, IndexError, TypeError):
+        return out
+    for tc in msg.get("tool_calls") or []:
+        fn = tc.get("function") or {}
+        name = fn.get("name")
+        if name not in NAMES:
+            continue
+        try:
+            args = json.loads(fn.get("arguments") or "{}")
+        except json.JSONDecodeError:
+            args = {}
+        if isinstance(args, dict):
+            out.append((name, args))
+    return out[:4]
+
+
+def ask(text: str, settings: dict, recent: list[dict] | None = None, apps: list[str] | None = None,
+        timeout: float | None = None) -> list[tuple[str, dict]] | None:
+    """고른 도구들 [(이름, 값)]. 못 고르면 None (-> 대화로)."""
+    budget = float(timeout if timeout is not None else settings.get("intent_ai_sec", 2.5))
+    provs = [p for p in fb.order(settings) if p.kind == "http"]
+    if not provs:
+        return None
+    deadline = time.time() + budget
+    result: dict = {}
+
+    def work():
+        for p in provs[:2]:
+            left = deadline - time.time()
+            if left < 0.4:
+                return
+            try:
+                obj = _call(p, text, recent or [], apps or [], left)
+                result["calls"] = _calls(obj)
+                result["by"] = p.label
+                return
+            except Exception as e:  # noqa: BLE001
+                log.warning("할 일 고르기 실패(%s): %s", p.label, e)
+
+    th = threading.Thread(target=work, daemon=True)
+    t0 = time.time()
+    th.start()
+    th.join(budget)
+    if "calls" not in result:
+        log.info("할 일 고르기 시간 초과/실패 (%.1f초)", time.time() - t0)
+        return None
+    log.info("할 일 고르기 %.2f초 (%s): %r -> %s", time.time() - t0, result.get("by"), text, result["calls"])
+    return result["calls"] or None
+
+
+# ---------------------------------------------------------------- 도구 -> 기존 실행 단위로
+def _s(v, n=200) -> str:
+    return str(v or "").strip()[:n]
+
+
+def to_intents(calls: list[tuple[str, dict]], text: str):
+    """[(kind, params)] 로 바꿈. clarify 는 ("clarify", {"question"}), chat 은 빈 목록이 아니라 None 신호."""
+    import winctl
+    from actions import site_url
+    out = []
+    for name, a in calls:
+        if name == "chat":
+            return None
+        if name == "clarify":
+            q = _s(a.get("question"), 120)
+            return [("clarify", {"question": q})] if q else None
+        if name == "open_app" and _s(a.get("name")):
+            out.append(("open_app", {"name": _s(a["name"], 60)}))
+        elif name == "open_site" and _s(a.get("name")):
+            nm = _s(a["name"], 60)
+            url = site_url(nm)
+            out.append(("open_site", {"name": nm, "url": url}) if url else ("search", {"query": nm, "engine": "google"}))
+        elif name == "close_app" and _s(a.get("name")):
+            out.append(("close_app", {"name": _s(a["name"], 60)}))
+        elif name == "switch_window" and _s(a.get("name")):
+            out.append(("switch_window", {"name": _s(a["name"], 60)}))
+        elif name == "window" and a.get("op") in ("min", "max", "close", "desktop", "fullscreen"):
+            out.append(("window", {"op": a["op"]}))
+        elif name == "youtube" and _s(a.get("query")):
+            out.append(("youtube", {"query": _s(a["query"], 100), "play": bool(a.get("play"))}))
+        elif name == "web_answer" and _s(a.get("query")):
+            out.append(("web_answer", {"query": _s(a["query"], 120)}))
+        elif name == "web_search" and _s(a.get("query")):
+            out.append(("search", {"query": _s(a["query"], 120), "engine": "google"}))
+        elif name == "shop" and _s(a.get("query")):
+            site = _s(a.get("site"), 20)
+            out.append(("shop", {"query": _s(a["query"], 80),
+                                 "engine": site if site in ("쿠팡", "네이버 쇼핑", "지마켓", "11번가") else ""}))
+        elif name == "image" and _s(a.get("query")):
+            out.append(("image", {"query": _s(a["query"], 60), "ask": False}))
+        elif name == "media" and a.get("cmd") in ("play_pause", "next", "prev", "stop"):
+            out.append(("media", {"cmd": a["cmd"]}))
+        elif name == "volume" and a.get("dir") in ("up", "down", "mute", "set"):
+            try:
+                amt = int(a.get("amount") or (50 if a["dir"] == "set" else 10))
+            except (TypeError, ValueError):
+                amt = 10
+            out.append(("volume", {"dir": a["dir"], "amount": max(0, min(100, amt))}))
+        elif name == "reminder":
+            label = _s(a.get("label"), 40)
+            phrase = ""
+            try:
+                if a.get("after_minutes"):
+                    phrase = f"{int(a['after_minutes'])}분 뒤에 {label} 알려줘"
+            except (TypeError, ValueError):
+                phrase = ""
+            m = re.fullmatch(r"(\d{1,2}):(\d{2})", _s(a.get("at"), 5))
+            if not phrase and m:
+                h, mi = int(m.group(1)), int(m.group(2))
+                phrase = f"{h}시 {mi}분에 {label} 알려줘" if mi else f"{h}시에 {label} 알려줘"
+            out.append(("rephrase", {"text": phrase}) if phrase else ("reminder_ask", {"request": text}))
+        elif name == "type_text" and _s(a.get("text"), 2000):
+            out.append(("type_text", {"text": _s(a["text"], 2000)}))
+        elif name == "clipboard_read":
+            out.append(("clipboard_read", {}))
+        elif name == "open_settings":
+            uri = winctl.settings_page(_s(a.get("page"), 30))
+            out.append(("open_settings", {"name": _s(a.get("page"), 30), "uri": uri or "ms-settings:"}))
+        elif name == "open_folder" and _s(a.get("name")) in winctl.FOLDERS:
+            out.append(("open_folder", {"name": _s(a["name"])}))
+        elif name == "screenshot":
+            out.append(("hotkey", {"keys": ["win", "shift", "s"], "say": "캡처 도구를 열었어요"}))
+        elif name == "kakao_draft" and _s(a.get("to")):
+            out.append(("kakao", {"to": _s(a["to"], 30), "topic": _s(a.get("message"), 300)}))
+        elif name == "mail_draft":
+            out.append(("mail", {"to": _s(a.get("to"), 60) or None, "topic": _s(a.get("about"), 300)}))
+        elif name == "screen_question":
+            out.append(("screen_ask", {"mode": a.get("mode") if a.get("mode") in ("what", "translate", "summary")
+                                       else "what", "lang": ""}))
+        elif name == "computer" and _s(a.get("goal")):
+            out.append(("computer", {"goal": _s(a["goal"], 300)}))
+    return out or None

@@ -127,6 +127,21 @@ def _image_query(q: str) -> str:
     return "" if q in ("", "이거", "그거", "저거", "너", "나", "내") else q
 
 
+_LIVE = (r"(날씨|기온|온도|미세\s*먼지|비\s*(와|오|올|온대)|눈\s*(와|오|올)|우산|주가|주식|코스피|코스닥|나스닥|환율|달러|엔화|"
+         r"비트\s*코인|코인|이더리움|시세|금값|유가|기름값|경기\s*(결과|어떻게)|스코어|몇\s*대\s*몇|이겼|졌어|골\s*넣|"
+         r"뉴스|속보|소식|발표|개봉|순위|랭킹|1위|실검|트렌드|출시|공개)")
+_ASK = r"(어때|어떄|얼마|몇|뭐야|뭐|있어|했어|넣었|이겼|졌|나왔|됐|되나|될까|와\?|오나|올까|알려|궁금|맞아|인가|이야|야\??$|\?$)"
+
+
+def is_live_question(t: str) -> bool:
+    """지금·오늘 기준으로 답이 바뀌는 질문인지 (AI 혼자서는 모르는 것)."""
+    if not re.search(_LIVE, t):
+        return False
+    if re.search(r"(켜|열어|틀어|재생|보여 ?줘|찾아 ?줘|검색)", t) and not re.search(r"(알려|어때|얼마)", t):
+        return False
+    return bool(re.search(_ASK, t)) or bool(re.search(r"(오늘|어제|내일|지금|요즘|최근|이번 ?주|올해)", t))
+
+
 def parse(text: str, learned: list[dict] | None = None) -> Intent:
     raw = text
     t = normalize(text)
@@ -235,6 +250,16 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("power", {"cmd": "sleep", "confirm": True})
     if _has(t, "화면 잠가", "화면 잠금", "화면잠금", "컴퓨터 잠가", "잠금 화면", "pc 잠가"):
         return Intent("power", {"cmd": "lock"})
+
+    # 2-1) 창·설정·클립보드·입력·닫기 같은 PC 조작
+    import pc_commands as _pc
+    pc = _pc.parse_pc(t, raw)
+    if pc:
+        return Intent(pc[0], pc[1])
+
+    # 2-2) 조용히 (말하는 중이 아닐 때 들어온 '그만', '조용히 해')
+    if re.fullmatch(r"(아\s*)?(그만|그만해|조용히|조용히 해|조용|쉿|됐어|됐어요)(\s*(좀|줘|해 ?줘|요))?", t):
+        return Intent("hush")
 
     # 시간 묻기 ("시간 알려줘")는 알림보다 먼저
     if _has(t, "시간 알려", "현재 시간", "지금 시간") or re.search(r"(지금\s*)?몇\s*시(야|에요|예요|지|니|냐|인지)", t):
@@ -359,6 +384,9 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
                   r"(?:검색해 ?줘|검색해|검색 좀|검색|찾아 ?줘|찾아 ?봐|찾아|보여 ?줘|알려 ?줘)?$", t)
     if m and m.group(2).strip():
         q = _strip_filler(m.group(2))
+        q = re.sub(r"\s*(을|를|좀)$", "", q).strip()
+        if q and m.group(1) in ("쿠팡", "네이버 쇼핑", "지마켓", "11번가"):
+            return Intent("shop", {"query": q, "engine": m.group(1)})
         if q:
             return Intent("search", {"query": q, "engine": m.group(1)})
 
@@ -382,6 +410,10 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("time")
     if _has(t, "며칠", "몇 월 며칠", "무슨 요일", "오늘 날짜"):
         return Intent("date")
+
+    # 11-1) 지금 바뀌는 사실 묻기 (날씨·시세·경기 결과·뉴스) -> 검색해서 대답
+    if is_live_question(t):
+        return Intent("web_answer", {"query": raw.strip(" ?")})
 
     # 12) 게임/프로그램 켜기
     obj, had_verb = _strip_verbs(t, _OPEN_VERBS)

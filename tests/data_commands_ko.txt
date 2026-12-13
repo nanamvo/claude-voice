@@ -1,0 +1,65 @@
+유튜브 좀 꺼줘|close_app
+크롬 닫아줘|close_app
+이 창 닫아|window
+창 최소화해줘|window
+화면 다 내려줘|window
+바탕화면 보여줘|window
+카톡 창으로 바꿔줘|switch_window
+디스코드로 넘어가줘|switch_window
+아까 그 노래 다시 틀어줘|recall
+방금 본 영상 다시 틀어|recall
+소리 좀 키워|volume
+볼륨 30으로 해줘|volume
+너무 시끄러워|volume
+다음 곡|media
+노래 멈춰|media
+잠깐 멈춰봐|media
+10분 뒤에 알려줘 라면|reminder
+5분 타이머 맞춰줘|reminder
+타이머 3분|reminder
+내일 아침 9시에 회의 알려줘|reminder
+블루투스 설정 열어줘|open_settings
+디스플레이 설정 켜줘|open_settings
+와이파이 설정 좀|open_settings
+캡처해줘|hotkey
+화면 캡처|hotkey
+복사한 거 읽어줘|clipboard_read
+안녕하세요 라고 써줘|type_text
+메모장 켜고 장보기 목록 적어줘|chat
+오늘 날씨 어때|web_answer
+비트코인 지금 얼마야|web_answer
+손흥민 어제 골 넣었어|web_answer
+피카츄 사진 보여줘|image
+유희왕 마스터 듀얼 켜줘|open_app
+엑셀 열어줘|open_app
+계산기 켜|open_app
+유튜브에서 로파이 틀어줘|youtube
+네이버에서 맛집 검색해줘|search
+쿠팡에서 휴지 찾아줘|shop
+지금 몇 시야|time
+화면에 뭐 있어|screen_ask
+이거 번역해줘|screen_ask
+컴퓨터 꺼줘|power
+엄마한테 카톡으로 늦는다고 보내줘|kakao
+김팀장님께 메일 써줘 견적 늦어진다고|mail
+조용히 해|hush
+그만|hush
+전체 화면으로 해줘|window
+작업 관리자 열어줘|open_app
+휴지통 비워줘|recycle_empty
+다운로드 폴더 열어줘|open_folder
+크롬 닫는 법 알려줘|chat
+알림 꺼줘|reminder_cancel
+소리 꺼줘|volume
+다음 곡으로 넘어가|media
+롤 종료해|close_app
+넷플릭스 꺼|close_app
+방금 다운받은 거 열어줘|open_recent_download
+복사한 거 요약해줘|clipboard_ask
+오늘 뭐 먹지|chat
+파이썬이 뭐야|chat
+코스피 오늘 어때|web_answer
+사진 닫아줘|image_close
+타이머 취소해줘|reminder_cancel
+유튜브 켜줘|youtube
+문서 폴더 열어줘|open_folder

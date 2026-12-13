@@ -173,5 +173,8 @@
   "ui_shape": "round",
   "notch_style": "calm",
   "notch_look": "strands",
-  "notch_size": 1.35
+  "notch_size": 1.35,
+  "home_city": "서울",
+  "intent_ai": true,
+  "intent_ai_sec": 2.5
 }

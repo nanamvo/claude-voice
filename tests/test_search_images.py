@@ -41,7 +41,7 @@ def test_parse_search_answer_image():
 
 
 def test_tell_me_without_time_is_not_reminder():
-    assert parse("오늘 날씨 알려줘").kind == "chat"
+    assert parse("오늘 날씨 알려줘").kind == "web_answer"   # 지금 바뀌는 사실은 검색해서 대답
     assert parse("이따가 알려줘").kind == "reminder_ask"
     assert parse("이따가 5시에 알려줘").kind == "reminder"
     assert parse("유튜브에서 고양이 영상 보여줘").kind == "youtube"
@@ -141,7 +141,7 @@ def test_web_answer_passes_found_text(monkeypatch):
             pass
     a.brain = Brain()
     a.speaker.say_stream = lambda gen, **k: " ".join(gen)
-    monkeypatch.setattr(web_lookup, "lookup", lambda q, budget=3.0: web_lookup.Found(
+    monkeypatch.setattr(web_lookup, "lookup", lambda q, budget=3.0, **k: web_lookup.Found(
         news=[{"title": "토트넘 2-1 승리", "source": "연합", "date": "2026-12-12"}], wiki=None))
     a.run_intent(parse("손흥민 최근 경기 결과 검색해서 알려줘"), "손흥민 최근 경기 결과 검색해서 알려줘", False)
     assert "토트넘 2-1 승리" in a.brain.context
