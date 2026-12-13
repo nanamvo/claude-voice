@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.34",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.34.zip",
-  "notes": "말귀 크게 개선: 규칙이 못 알아들은 명령은 AI가 할 일을 고름(되묻기 포함), 창 닫기·전환·최소화, 설정 화면, 폴더, 복사한 글, 입력, 휴지통, 날씨·코인·환율 바로 대답",
-  "sha256": "4a3ef0ed92224fdcd97ebf531b966d011366a78d045b61faf73babdac27104c0",
-  "size": 774977,
-  "sig": "cEhPV3BJTm+u0lxFoKQGxDQ///X3XyGu6BLa/osAv00MUSa0hjUwLn+na1aAVrf/MZP2VYtjncgyDNiYKSnADA=="
+  "version": "2026.12.13.35",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.35.zip",
+  "notes": "모르는 걸 물으면 AI가 직접 찾아보고 답하기, 자세히 물으면 더 길게 설명",
+  "sha256": "4e79c926cb814054d95f4af86a45e3f7446f684a3fca7ae431621f19da7010d2",
+  "size": 775792,
+  "sig": "q6m0YTYG9Wb1I/v7+Z8n1cN3vXwv0etRVyaX+xJA/cMP7j4GNZC6wtrngliLOGepaa6ilKU7a4uSrgt4uiebBg=="
 }
