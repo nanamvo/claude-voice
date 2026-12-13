@@ -181,6 +181,42 @@ _OPS = {"더하기": "+", "플러스": "+", "빼기": "-", "마이너스": "-", 
         "+": "+", "-": "-", "x": "*", "*": "*", "×": "*", "/": "/", "÷": "/"}
 
 
+def _num_won(w: str) -> float | None:
+    w = re.sub(r"(원|개|명|킬로|키로)$", "", w.replace(",", "").strip())
+    m = re.fullmatch(r"(\d+(?:\.\d+)?|[일이삼사오육칠팔구십백천]+)?\s*(만|천|백)?", w)
+    if not m or not (m.group(1) or m.group(2)):
+        return None
+    base = ko_num(m.group(1)) if m.group(1) else 1.0
+    if base is None:
+        return None
+    return base * {"만": 10000, "천": 1000, "백": 100, None: 1}[m.group(2)]
+
+
+def _fmt(v: float) -> str:
+    return f"{int(round(v)):,}" if abs(v - round(v)) < 1e-9 else f"{v:,.2f}".rstrip("0").rstrip(".")
+
+
+def percent(t: str) -> str | None:
+    """'3만원의 15%', '5만원에서 20% 할인하면', '200의 30퍼센트' 를 바로 계산."""
+    m = re.search(r"([\d,.일이삼사오육칠팔구십백천만]+\s*원?)\s*(의|에서)\s*(\d+(?:\.\d+)?)\s*(%|퍼센트|프로)\s*(할인|빼|깎|올리|더하|추가)?", t)
+    if not m:
+        return None
+    base = _num_won(m.group(1).replace(" ", ""))
+    if base is None:
+        return None
+    r = float(m.group(3)) / 100
+    unit = "원" if "원" in m.group(1) else ""
+    if m.group(5) in ("할인", "빼", "깎"):
+        v = base * (1 - r)
+        return f"{_fmt(v)}{unit}이에요. {_fmt(base * r)}{unit} 할인돼요."
+    if m.group(5) in ("올리", "더하", "추가"):
+        return f"{_fmt(base * (1 + r))}{unit}이에요."
+    out = _fmt(base * r)
+    if unit:
+        return f"{out}{unit}이에요."
+    return f"{out}{'예요' if out[-1] in '2459' else '이에요'}."
+
+
 def calc(t: str) -> str | None:
     """간단한 사칙연산이면 답(문장), 아니면 None. AI 를 거치지 않으니 바로 대답합니다."""
     t = re.sub(r"(은|는|이|가)?\s*(얼마|몇)(야|예요|에요|이야|지|냐|인지)?\s*(알려\s*줘|계산해\s*줘|계산해)?\s*\??$", "", t.strip(" ?"))
@@ -474,7 +510,7 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("memo_add", {"text": m.group(1).strip()})
 
     # 간단한 계산은 바로 ("2 더하기 3은?", "15 곱하기 4")
-    ans = calc(t) or calc(raw)
+    ans = calc(t) or calc(raw) or percent(raw)
     if ans:
         return Intent("calc", {"say": ans})
 

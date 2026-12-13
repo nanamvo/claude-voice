@@ -50,3 +50,10 @@ def test_phrase_sweep_two():
     assert p("아래로 내려").params["dir"] == "down"
     assert p("바탕 화면").params == {"op": "desktop"}
     assert p("캡처해서 저장해").params["keys"] == ["win", "printscreen"]
+
+
+def test_percent_and_discount_answer_locally():
+    import commands
+    assert commands.parse("3만원의 15%는 얼마야").params["say"] == "4,500원이에요."
+    assert commands.parse("5만원에서 20% 할인하면 얼마야").params["say"] == "40,000원이에요. 10,000원 할인돼요."
+    assert commands.parse("200의 2퍼센트").params["say"] == "4예요."
