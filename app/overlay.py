@@ -122,6 +122,7 @@ class Overlay:
         self._layer: _Layered | None = None
         self._photo = None
         self._region_key = None
+        self._peek = None
         self.scale = self._dpi_scale()
 
         self.win = tk.Toplevel(root)
@@ -156,6 +157,12 @@ class Overlay:
 
     def hide(self) -> None:
         self._q.put(("hide",))
+
+    def show_images(self, images: list, caption: str = "", seconds: float = 15) -> None:
+        self._q.put(("images", images, caption, seconds))
+
+    def close_images(self) -> None:
+        self._q.put(("images_close",))
 
     def set_mode(self, mode: str) -> None:
         """말로 바꾸기: 'popup' 이면 팝업으로 떼고, 'notch' 면 노치로 붙임."""
@@ -229,6 +236,18 @@ class Overlay:
                     self._save_mode("popup")
                 elif msg[1] == "notch" and self.mode != "notch":
                     self._dock()
+            elif msg[0] == "images":
+                try:
+                    if self._peek is None:
+                        from image_peek import Peek
+                        self._peek = Peek(self.root)
+                    self._peek.show(msg[1], msg[2], self.scale, int(170 * self.scale), msg[3])
+                except Exception:  # noqa: BLE001
+                    import logging
+                    logging.getLogger("overlay").exception("사진 띄우기 실패")
+            elif msg[0] == "images_close":
+                if self._peek is not None:
+                    self._peek.close()
             elif msg[0] == "hide":
                 if self.user_text or self.reply:
                     if not self.history or self.history[-1] != (self.user_text, self.reply):

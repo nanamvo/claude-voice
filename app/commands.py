@@ -120,6 +120,13 @@ def media_control(t: str) -> str | None:
     return None
 
 
+def _image_query(q: str) -> str:
+    q = re.sub(r"^(클로드|저기|그|혹시)\s+", "", q.strip())
+    q = re.sub(r"\s*(좀|를|을)$", "", q).strip()
+    q = re.sub(r"(?<=\S)(은|는)$", "", q).strip() if len(q) > 2 else q
+    return "" if q in ("", "이거", "그거", "저거", "너", "나", "내") else q
+
+
 def parse(text: str, learned: list[dict] | None = None) -> Intent:
     raw = text
     t = normalize(text)
@@ -159,6 +166,27 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
     if re.search(r"(화면\s*(을\s*)?(보고|보면서)|마우스로|직접\s*(해|눌러|조작|클릭)|네가\s*직접|니가\s*직접|알아서\s*(눌러|클릭))", t):
         return Intent("computer", {"goal": raw})
 
+    # 0-5) 사진 닫기 / 사진 보여 주기 / 찾아서 말로 알려 주기
+    if re.search(r"^(사진|이미지|그림|미리보기|사진 창|창)?\s*(좀\s*)?(닫아|치워|꺼|없애|내려)\s*(줘|줄래)?$", t) and \
+            (_has(t, "사진", "이미지", "그림", "미리보기", "창") or t.startswith("닫아")):
+        return Intent("image_close")
+    m = re.search(r"^(.+?)\s*(?:의\s*)?(?:사진|이미지|그림|짤|모습)\s*(?:좀\s*|들\s*)?(?:보여|띄워|찾아|보고 ?싶)", t)
+    if m:
+        q = _image_query(m.group(1))
+        if q:
+            return Intent("image", {"query": q, "ask": False})
+    m = re.search(r"^(.+?)\s*(?:어떻게 ?생겼|어떻게 ?생긴|생김새|어떤 모습|어떻게 ?생김)", t)
+    if m:
+        q = _image_query(m.group(1))
+        if q:
+            return Intent("image", {"query": q, "ask": True})
+    m = re.search(r"^(.+?)\s*(?:좀\s*)?(?:검색|찾아|알아)\s*(?:해)?\s*(?:서|가지고|보고|봐서)\s*"
+                  r"(?:나한테\s*|말로\s*)?(?:알려|말해|읽어|대답|설명|요약)", t)
+    if m:
+        q = re.sub(r"\s*(을|를|좀)$", "", _strip_filler(m.group(1))).strip()
+        if q:
+            return Intent("web_answer", {"query": q})
+
     # 1) 새 명령 배우기
     if (_has(t, "명령") and _has(t, "배워", "만들어", "추가", "등록", "가르쳐")) or \
             re.search(r"앞으로\s.*(라고|하면)\s", t):
@@ -186,12 +214,14 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
     if _has(t, "알림", "알람", "타이머") and _has(t, "취소", "지워", "삭제", "꺼", "없애"):
         return Intent("reminder_cancel", {"all": _has(t, "전부", "다", "모두", "전체")})
 
-    # 4) 알림/타이머 맞추기
+    # 4) 알림/타이머 맞추기 ('알려줘'만 있으면 질문일 수 있어서 시간이 있거나 '이따가' 같은 말이 있을 때만)
     if _has(t, "알려", "알림", "알람", "타이머", "깨워", "리마인드"):
         pr = parse_reminder(t)
         if pr:
             return Intent("reminder", {"due": pr.due, "label": pr.label, "kind": pr.kind})
-        return Intent("reminder_ask", {"request": raw})
+        if _has(t, "알림", "알람", "타이머", "깨워", "리마인드") or \
+                re.search(r"(이따가?|나중에|있다가|이따 ?가|잊지 않게|까먹지 않게).*알려", t):
+            return Intent("reminder_ask", {"request": raw})
 
     # 5) 저장
     if _has(t, "다른 이름으로 저장"):

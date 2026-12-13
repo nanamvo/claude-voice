@@ -200,10 +200,11 @@ def _post(p: Provider, body: dict, timeout: float, key: str | None = None):
 
 
 def stream_chat(p: Provider, system: str, messages: list[dict], max_tokens: int = 700,
-                connect_timeout: float = 6.0, settings: dict | None = None):
-    """글자 조각을 받는 대로 내놓습니다. messages: [{"role": "user"|"assistant", "content": str}]"""
+                connect_timeout: float = 6.0, settings: dict | None = None, cancel=None):
+    """글자 조각을 받는 대로 내놓습니다. messages: [{"role": "user"|"assistant", "content": str}]
+    cancel: threading.Event. 켜지면 바로 멈춤 (Claude Pro 는 실행 중인 프로그램도 끔)."""
     if p.kind == "cli":
-        yield from cli_stream(p, system, messages, settings or {})
+        yield from cli_stream(p, system, messages, settings or {}, cancel=cancel)
         return
     body = {"model": p.model, "stream": True, "max_tokens": max_tokens,
             "messages": [{"role": "system", "content": system}] + messages}
@@ -220,6 +221,8 @@ def stream_chat(p: Provider, system: str, messages: list[dict], max_tokens: int 
                 obj = json.loads(data)
             except json.JSONDecodeError:
                 continue
+            if cancel is not None and cancel.is_set():
+                break
             for ch in obj.get("choices") or []:
                 piece = (ch.get("delta") or {}).get("content")
                 if piece:
@@ -362,19 +365,25 @@ from text_utils import AI_TAG_LEAD as TAG_HEAD  # noqa: E402  (맨 앞 @none 등
 
 
 def cli_stream(p: Provider, system: str, messages: list[dict], settings: dict,
-               first_timeout: float = 40.0, total_timeout: float = 120.0):
+               first_timeout: float = 40.0, total_timeout: float = 120.0, cancel=None):
     """Claude Code 를 비대화형으로 불러 글자 조각을 받는 대로 내놓습니다."""
     proc = _popen(_cli_args(p, _write_system(system), settings, stream=True))
     got_text = threading.Event()
     killed = []
 
     def watchdog():
-        if not got_text.wait(first_timeout) or not _wait_proc(proc, total_timeout):
-            killed.append(True)
-            try:
-                proc.kill()
-            except OSError:
-                pass
+        start = time.time()
+        while proc.poll() is None:
+            el = time.time() - start
+            if (cancel is not None and cancel.is_set()) or el > total_timeout or \
+                    (not got_text.is_set() and el > first_timeout):
+                killed.append(True)
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                return
+            time.sleep(0.2)
     threading.Thread(target=watchdog, daemon=True, name="claude-pro-watch").start()
     try:
         proc.stdin.write(_cli_prompt(messages).encode("utf-8"))

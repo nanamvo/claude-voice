@@ -145,5 +145,13 @@
   "remember_actions": true,
   "recipe_verify": true,
   "control_effort": "medium",
-  "control_gemini_ok": null
+  "control_gemini_ok": null,
+  "status_phrase": "찾는 중이에요. 조금만 더 기다려 주세요.",
+  "status_after_sec": 8,
+  "answer_timeout_sec": 30,
+  "lookup_budget_sec": 3,
+  "image_seconds": 15,
+  "stt_correct": true,
+  "stt_ai_correct": true,
+  "stt_ai_correct_sec": 2.5
 }

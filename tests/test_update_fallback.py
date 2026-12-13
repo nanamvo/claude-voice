@@ -185,7 +185,7 @@ def _brain(monkeypatch, claude_error=None, providers=("gemini",), fail=(), pro=F
     monkeypatch.setattr(fb, "GATES", fb.Gates())
     calls = []
 
-    def fake_stream(p, system, messages, max_tokens=700, connect_timeout=6.0, settings=None):
+    def fake_stream(p, system, messages, max_tokens=700, connect_timeout=6.0, settings=None, cancel=None):
         calls.append(p.label)
         if p.key in fail:
             raise fb.FallbackError(f"{p.label} 429")

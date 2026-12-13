@@ -30,6 +30,7 @@ class Speaker:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self.speaking = threading.Event()
+        self.timed_out = False
         self.last_spoke_end = 0.0
 
     # ------------------------------------------------------------ 합성
@@ -124,16 +125,21 @@ class Speaker:
                 self.last_spoke_end = time.time()
 
     def say_stream(self, sentences, on_sentence=None, filler: str | None = None,
-                   filler_after: float = 1.6) -> str:
+                   filler_after: float = 1.6, status: str | None = None, status_after: float = 8.0,
+                   give_up_after: float = 35.0, gap_timeout: float = 25.0, on_give_up=None) -> str:
         """문장이 하나씩 들어오는 대로 바로 말합니다 (Claude 대답을 끝까지 기다리지 않음).
 
         sentences: 문장을 하나씩 내놓는 반복자. 다음 문장은 지금 문장을 말하는 동안 미리 만들어 둡니다.
         filler: 첫 문장이 filler_after 초 안에 안 오면 먼저 할 짧은 말 (예: '잠깐만요').
+        status: 그래도 status_after 초까지 안 오면 한 번 더 할 말 (예: '찾는 중이에요').
+        give_up_after: 첫 문장을 이만큼 기다려도 안 오면 그만 기다리고 on_give_up() 을 부름.
+            이때 self.timed_out 이 True 가 됩니다. 말하던 중 다음 문장이 gap_timeout 초 넘게 안 와도 같음.
         돌려주는 값: 실제로 말한 전체 문장.
         """
         import queue as _q
         ready: _q.Queue = _q.Queue()
         DONE = object()
+        self.timed_out = False
 
         def produce():
             try:
@@ -141,7 +147,7 @@ class Speaker:
                     sent = strip_ai_tags((sent or "").strip())
                     if not sent:
                         continue
-                    if self._stop.is_set():
+                    if self._stop.is_set() or self.timed_out:
                         break
                     ready.put((sent, self._synth(sent)))
             except Exception:
@@ -149,27 +155,54 @@ class Speaker:
             finally:
                 ready.put(DONE)
 
+        def say_now(text: str) -> None:
+            fp = self._synth(text)
+            if fp:
+                self._play_mp3(fp)
+            else:
+                self._sapi(text)
+
         threading.Thread(target=produce, daemon=True, name="tts-produce").start()
         spoken: list[str] = []
+        t0 = time.time()
         with self._lock:
             self._stop.clear()
             self.speaking.set()
             try:
-                first = True
+                # 0: 잠시만요 전, 1: 상황 안내 전, 2: 포기 전
+                stage = 0 if filler else (1 if status else 2)
                 while not self._stop.is_set():
+                    if spoken:
+                        wait = gap_timeout
+                    elif stage == 0:
+                        wait = filler_after - (time.time() - t0)
+                    elif stage == 1:
+                        wait = status_after - (time.time() - t0)
+                    else:
+                        wait = give_up_after - (time.time() - t0)
                     try:
-                        item = ready.get(timeout=filler_after if (first and filler) else 30)
+                        item = ready.get(timeout=max(0.05, wait))
                     except _q.Empty:
-                        if first and filler:
-                            first = False
-                            fp = self._synth(filler)
-                            if fp:
-                                self._play_mp3(fp)
+                        if not spoken and stage == 0:
+                            stage = 1 if status else 2
+                            say_now(filler)
                             continue
+                        if not spoken and stage == 1:
+                            stage = 2
+                            log.info("대답이 늦어서 상황 안내: %s", status)
+                            say_now(status)
+                            continue
+                        log.warning("대답이 %.0f초 넘게 안 와서 그만 기다림 (말한 문장 %d개)",
+                                    time.time() - t0, len(spoken))
+                        self.timed_out = True
+                        if on_give_up:
+                            try:
+                                on_give_up()
+                            except Exception:
+                                log.exception("포기 처리 실패")
                         break
                     if item is DONE:
                         break
-                    first = False
                     sent, path = item
                     spoken.append(sent)
                     if on_sentence:

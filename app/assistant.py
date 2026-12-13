@@ -12,6 +12,7 @@ from datetime import datetime
 import actions
 import app_finder
 import computer_agent
+import correct
 import kakao
 import learned as learned_store
 import recipes
@@ -37,7 +38,10 @@ BUILTIN_DESC = ("유튜브 켜기·검색, 게임/프로그램 켜기, 저장(Ct
 # Vosk(빠른 인식) 결과만으로 바로 실행해도 되는 명령. 검색어·알림 내용처럼 글자가 정확해야 하는
 # 명령은 Whisper 로 한 번 더 확인합니다.
 FAST_INTENTS = {"hotkey", "volume", "media", "time", "date", "reminder_list", "reminder_cancel",
-                "game_choose", "open_app", "open_site", "power", "learned", "ui"}
+                "game_choose", "open_app", "open_site", "power", "learned", "ui", "image_close"}
+
+# 검색·질문은 화면 조작으로 보내지 않음 (AI 가 @computer 를 붙여도)
+_ASK_RE = re.compile(r"(검색|찾아|알려|말해|뭐야|뭐예요|누구|언제|어디|왜|어때|얼마|몇|설명|요약|뉴스|날씨|생겼|\?)")
 
 
 class NullUI:
@@ -45,6 +49,8 @@ class NullUI:
     def hide(self) -> None: ...
     def set_level(self, level: float) -> None: ...
     def set_mode(self, mode: str) -> None: ...
+    def show_images(self, images, caption: str = "", seconds: float = 15) -> None: ...
+    def close_images(self) -> None: ...
 
 
 class Assistant:
@@ -312,9 +318,47 @@ class Assistant:
         if self.pending and self._handle_pending(text):
             self._after_reply()
             return
-        intent = parse(text, learned_store.load())
+        text, intent = self._corrected(text)
         self.run_intent(intent, text, follow_up)
         self._after_reply()
+
+    def _vocab(self) -> list[str]:
+        names = [a.get("name", "") for a in self.settings.get("apps", []) if isinstance(a, dict)]
+        try:
+            names += app_finder.vocab(60)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            names += [x.get("phrase", "") for x in learned_store.load() if isinstance(x, dict)]
+        except Exception:  # noqa: BLE001
+            pass
+        return [n for n in dict.fromkeys(names) if n]
+
+    def _corrected(self, text: str) -> tuple[str, Intent]:
+        """받아쓴 말을 먼저 바로잡고 명령을 고름 (문맥 보정)."""
+        learned = learned_store.load()
+        if not self.settings.get("stt_correct", True):
+            return text, parse(text, learned)
+        names = self._vocab()
+        fixed = correct.local_fix(text, names)
+        if fixed != text:
+            log.info("받아쓰기 바로잡음: %r -> %r", text, fixed)
+            text = fixed
+            self.ui.show("thinking", user_text=text)
+        intent = parse(text, learned)
+        unsure = intent.kind == "chat" or (intent.kind == "open_app" and not actions.find_app(
+            intent.params.get("name", ""), self.settings.get("apps", [])))
+        if unsure and self.settings.get("stt_ai_correct", True) and self.brain.available \
+                and hasattr(self.brain, "fix_transcript") and correct.near_miss(text, names):
+            t0 = time.time()
+            fixed = self.brain.fix_transcript(text, names, float(self.settings.get("stt_ai_correct_sec", 2.5)))
+            log.info("AI 받아쓰기 교정 %.1f초: %r -> %r", time.time() - t0, text, fixed)
+            if fixed != text:
+                intent2 = parse(fixed, learned)
+                if intent2.kind != "chat" or intent.kind == "chat":
+                    text, intent = fixed, intent2
+                    self.ui.show("thinking", user_text=text)
+        return text, intent
 
     def _after_reply(self) -> None:
         if self.awake or self.pending:
@@ -485,6 +529,15 @@ class Assistant:
                       else "예약 허용을 껐어요. 예약 직전에서 멈출게요.")
         elif k == "recipe_forget":
             self._forget_recipe(p)
+        elif k == "web_answer":
+            self._web_answer(p["query"], text, follow_up)
+        elif k == "image":
+            self._image(p["query"], text, follow_up, p.get("ask", False))
+        elif k == "image_close":
+            close = getattr(self.ui, "close_images", None)
+            if close:
+                close()
+            self._say("닫았어요.")
         elif k == "chat":
             r = recipes.match(text) if self.settings.get("computer_control", True) else None
             if r:
@@ -761,7 +814,10 @@ class Assistant:
     def _no_key(self) -> None:
         self._say("대답할 AI 가 아직 연결돼 있지 않아요. 설정의 대답 AI 탭에서 Gemini 키를 넣거나 Claude Pro 를 켜 주세요.")
 
-    def _chat(self, text: str, follow_up: bool) -> None:
+    def _chat(self, text: str, follow_up: bool, context: str = "", query: str = "") -> None:
+        """AI 에게 묻고 대답을 말함. '잠시만요' 뒤에는 반드시 대답이나 안내가 나옴.
+
+        context: 미리 가져온 검색 자료. query: 너무 오래 걸리면 브라우저로 열어 줄 검색어."""
         if not self.brain.available:
             self._no_key()
             return
@@ -769,12 +825,21 @@ class Assistant:
         if hasattr(self.brain, "chat_stream"):
             state: dict = {}
             filler = self.settings.get("filler_phrase", "잠시만요") or None
+            cancel = getattr(self.brain, "cancel", None)
             spoken = self.speaker.say_stream(
-                self.brain.chat_stream(text, follow_up, state),
+                self.brain.chat_stream(text, follow_up, state, context=context) if context
+                else self.brain.chat_stream(text, follow_up, state),
                 on_sentence=lambda so_far: self.ui.show("speaking", user_text=self._by_label(text, state),
                                                         reply=so_far),
-                filler=filler, filler_after=float(self.settings.get("filler_after_sec", 1.8)))
+                filler=filler, filler_after=float(self.settings.get("filler_after_sec", 1.8)),
+                status=self.settings.get("status_phrase", "찾는 중이에요. 조금만 더 기다려 주세요."),
+                status_after=float(self.settings.get("status_after_sec", 8)),
+                give_up_after=float(self.settings.get("answer_timeout_sec", 30)),
+                on_give_up=cancel.set if cancel is not None else None)
             act = state.get("action", "none")
+            if getattr(self.speaker, "timed_out", False):
+                self._timed_out(text, query, spoken)
+                return
             if act == "ignore" and not spoken:
                 log.info("나한테 한 말이 아닌 것 같아서 대화를 끝냄: %r", text)
                 self._timing = None
@@ -796,9 +861,74 @@ class Assistant:
         if act == "end":
             self._end_conversation()
         elif act == "computer":
-            self._start_agent(text, text, announced=True)
+            if _ASK_RE.search(text):
+                log.info("검색·질문이라 화면 조작으로 보내지 않음: %r", text)
+            else:
+                self._start_agent(text, text, announced=True)
         elif act == "propose_learn":
             self.pending = {"type": "propose_learn", "request": text}
+
+    def _timed_out(self, text: str, query: str, spoken: str) -> None:
+        """AI 대답이 너무 늦을 때: 기다리게 두지 않고 검색 결과를 브라우저로 열어 줌."""
+        q = (query or self._search_words(text)).strip()
+        if q:
+            actions.web_search(q, "google")
+            self._say("대답이 너무 늦어져서 그만 기다릴게요. 대신 검색 결과를 브라우저에 열어 뒀어요."
+                      if not spoken else "나머지는 너무 늦어져서 검색 결과를 브라우저에 열어 뒀어요.")
+        else:
+            self._say("대답이 너무 늦어져서 그만 기다릴게요. 다시 말씀해 주세요.")
+        self._extend()
+
+    @staticmethod
+    def _search_words(text: str) -> str:
+        t = re.sub(r"\s*(좀\s*)?(검색|찾아|알아)\s*(해)?\s*(서|가지고|보고|봐서)?\s*.*$", "", text)
+        t = re.sub(r"\s*(알려|말해|가르쳐|설명해)\s*(줘|줄래|주세요|줄 수 있어)?\??$", "", t)
+        return t.strip(" ?.") or text.strip(" ?.")
+
+    def _web_answer(self, query: str, text: str, follow_up: bool) -> None:
+        """'○○ 검색해서 알려줘': 뉴스·위키를 3초 안에 먼저 가져와서 AI 가 그걸로 바로 대답."""
+        import web_lookup
+        if not self.brain.available:
+            actions.web_search(query, "google")
+            self._say(f"{query} 검색 결과를 브라우저에 열었어요.")
+            return
+        self.ui.show("thinking", user_text=text, reply="찾는 중")
+        try:
+            found = web_lookup.lookup(query, budget=float(self.settings.get("lookup_budget_sec", 3)))
+            ctx = found.as_text()
+        except Exception:
+            log.exception("빠른 검색 실패")
+            ctx = ""
+        log.info("빠른 검색 %r: 자료 %d자", query, len(ctx))
+        self._chat(text, follow_up, context=ctx or "", query=query)
+
+    def _image(self, query: str, text: str, follow_up: bool, ask: bool) -> None:
+        """'○○ 사진 보여줘' / '○○ 어떻게 생겼어': 노치 아래에 사진을 띄우고, 물어본 거면 말로도 대답."""
+        import web_lookup
+        show = getattr(self.ui, "show_images", None)
+        self.ui.show("thinking", user_text=text, reply="사진 찾는 중")
+        imgs: list = []
+        if show:
+            try:
+                imgs = web_lookup.fetch_images(query, n=3)
+            except Exception:
+                log.exception("사진 찾기 실패")
+        if imgs:
+            show(imgs, caption=query, seconds=float(self.settings.get("image_seconds", 15)))
+        else:
+            from urllib.parse import quote
+            actions.open_url("https://www.google.com/search?tbm=isch&q=" + quote(query))
+        if ask and self.brain.available:
+            ctx = ""
+            try:
+                ctx = web_lookup.lookup(query, budget=2.5).as_text()
+            except Exception:
+                pass
+            self._chat(text, follow_up, context=ctx, query=query)
+        elif imgs:
+            self._say(f"{query} 사진이에요. 닫을 땐 '닫아'라고 해 주세요.")
+        else:
+            self._say(f"사진을 바로 못 가져와서 {query} 이미지 검색을 브라우저에 열었어요.")
 
     @staticmethod
     def _by_label(text: str, state: dict) -> str:
