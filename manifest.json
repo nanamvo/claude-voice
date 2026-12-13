@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.48",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.48.zip",
-  "notes": "'뭐 할 수 있어'에 바로 대답",
-  "sha256": "083ecc3a25ba47f39f5d8325dacc2918b9ab5001a91df1d0e4ca7db557cd2967",
-  "size": 793197,
-  "sig": "P//xHnP/YA6kGq6WYTt0DmPlzSsnZ+WCOCLcxyLSadAO3dHHVq0TwmQS+MfwhjuYJUsDFdbLGfy2Ann29qWRDg=="
+  "version": "2026.12.13.49",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.49.zip",
+  "notes": "날짜 계산 바로 대답(크리스마스까지 며칠, 다음 주 금요일 며칠, 3월 1일 무슨 요일)",
+  "sha256": "9a99dc2f20c5a6f56e899823814b54cc74477aa69c1d1affded5db1443033fe0",
+  "size": 794184,
+  "sig": "OF+UqJ7U9ipJYXGmpynD99F8siZx1su9rskajA3s5YklZbb1I3MtC8bPEi+crcfEBB249wVNHc9hq0nDuR0XBg=="
 }
