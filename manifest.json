@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.4",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.4.zip",
-  "notes": "설치된 게임 스스로 찾기, 말 끊김 고침, 업데이트 버튼",
-  "sha256": "0d66cde48421045808162e46ff4dabe58feee83dfb859b85234a83195802bd9b",
-  "size": 613029,
-  "sig": "iowAaqbRiAzvd33RVD8q1BRCk18EQBfPYzyRee4AE2h1D+ioA2DlsyeNtms8aCCPSpJliDFSmXkmPv4tOVAQCg=="
+  "version": "2026.12.13.5",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.5.zip",
+  "notes": "게임 이름 받아쓰기 정확도, 골뱅이 이그노어 안 읽기, 게임 켠 뒤 이어듣기 닫기",
+  "sha256": "3011d0f25241bdcf3352a9378e29a23464f11efa870506956c6b5c9b19118d48",
+  "size": 618286,
+  "sig": "tmOY69JaEpKJOuJPriYnG24GZP3rFir9g9rs6mDDgyi53Fq1P5cz/qdeiXJNb1lkn4kV2lRzG9JXqtiELr4qAw=="
 }
