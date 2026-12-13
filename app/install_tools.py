@@ -76,7 +76,7 @@ def make_shortcut(lnk: Path, target: str, args: str, icon: str | None = None, de
 
 
 def _icon() -> str | None:
-    choice = str(load_settings().get("app_icon", "1"))
+    choice = str(load_settings().get("app_icon", "빛실"))
     ico = APP_DIR.parent / "config" / "icons" / f"아이콘{choice}.ico"
     if not ico.exists():
         ico = APP_DIR.parent / "config" / "claude_voice.ico"
@@ -119,6 +119,68 @@ def make_shortcuts() -> None:
         make_shortcut(folder / "클로드 비서 설정.lnk", _pythonw(), f'"{APP_DIR / "settings_gui.py"}"', icon,
                       "클로드 음성비서 설정")
     print("바탕화면과 시작 메뉴에 바로가기를 만들었어요.")
+
+
+ICON_VERSION = "빛실-1"   # 아이콘을 바꿀 때마다 올리면, 다음 실행 때 바로가기 아이콘을 한 번 새로 고침
+
+
+def _taskbar_pins() -> list[Path]:
+    """작업표시줄에 고정된 바로가기 중 이 비서(launcher.py·settings_gui.py)를 여는 것."""
+    root = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Internet Explorer" / "Quick Launch" / "User Pinned" / "TaskBar"
+    if not root.is_dir():
+        return []
+    ps = ("$w=New-Object -ComObject WScript.Shell;Get-ChildItem -LiteralPath $env:PIN_DIR -Filter *.lnk | ForEach-Object {"
+          "$s=$w.CreateShortcut($_.FullName); if(($s.Arguments -like '*launcher.py*') -or ($s.Arguments -like '*settings_gui.py*'))"
+          "{ $_.FullName } }")
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                         env=dict(os.environ, PIN_DIR=str(root)), timeout=60)
+    return [Path(x) for x in out.stdout.splitlines() if x.strip()]
+
+
+def _set_lnk_icon(lnk: Path, icon: str) -> None:
+    ps = "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK_PATH);$s.IconLocation=$env:LNK_ICON;$s.Save()"
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps], env=dict(os.environ, LNK_PATH=str(lnk), LNK_ICON=icon),
+                   check=True, timeout=60)
+
+
+def _refresh_icon_cache() -> None:
+    """윈도우에게 아이콘이 바뀌었다고 알림 (탐색기를 끄지 않는 순한 방법 두 가지)."""
+    try:
+        import ctypes
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)   # SHCNE_ASSOCCHANGED
+    except Exception:  # noqa: BLE001
+        pass
+    exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "ie4uinit.exe"
+    if exe.exists():
+        subprocess.run([str(exe), "-show"], capture_output=True, timeout=30)
+
+
+def refresh_icons_if_needed() -> bool:
+    """업데이트로 아이콘이 바뀌었으면 한 번만: 설정값을 새 아이콘으로, 바로가기·자동 실행·작업표시줄 고정 아이콘을
+    새 그림으로 바꾸고 아이콘 캐시를 새로 고침. 바뀐 게 있으면 True."""
+    from config import save_settings
+    s = load_settings()
+    if s.get("icon_applied") == ICON_VERSION:
+        return False
+    s["app_icon"] = "빛실"
+    save_settings(s)
+    if sys.platform == "win32":
+        icon = _icon()
+        if icon:
+            for folder in (_shell_folder("Desktop"), _shell_folder("Programs") / "클로드 음성비서"):
+                for n in ("클로드 음성비서.lnk", "클로드 비서 설정.lnk"):
+                    lnk = folder / n
+                    if lnk.exists():
+                        _set_lnk_icon(lnk, icon)
+            if autostart_enabled():
+                _set_lnk_icon(startup_lnk(), icon)
+            for lnk in _taskbar_pins():
+                _set_lnk_icon(lnk, icon)
+            _refresh_icon_cache()
+    s = load_settings()
+    s["icon_applied"] = ICON_VERSION
+    save_settings(s)
+    return True
 
 
 def remove_all() -> None:

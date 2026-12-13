@@ -187,6 +187,14 @@ class Assistant:
         threading.Thread(target=self._worker, daemon=True, name="worker").start()
         threading.Thread(target=self._watch_timeout, daemon=True, name="timeout").start()
         self._prewarm_ai()
+        def _icons():
+            try:
+                import install_tools
+                if install_tools.refresh_icons_if_needed():
+                    log.info("앱 아이콘을 새 그림(빛 실)으로 바꿈")
+            except Exception:  # noqa: BLE001
+                log.exception("앱 아이콘을 바꾸지 못함")
+        threading.Thread(target=_icons, daemon=True, name="icons").start()
         try:
             import health
             health.start()   # 속도·연결 상태를 PC 안 logs\\health.json 에 숫자로만 남김

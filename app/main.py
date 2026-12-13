@@ -81,8 +81,10 @@ def tray_icon_image():
     from PIL import Image, ImageDraw
     from pathlib import Path
     cfg = Path(__file__).resolve().parent.parent / "config"
-    choice = str(load_settings().get("app_icon", "1"))  # ChatGPT 가 그린 시안 1번 / 3번
-    png = cfg / "icons" / f"아이콘{choice}.png"
+    choice = str(load_settings().get("app_icon", "빛실"))  # 빛실 = 설정 창 로고와 같은 금빛 빛 실 (예전 시안 1·3 도 남겨 둠)
+    png = cfg / "icons" / f"아이콘{choice}_tray.png"
+    if not png.exists():
+        png = cfg / "icons" / f"아이콘{choice}.png"
     if not png.exists():
         png = cfg / "claude_voice.png"
     if png.exists():

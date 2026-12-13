@@ -152,7 +152,7 @@ def _paste_glow(img: Image.Image, cx: float, cy: float, rgb: tuple, r: float) ->
 
 # ---------------------------------------------------------------- 그리기
 def draw(look: str, state: str, level: float, t: float, size: float, col=None, born: float = 9.0,
-         ss: float = 2.0, spread: float = 0.0) -> Image.Image:
+         ss: float = 2.0, spread: float = 0.0, thick: float = 1.0) -> Image.Image:
     """지름 size(논리 px) 의 빛 표시를 ss 배 크기 RGBA 로 그려 돌려줌.
     col: (밝은 색, 깊은 색) — 상태가 바뀔 때 overlay 가 섞어서 넘겨줌. born: 나타난 지 몇 초 (처음엔 살짝 커졌다 자리 잡음)."""
     hi, deep = col if col else colors(state)
@@ -175,7 +175,7 @@ def draw(look: str, state: str, level: float, t: float, size: float, col=None, b
     elif look == "rings":
         _rings(img, cx, cy, R, state, lvl, t, hi, deep)
     elif look == "strands":
-        _strands(img, cx, cy, R, state, lvl, t, hi, deep, spread)
+        _strands(img, cx, cy, R, state, lvl, t, hi, deep, spread, thick)
     elif look == "ripple":
         _ripple(img, cx, cy, R, state, lvl, t, hi, deep)
     elif look == "ribbon":
@@ -273,17 +273,20 @@ def _rings(img, cx, cy, R, state, lvl, t, hi, deep):
     img.alpha_composite(out)
 
 
-def _strands(img, cx, cy, R, state, lvl, t, hi, deep, spread=0.0):
+def _strands(img, cx, cy, R, state, lvl, t, hi, deep, spread=0.0, thick=1.0):
     """빛 실 (지난 시안 그대로): 가로로 긴 세 가닥이 고리처럼 꼬이며 흐름 (지름 대신 폭 2.6R 를 씀).
-    spread: 조용할 때(생각 중·말 없을 때)도 가닥 사이를 이만큼 벌려 한 줄로 뭉쳐 보이지 않게 함 (0 = 예전 그대로)."""
-    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    span = min(img.width * 0.48, R * 1.45)
+    spread: 조용할 때(생각 중·말 없을 때)도 가닥 사이를 이만큼 벌려 한 줄로 뭉쳐 보이지 않게 함 (0 = 예전 그대로).
+    선은 AA 배 크게, 촘촘한 점으로 그린 뒤 부드럽게 줄임 → 계단·도트가 보이지 않음."""
+    AA = 4
+    W, H = img.size
+    big = Image.new("RGBA", (W * AA, H * AA), (0, 0, 0, 0))
+    d = ImageDraw.Draw(big)
+    span = min(W * 0.48, R * 1.45)
     sp = spread * (1 - lvl) ** 2      # 조용할수록 벌리고, 말소리가 크면 예전과 거의 같게
     amp = R * (0.16 + sp + 0.62 * lvl)   # 조용히 들을 때도 살짝 물결
     speed = 2.4 + SPIN.get(state, 0.5) * 2
-    lw = max(1, int(R / 13))
-    n = 42
+    lw = max(AA, int(round(R / 13 * AA * thick)))   # thick: 아주 작은 아이콘에서만 선을 굵게
+    n = 160
     for s_i in range(3):
         ph = s_i * math.tau / 3
         prev = None
@@ -291,15 +294,21 @@ def _strands(img, cx, cy, R, state, lvl, t, hi, deep, spread=0.0):
             u = k / n * 2 - 1                     # -1..1
             env = (1 - u * u) ** 1.4              # 양 끝은 가늘게 모임
             wave = math.sin(u * 4.2 + t * speed + ph) * (0.75 + 0.25 * math.sin(t * 1.7 + s_i))
-            x = cx + u * span
-            y = cy + wave * amp * env
+            x = (cx + u * span) * AA
+            y = (cy + wave * amp * env) * AA
             depth = (math.cos(u * 4.2 + t * speed + ph) + 1) / 2   # 꼬일 때 앞에 오는 가닥이 밝게
             if prev:
                 c = _mix(deep, hi, depth)
-                d.line([prev[0], prev[1], x, y], fill=_rgba(c, 0.25 + 0.7 * depth * env), width=lw)
+                d.line([prev[0], prev[1], x, y], fill=_rgba(c, 0.25 + 0.7 * depth * env), width=lw, joint="curve")
             prev = (x, y)
+    layer = _shrink(big, (W, H))
     out = _glow_pass(layer, R / 13 * (1 - 0.35 * min(1.0, sp * 4)), 1.5 - 0.5 * min(1.0, sp * 4))   # 벌릴 땐 번짐을 줄여 선이 또렷하게
     img.alpha_composite(out)
+
+
+def _shrink(big: Image.Image, size) -> Image.Image:
+    """투명한 가장자리가 어둡게 번지지 않도록 알파를 곱한 채로 줄임."""
+    return big.convert("RGBa").resize(size, Image.LANCZOS).convert("RGBA")
 
 
 def still_line(size: float, col, ss: float = 2.0) -> Image.Image:

@@ -128,8 +128,8 @@ def logo_image(t: float = LOGO_T, scale: float = 1.0, bg=None):
     from PIL import Image
     import notch_fx
     bg = bg or SIDEBAR
-    ss = 2.0
     size = 30
+    ss = max(2.0, LOGO_W * scale / (size * 1.5) + 1)   # 잘라낸 폭이 화면 크기보다 크게 → 늘리지 않고 줄이기만 (매끈함)
     img = notch_fx.draw("strands", "speaking", 0.5, t, size, ss=ss)
     R = size * ss * 0.5
     cx, cy = img.width / 2, img.height / 2
@@ -137,7 +137,7 @@ def logo_image(t: float = LOGO_T, scale: float = 1.0, bg=None):
     box = (int(cx - span - R * 0.08), int(cy - R * 0.62), int(cx + span + R * 0.08), int(cy + R * 0.62))
     img = img.crop(box)
     W, H = max(4, int(round(LOGO_W * scale))), max(4, int(round(LOGO_H * scale)))
-    img = img.resize((W, H), Image.LANCZOS)
+    img = img.convert("RGBa").resize((W, H), Image.LANCZOS).convert("RGBA")
     rgb = tuple(int(bg[i:i + 2], 16) for i in (1, 3, 5))
     out = Image.new("RGBA", (W, H), rgb + (255,))
     out.alpha_composite(img)
