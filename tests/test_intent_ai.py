@@ -473,3 +473,15 @@ def test_ai_tools_for_video_keys_and_screen():
     assert got[1][0] == "hotkey" and got[1][1]["keys"] == ["f5"]
     assert got[2] == ("dark_mode", {"on": True})
     assert got[3][0] == "yt_speed" and got[3][1]["steps"] == 5
+
+
+def test_more_follows_what_was_just_done():
+    a = make()
+    a.handle_segment(seg("클로드 화면 크게"))
+    actions.performed.clear()
+    a.handle_segment(seg("조금만 더 크게"))
+    assert ("hotkey", ("ctrl", "=")) in actions.performed
+    a._last_action = None
+    actions.performed.clear()
+    a.handle_segment(seg("클로드 좀 더 줄여"))
+    assert ("hotkey", ("volume_down",)) in actions.performed

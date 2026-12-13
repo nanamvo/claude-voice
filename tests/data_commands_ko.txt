@@ -63,8 +63,8 @@
 타이머 취소해줘|reminder_cancel
 유튜브 켜줘|youtube
 문서 폴더 열어줘|open_folder
-좀 더 크게|volume
-더 줄여 줘|volume
+좀 더 크게|more
+더 줄여 줘|more
 음소거 풀어|volume
 아이유 노래 틀어줘|youtube
 뉴진스 플리 틀어줘|youtube

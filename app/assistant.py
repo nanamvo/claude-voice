@@ -80,7 +80,7 @@ def _deepgram_key() -> str:
         return ""
 
 
-PC_KINDS = {"close_app", "switch_window", "window", "open_settings", "open_folder", "open_recent_download",
+PC_KINDS = {"more", "close_app", "switch_window", "window", "open_settings", "open_folder", "open_recent_download",
             "clipboard_read", "clipboard_ask", "type_text", "hush", "recycle_empty", "undo", "find_file", "repeat", "now_playing", "thanks", "yt_key", "yt_speed", "multi", "monitor_off", "dark_mode", "brightness", "again"}
 
 
@@ -712,7 +712,7 @@ class Assistant:
             self._extend()
             self.ui.show("listening")
 
-    REPEATABLE = {"volume", "yt_key", "hotkey", "brightness", "window"}
+    REPEATABLE = {"volume", "yt_key", "yt_speed", "hotkey", "brightness", "window"}
 
     def run_intent(self, intent: Intent, text: str, follow_up: bool) -> None:
         k, p = intent.kind, intent.params
@@ -1220,6 +1220,8 @@ class Assistant:
                 self._say("다시 할 게 없어요. 무엇을 할까요?")
                 return
             self.run_intent(Intent(last[0], dict(last[1])), last[2], follow_up)
+        elif k == "more":
+            self._more(p, text, follow_up)
         elif k == "multi":
             self._run_steps(p["steps"], text, follow_up)
         elif k == "undo":
@@ -1257,6 +1259,24 @@ class Assistant:
             self._collect = None
         if said:
             self._say(" ".join(dict.fromkeys(said)))
+
+    def _more(self, p: dict, text: str, follow_up) -> None:
+        """'조금만 더 크게' 를 방금 다룬 것에 맞춰 처리합니다. 3분 넘었거나 처음이면 밝기·속도 말이 아닌 한 볼륨."""
+        up = p.get("dir") == "up"
+        word = p.get("word", "")
+        last = getattr(self, "_last_action", None)
+        kind = last[0] if last and time.time() - last[3] <= 180 else ""
+        lp = last[1] if kind else {}
+        if word in ("밝게", "어둡게") or kind == "brightness":
+            intent = Intent("brightness", {"dir": "up" if up else "down"})
+        elif word in ("빠르게", "느리게", "빨리") or kind in ("yt_speed",) or (kind == "yt_key" and "shift" in lp.get("keys", [])):
+            intent = Intent("yt_key", {"keys": ["shift", "." if up else ","], "times": 1,
+                                       "say": "조금 빠르게 했어요." if up else "조금 느리게 했어요."})
+        elif kind == "hotkey" and lp.get("keys") in (["ctrl", "="], ["ctrl", "-"]):
+            intent = Intent("hotkey", {"keys": ["ctrl", "=" if up else "-"], "say": "크게 했어요." if up else "작게 했어요."})
+        else:
+            intent = Intent("volume", {"dir": "up" if up else "down", "amount": 10})
+        self.run_intent(intent, text, follow_up)
 
     def _video_keys(self, k: str, p: dict) -> None:
         """유튜브 영상 조작: 유튜브 창을 앞으로 가져와 단축키를 누름."""
