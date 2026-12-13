@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.47",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.47.zip",
-  "notes": "'조금만 더 크게'를 방금 다룬 것(볼륨·화면 크기·밝기·영상 속도)에 맞춰 처리",
-  "sha256": "753839c27eac4549b1bced1ee5a7e849b501455f34d4028b1e7424f94319c389",
-  "size": 792876,
-  "sig": "ksPajr1p7YQnkDqL7JuXingZNNNZ5L47J6WImDvAJjg0SP6qt84mt0Nv4SEQS+gzDklUkdUEOhizUy3DXFPXDA=="
+  "version": "2026.12.13.48",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.48.zip",
+  "notes": "'뭐 할 수 있어'에 바로 대답",
+  "sha256": "083ecc3a25ba47f39f5d8325dacc2918b9ab5001a91df1d0e4ca7db557cd2967",
+  "size": 793197,
+  "sig": "P//xHnP/YA6kGq6WYTt0DmPlzSsnZ+WCOCLcxyLSadAO3dHHVq0TwmQS+MfwhjuYJUsDFdbLGfy2Ann29qWRDg=="
 }
