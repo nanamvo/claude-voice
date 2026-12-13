@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.46",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.46.zip",
-  "notes": "자주 쓰는 말 더 알아듣기(볼륨 최대·반, 음악 꺼, 노래 틀어줘, 창 바꿔, 카톡 와 있어)",
-  "sha256": "5098c21c3822c310b2c93637291659425b5252cbc091a81fcb630e64664da982",
-  "size": 792326,
-  "sig": "cNnbXDVObVIW+TPE3v/cIkMda+h7Eq1RdjNmsOoZTovskSXk/GziMvwl5RUJHXjW55u6VA9jzNjwl8rIGM2jBQ=="
+  "version": "2026.12.13.47",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.47.zip",
+  "notes": "'조금만 더 크게'를 방금 다룬 것(볼륨·화면 크기·밝기·영상 속도)에 맞춰 처리",
+  "sha256": "753839c27eac4549b1bced1ee5a7e849b501455f34d4028b1e7424f94319c389",
+  "size": 792876,
+  "sig": "ksPajr1p7YQnkDqL7JuXingZNNNZ5L47J6WImDvAJjg0SP6qt84mt0Nv4SEQS+gzDklUkdUEOhizUy3DXFPXDA=="
 }
