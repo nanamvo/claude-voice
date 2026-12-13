@@ -54,11 +54,16 @@ def first_youtube_video(query: str, timeout: float = 1.2) -> str | None:
     return "https://www.youtube.com/watch?v=" + m.group(1) if m else None
 
 
+last_video = ""   # 마지막으로 바로 튼 영상 주소 (최근 기록용)
+
+
 def youtube(query: str | None = None, play: bool = False) -> bool:
     """play=True 면 첫 영상을 바로 틈. 바로 틀었으면 True."""
+    global last_video
     if query and play:
         video = first_youtube_video(query)
         if video:
+            last_video = video
             open_url(video)
             return True
     if query:

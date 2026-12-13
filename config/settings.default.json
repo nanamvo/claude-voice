@@ -143,6 +143,8 @@
   "computer_control": true,
   "allow_booking": false,
   "remember_actions": true,
+  "screen_ask": true,
+  "remember_history": true,
   "recipe_verify": true,
   "control_effort": "medium",
   "control_gemini_ok": null,

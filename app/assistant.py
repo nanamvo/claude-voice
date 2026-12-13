@@ -13,9 +13,12 @@ import actions
 import app_finder
 import computer_agent
 import correct
+import history
 import kakao
 import learned as learned_store
 import recipes
+import screen_ask
+import screen_control as sc
 import stt_bench
 import voice_learn
 from audio import Listener, Segment
@@ -107,6 +110,7 @@ class Assistant:
         self.agent: computer_agent.Agent | None = None   # 화면 조작 중이면 여기 있음
         self._agent_q: dict | None = None                  # 화면 조작 중 "진행할까요?" 대답 기다림
         self._last_activity = time.time()
+        self._fg_at_wake: dict | None = None   # '클로드' 부를 때 앞에 있던 창 (화면 보고 답하기용)
         self.request_update_restart = None   # main.py 가 연결 (launcher 아래에서만)
         self._q: queue.Queue[Segment] = queue.Queue()
         self._stop = threading.Event()
@@ -189,6 +193,7 @@ class Assistant:
     def _on_partial(self, text: str) -> None:
         if self.awake or find_wake(text, self._wake_words(), self._threshold()):
             if not self.awake:
+                self._note_window()
                 self.ui.show("listening")
             # 말이 끝나기 전에 Claude 연결을 미리 열어 둠
             if time.time() - self._warmed > 20:
@@ -290,6 +295,7 @@ class Assistant:
             if not w:
                 self.ui.hide() if not self.pending else None
                 return
+            self._note_window()
             self.ui.show("listening")
             self._extend()
             fast = self._fast_intent(w[0])
@@ -539,12 +545,17 @@ class Assistant:
                 return
             if q and p.get("play"):
                 played = actions.youtube(q, play=True)
+                self._remember("youtube", text, q, getattr(actions, "last_video", "") if played else "",
+                               {"play": bool(played)})
                 self._say(f"{q} 틀어 드릴게요." if played else f"유튜브에서 {q} 찾았어요.")
             else:
                 actions.youtube(q)
+                if q:
+                    self._remember("youtube", text, q, "", {"play": False})
                 self._say(f"유튜브에서 {q} 찾았어요." if q else "유튜브 열었어요.")
         elif k == "search":
             actions.web_search(p["query"], p.get("engine", "google"))
+            self._remember("search", text, p["query"], p.get("engine", "google"))
             where = p.get("engine")
             self._say(f"{where}에서 {p['query']} 찾았어요." if where not in (None, "google", "naver")
                       else f"{p['query']} 검색했어요.")
@@ -581,6 +592,7 @@ class Assistant:
         elif k == "shop":
             where = p.get("engine") or self.settings.get("shop_default", "쿠팡")
             actions.shop(p["query"], where)
+            self._remember("shop", text, p["query"], where)
             self._say(f"{where}에서 {p['query']} 찾았어요. 고르셔서 장바구니에 담으시면 돼요.")
         elif k == "mail":
             self._compose_mail(p.get("to"), p.get("topic", ""))
@@ -595,16 +607,20 @@ class Assistant:
                 self._draft_kakao(to, topic)
         elif k == "open_site":
             actions.open_url(p["url"])
+            self._remember("open_site", text, p["name"], p["url"])
             self._say(f"{p['name']} 열었어요.")
         elif k == "open_app":
             found = actions.find_app(p["name"], apps)
             url = None if found else actions.site_url(p["name"])
             if found:
                 ok = actions.launch(found[1])
+                if ok is not False:
+                    self._remember("open_app", text, p["name"], str(found[1]))
                 self._say(self._launch_said(p["name"], found[1], ok))
                 self._quiet_if_game(found[1])
             elif url:
                 actions.open_url(url)
+                self._remember("open_site", text, p["name"], url)
                 self._say(f"{p['name']} 열었어요.")
             else:
                 self._find_and_launch(p["name"])
@@ -697,6 +713,17 @@ class Assistant:
             if close:
                 close()
             self._say("닫았어요.")
+        elif k == "screen_ask":
+            self._screen_ask(p.get("mode", "what"), p.get("lang", ""), text)
+        elif k == "recall":
+            self._recall(p, text, follow_up)
+        elif k == "history_forget":
+            n = history.count()
+            if not n:
+                self._say("지울 기록이 없어요.")
+            else:
+                self.pending = {"type": "history_forget"}
+                self._say(f"최근 기록 {n}개를 지울까요? 보던 영상, 검색, 연 프로그램, 물어본 것이에요.")
         elif k == "chat":
             r = recipes.match(text) if self.settings.get("computer_control", True) else None
             if r:
@@ -759,6 +786,8 @@ class Assistant:
             ok = actions.launch(e.target)
             if found.how != "remembered" and ok is not False:
                 app_finder.remember(spoken, e)
+            if ok is not False:
+                self._remember("open_app", spoken, app_finder.say_name(e), str(e.target))
             self._say(app_finder.launch_line(e, ok is not False))
             self._quiet_if_game(e.target)
         elif e:
@@ -898,11 +927,17 @@ class Assistant:
             if is_yes(text):
                 self.settings["control_gemini_ok"] = True
                 save_settings(self.settings)
+                if pd.get("ask"):
+                    self._screen_ask(pd["mode"], pd.get("lang", ""), pd["phrase"], fg=pd.get("fg"))
+                    return True
                 self._start_agent(pd["goal"], pd["phrase"], recipe=pd.get("recipe"))
                 return True
             if is_no(text):
                 self.settings["control_gemini_ok"] = False
                 save_settings(self.settings)
+                if pd.get("ask"):
+                    self._screen_ask(pd["mode"], pd.get("lang", ""), pd["phrase"], fg=pd.get("fg"))
+                    return True
                 if [r for r in computer_agent.routes(self.settings) if r != "gemini"]:
                     self._start_agent(pd["goal"], pd["phrase"], recipe=pd.get("recipe"))
                 else:
@@ -921,10 +956,38 @@ class Assistant:
         if typ == "recipe_forget_all":
             if is_yes(text):
                 n = recipes.forget_all()
-                self._say(f"기억해 둔 순서 {n}개를 다 지웠어요.")
+                h = history.clear()
+                self._say("기억을 다 지웠어요." if (n or h) else "지울 기억이 없었어요.")
                 return True
             if is_no(text):
                 self._say("그대로 둘게요.")
+                return True
+            return False
+        if typ == "history_forget":
+            if is_yes(text) or _has_word(normalize(text), "지워", "삭제"):
+                n = history.clear()
+                self._say(f"최근 기록 {n}개를 지웠어요.")
+                return True
+            if is_no(text):
+                self._say("그대로 둘게요.")
+                return True
+            return False
+        if typ == "recall_pick":
+            picks = pd["items"]
+            t2 = normalize(text)
+            idx = None
+            for i, w in enumerate(("첫", "두", "세")):
+                if w in t2 or str(i + 1) in t2:
+                    idx = i
+            if idx is None:
+                for i, d in enumerate(picks):
+                    if similarity(t2, normalize(history.label(d))) > 0.6 or normalize(d.get("title", "")) in t2:
+                        idx = i
+            if idx is not None and idx < len(picks):
+                self._replay(picks[idx], text, False)
+                return True
+            if is_no(text):
+                self._say("알겠어요.")
                 return True
             return False
         if typ == "youtube_ask":
@@ -989,7 +1052,7 @@ class Assistant:
     def _no_key(self) -> None:
         self._say("대답할 AI 가 아직 연결돼 있지 않아요. 설정의 대답 AI 탭에서 Gemini 키를 넣거나 Claude Pro 를 켜 주세요.")
 
-    def _chat(self, text: str, follow_up: bool, context: str = "", query: str = "") -> None:
+    def _chat(self, text: str, follow_up: bool, context: str = "", query: str = "", record: bool = True) -> None:
         """AI 에게 묻고 대답을 말함. '잠시만요' 뒤에는 반드시 대답이나 안내가 나옴.
 
         context: 미리 가져온 검색 자료. query: 너무 오래 걸리면 브라우저로 열어 줄 검색어."""
@@ -1020,6 +1083,8 @@ class Assistant:
                 self._timing = None
                 self._end_conversation(silent=True)
                 return
+            if record and (spoken or "").strip() and act not in ("ignore", "end"):
+                self._remember("chat", text, text, "", {"answer": spoken.strip()[:400]})
             if not (spoken or "").strip():
                 # 대답이 하나도 안 왔으면 '생각 중'으로 남겨 두지 않고 짧게 말함
                 log.warning("AI 대답이 비어 있음: %r", text)
@@ -1075,7 +1140,8 @@ class Assistant:
             log.exception("빠른 검색 실패")
             ctx = ""
         log.info("빠른 검색 %r: 자료 %d자", query, len(ctx))
-        self._chat(text, follow_up, context=ctx or "", query=query)
+        self._remember("web_answer", text, query, query)
+        self._chat(text, follow_up, context=ctx or "", query=query, record=False)
 
     def _image(self, query: str, text: str, follow_up: bool, ask: bool) -> None:
         """'○○ 사진 보여줘' / '○○ 어떻게 생겼어': 노치 아래에 사진을 띄우고, 물어본 거면 말로도 대답."""
@@ -1088,6 +1154,7 @@ class Assistant:
                 imgs = web_lookup.fetch_images(query, n=3)
             except Exception:
                 log.exception("사진 찾기 실패")
+        self._remember("image", text, query, query)
         if imgs:
             show(imgs, caption=query, seconds=float(self.settings.get("image_seconds", 15)))
         else:
@@ -1099,7 +1166,7 @@ class Assistant:
                 ctx = web_lookup.lookup(query, budget=2.5).as_text()
             except Exception:
                 pass
-            self._chat(text, follow_up, context=ctx, query=query)
+            self._chat(text, follow_up, context=ctx, query=query, record=False)
         elif imgs:
             self._say(f"{query} 사진이에요. 닫을 땐 '닫아'라고 해 주세요.")
         else:
@@ -1411,14 +1478,141 @@ class Assistant:
                 return
         self._start_agent(goal, phrase, recipe=r, announced=True, hint=hint, done_steps=done)
 
+    # ------------------------------------------------------------ 대화·실행 기억 (이 PC 안에만)
+    def _remember(self, kind: str, said: str, title: str = "", target: str = "", extra: dict | None = None) -> None:
+        try:
+            history.add(kind, said, title, target, extra, settings=self.settings)
+        except Exception:  # noqa: BLE001
+            log.exception("기록 실패")
+
+    def _recall(self, p: dict, text: str, follow_up: bool) -> None:
+        r = history.Recall(when=p.get("when", ""), kinds=tuple(p.get("kinds") or ()), words=p.get("words", ""),
+                           ask=bool(p.get("ask")))
+        if not history.enabled(self.settings):
+            self._say("기록 남기기가 꺼져 있어서 기억나는 게 없어요. 설정에서 켤 수 있어요.")
+            return
+        found = history.find(r)
+        if not found and r.when:
+            found = history.find(history.Recall(when="", kinds=r.kinds, words=r.words, ask=r.ask))
+            if found:
+                log.info("%s 기록이 없어서 가장 최근 것으로", r.when)
+        if not found:
+            when = {"아까": "최근에", "": ""}.get(r.when, r.when)
+            self._say(f"{when} 그런 기록이 없어요.".strip())
+            return
+        if r.ask:
+            parts = [f"{history.when_said(d)} {history.label(d)}" for d in found[:3]]
+            self._say(", ".join(parts) + "이 있어요. 다시 하려면 '첫 번째 다시'처럼 말씀해 주세요."
+                      if len(parts) > 1 else parts[0] + "이었어요. 다시 할까요?")
+            self.pending = {"type": "recall_pick", "items": found[:3]}
+            return
+        self._replay(found[0], text, follow_up)
+
+    def _replay(self, d: dict, text: str, follow_up: bool) -> None:
+        k, title, target = d.get("kind"), d.get("title", ""), d.get("target", "")
+        lab = history.label(d)
+        if k == "youtube":
+            if target:
+                actions.open_url(target)
+                self._say(f"{lab} 다시 틀었어요.")
+            elif d.get("play"):
+                played = actions.youtube(title, play=True)
+                self._say(f"{lab} 다시 틀었어요." if played else f"유튜브에서 {title} 다시 찾았어요.")
+            else:
+                actions.youtube(title)
+                self._say(f"유튜브에서 {title} 다시 찾았어요.")
+        elif k == "search":
+            actions.web_search(title, target or "google")
+            self._say(f"{title} 다시 검색했어요.")
+        elif k == "shop":
+            actions.shop(title, target or self.settings.get("shop_default", "쿠팡"))
+            self._say(f"{target or '쇼핑'}에서 {title} 다시 찾았어요.")
+        elif k == "open_site":
+            actions.open_url(target)
+            self._say(f"{title} 다시 열었어요.")
+        elif k == "open_app":
+            self._launch_app({"name": title, "target": target})
+        elif k == "web_answer":
+            self._web_answer(title, d.get("said") or title, follow_up)
+        elif k == "image":
+            self._image(title, d.get("said") or title, follow_up, False)
+        elif k == "chat":
+            ans = d.get("answer", "")
+            self._say(("아까 대답은 이랬어요. " + ans) if ans else "그 대답은 기억해 두지 않았어요.")
+        else:
+            self._say("그건 다시 할 수 없는 기록이에요.")
+        if k != "chat":
+            self._remember(k, d.get("said", ""), title, target, {kk: d[kk] for kk in ("play",) if kk in d})
+
+    # ------------------------------------------------------------ 화면 보고 답하기
+    def _note_window(self) -> None:
+        try:
+            self._fg_at_wake = sc.foreground()
+        except Exception:  # noqa: BLE001
+            self._fg_at_wake = None
+
+    def _screen_ask(self, mode: str, lang: str, text: str, fg: dict | None = None) -> None:
+        if not self.settings.get("screen_ask", True):
+            self._say("화면 보고 답하기가 꺼져 있어요. 설정에서 켤 수 있어요.")
+            return
+        if fg is None:
+            try:
+                fg = screen_ask.pick_window(sc.foreground(), self._fg_at_wake)
+            except Exception:  # noqa: BLE001
+                log.exception("앞 창 알아내기 실패")
+                fg = {}
+        if screen_ask.sensitive(fg):
+            self._say("이 창은 비밀번호나 돈과 관련된 화면 같아서 AI 에 보내지 않을게요.")
+            return
+        routes = self._screen_routes()
+        if not routes:
+            self._say("화면을 볼 수 있는 AI 가 연결돼 있지 않아요. 설정의 대답 AI 탭에서 Gemini 키를 넣거나 Claude Pro 를 켜 주세요.")
+            return
+        if routes[0] == "gemini" and self.settings.get("control_gemini_ok") is None:
+            self.pending = {"type": "screen_ai_ok", "ask": True, "mode": mode, "lang": lang, "phrase": text,
+                            "fg": fg}
+            self._say("화면 사진을 Gemini 에 보내서 보게 해야 해요. 무료 Gemini 는 보낸 내용을 제품 개선에 쓸 수 있어요. "
+                      "그래도 Gemini 로 할까요?")
+            return
+        self.ui.show("thinking", user_text=text, reply="화면 보는 중")
+        t0 = time.time()
+        try:
+            shot = screen_ask.capture(fg)
+        except Exception:  # noqa: BLE001
+            log.exception("화면 찍기 실패")
+            self._say("화면을 찍지 못했어요.")
+            return
+        log.info("화면 찍음 %dx%d, %.0fms (%s)", shot.width, shot.height, (time.time() - t0) * 1000,
+                 fg.get("process", "-"))
+        user = screen_ask.question(mode, text, lang, fg)
+        state: dict = {"by": ""}
+        cancel = getattr(self.brain, "cancel", None)
+        if cancel is not None:
+            cancel.clear()
+        spoken = self.speaker.say_stream(
+            screen_ask.answer(self.brain, self.settings, routes, user, shot, state, cancel=cancel),
+            on_sentence=lambda so_far: self.ui.show("speaking", user_text=self._by_label(text, state), reply=so_far),
+            filler=self.settings.get("filler_phrase", "잠시만요") or None,
+            filler_after=float(self.settings.get("filler_after_sec", 1.8)),
+            status="화면을 보는 중이에요. 조금만 더 기다려 주세요.",
+            status_after=float(self.settings.get("status_after_sec", 8)),
+            give_up_after=float(self.settings.get("answer_timeout_sec", 30)),
+            on_give_up=cancel.set if cancel is not None else None)
+        if getattr(self.speaker, "timed_out", False) and not spoken:
+            self._say("화면 대답이 너무 늦어져서 그만 기다릴게요.")
+        elif spoken:
+            self._remember("screen", text, (fg.get("title") or "")[:60], "", {"answer": spoken.strip()[:400]})
+        self._extend()
+
     def _forget_recipe(self, p: dict) -> None:
         if p.get("all"):
-            n = len(recipes.load())
-            if not n:
-                self._say("기억해 둔 순서가 없어요.")
+            n, h = len(recipes.load()), history.count()
+            if not n and not h:
+                self._say("지울 기억이 없어요.")
                 return
             self.pending = {"type": "recipe_forget_all"}
-            self._say(f"기억해 둔 순서 {n}개를 다 지울까요?")
+            parts = ([f"화면 조작 순서 {n}개"] if n else []) + ([f"최근 기록 {h}개"] if h else [])
+            self._say(" 와 ".join(parts).replace(" 와 ", "와 ") + "를 다 지울까요?")
             return
         r = recipes.forget(p.get("phrase"))
         if not r:

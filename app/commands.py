@@ -151,6 +151,16 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
             return Intent("booking_toggle", {"on": False})
         return Intent("booking_toggle", {"on": True})
 
+    # 0-2b) 최근 기록 지우기 / 다시 하기 ('어제 찾던 거', '아까 보던 영상 다시', '그거 다시')
+    if re.search(r"(기록|대화 기억|최근 기억|본 거 기억|찾은 거 기억|한 거 기억)\s*(을\s*|를\s*)?(다\s*|전부\s*|모두\s*|싹\s*)?(지워|삭제|없애)", t):
+        return Intent("history_forget")
+    if re.fullmatch(r"(내\s*)?기억\s*(을\s*|를\s*)?(다\s*|전부\s*|모두\s*|싹\s*)?(지워|삭제|없애)(\s*줘|\s*줄래|\s*주세요)?", t):
+        return Intent("recipe_forget", {"all": True})
+    import history as _history
+    rc = _history.parse(t)
+    if rc:
+        return Intent("recall", {"when": rc.when, "kinds": list(rc.kinds), "words": rc.words, "ask": rc.ask})
+
     # 0-3) 기억한 화면 조작 잊기
     if re.search(r"(잊어|잊어버려|잊어 버려|까먹어|기억\s*(지워|삭제|빼)|(기억한|기억해 둔)\s*(거|것)\s*(다\s*|전부\s*|모두\s*)?(지워|삭제))", t):
         if _has(t, "기억") and _has(t, "다 ", "전부", "모두", "싹") or re.search(r"(기억한|기억해 둔)\s*(거|것)\s*다", t):
@@ -165,6 +175,12 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
     # 0-4) 화면 보고 직접 하기
     if re.search(r"(화면\s*(을\s*)?(보고|보면서)|마우스로|직접\s*(해|눌러|조작|클릭)|네가\s*직접|니가\s*직접|알아서\s*(눌러|클릭))", t):
         return Intent("computer", {"goal": raw})
+
+    # 0-4b) 지금 화면 보고 답하기 ('이거 뭐야', '번역해 줘', '이 에러 뭐야')
+    import screen_ask as _screen_ask
+    sa = _screen_ask.detect(t)
+    if sa:
+        return Intent("screen_ask", sa)
 
     # 0-5) 사진 닫기 / 사진 보여 주기 / 찾아서 말로 알려 주기
     if re.search(r"^(사진|이미지|그림|미리보기|사진 창|창)?\s*(좀\s*)?(닫아|치워|꺼|없애|내려)\s*(줘|줄래)?$", t) and \

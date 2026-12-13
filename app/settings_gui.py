@@ -276,6 +276,15 @@ class SettingsWindow:
         self.v_booking = tk.BooleanVar(value=bool(self.s.get("allow_booking", False)))
         ttk.Checkbutton(r, text="예약 허용 (예약 확정 직전에 한 번 더 말로 여쭤봐요)", variable=self.v_booking).pack(anchor="w")
 
+        r = self._row(t, "화면 보고 답하기·최근 기록",
+                      "\"이거 뭐야\", \"번역해 줘\" 하면 앞에 있는 창만 찍어서 대답 AI 에 보여 줘요. 사진은 저장하지 않고, "
+                      "은행·결제·비밀번호 창은 보내지 않아요. 최근 기록은 비서가 튼 영상·검색·연 프로그램만 이 PC 에 30일 남겨요. "
+                      "\"기록 지워\" 하면 지워요.")
+        self.v_screen_ask = tk.BooleanVar(value=bool(self.s.get("screen_ask", True)))
+        ttk.Checkbutton(r, text="\"이거 뭐야\" 하면 화면 보고 답하기", variable=self.v_screen_ask).pack(anchor="w")
+        self.v_history = tk.BooleanVar(value=bool(self.s.get("remember_history", True)))
+        ttk.Checkbutton(r, text="최근에 한 일 기억하기 (\"아까 보던 영상 다시\")", variable=self.v_history).pack(anchor="w")
+
     # ---------- 대답 AI ----------
     def _tab_ai(self, nb):
         import fallback_ai as fb
@@ -683,6 +692,8 @@ class SettingsWindow:
         s["computer_control"] = bool(self.v_control.get())
         s["remember_actions"] = bool(self.v_remember.get())
         s["allow_booking"] = bool(self.v_booking.get())
+        s["screen_ask"] = bool(self.v_screen_ask.get())
+        s["remember_history"] = bool(self.v_history.get())
         s["ai_order"] = ORDERS[max(0, self.cb_order.current())][0]
         s["claude_pro_enabled"] = bool(self.v_pro.get())
         s["claude_pro_model"] = self._combo_value(self.cb_pro_model, PRO_MODELS)

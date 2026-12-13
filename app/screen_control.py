@@ -122,7 +122,7 @@ def foreground() -> dict:
     """앞에 있는 창: {"title", "process", "rect": (l, t, r, b)}"""
     if not IS_WIN or DRY():
         return {"title": getattr(foreground, "fake_title", ""), "process": getattr(foreground, "fake_process", ""),
-                "rect": (0, 0, 1920, 1080)}
+                "rect": (0, 0, 1920, 1080), "hwnd": 0, "pid": 0}
     import ctypes
     from ctypes import wintypes
     u, k = ctypes.windll.user32, ctypes.windll.kernel32
@@ -142,7 +142,8 @@ def foreground() -> dict:
         if k.QueryFullProcessImageNameW(h, 0, pbuf, ctypes.byref(size)):
             proc = os.path.basename(pbuf.value)
         k.CloseHandle(h)
-    return {"title": buf.value, "process": proc, "rect": (rect.left, rect.top, rect.right, rect.bottom)}
+    return {"title": buf.value, "process": proc, "rect": (rect.left, rect.top, rect.right, rect.bottom),
+            "hwnd": int(hwnd or 0), "pid": int(pid.value)}
 
 
 def focus_process(process: str) -> dict | None:
