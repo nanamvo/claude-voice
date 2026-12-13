@@ -164,7 +164,7 @@
   "notify_speak": true,
   "notify_apps": "",
   "notify_voice": "auto",
-  "notify_online": false,
+  "notify_mode": "chosen",
   "game_quiet": true,
   "barge_in": true,
   "barge_stop_word": "auto",

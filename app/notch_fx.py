@@ -9,6 +9,11 @@
 - "ribbon"  빛 리본  : 한 장의 리본이 비틀리며 흐름. 앞면은 밝고, 뒤집히는 곳은 가는 선만 남음.
 - "aurora"  오로라   : 머리카락처럼 가는 선 아홉 줄이 다발로 흘러 비단처럼 퍼졌다 모임.
 
+원형 파형 (노치 왼쪽 동그란 자리, 둘레를 따라 네온 그라데이션):
+- "burst"   빛살 고리 : 원 둘레에서 뻗는 가는 선 48개, 소리만큼 길어짐.
+- "loops"   일렁 고리 : 물결 수가 다른 원 선 네 겹이 겹쳤다 갈라짐.
+- "silk"    실타래    : 가는 원 선 일곱 줄이 고리 모양 리본으로 비틀리며 돎.
+
 색: 듣기=얼음빛 파랑, 생각=보라, 대답=금빛, 알림=흰빛, 오류=호박색. 깜빡이지 않고 '움직임'으로만 살아 있음을 보여 줌.
 가벼움: 점 위치는 미리 계산해 두고 회전만 함. 그림 크기는 노치 안 작은 칸(지름 30px 안팎)뿐이라
 한 장 그리는 데 1~3ms. 가만히 있으면 overlay 가 초당 15장으로 낮춤.
@@ -28,6 +33,9 @@ LOOKS = [
     ("ripple", "겹물결 · 가는 선 다섯 줄이 겹쳐 일렁임"),
     ("ribbon", "빛 리본 · 비틀리며 흐르는 한 장의 리본"),
     ("aurora", "오로라 · 비단처럼 퍼졌다 모이는 선 다발"),
+    ("burst", "빛살 고리 · 소리만큼 뻗는 방사형 선"),
+    ("loops", "일렁 고리 · 겹친 원 선이 출렁임"),
+    ("silk", "실타래 · 가는 선 다발이 비틀리며 도는 고리"),
     ("simple", "단순하게 · 지난 버전의 작은 점과 막대"),
 ]
 
@@ -57,7 +65,9 @@ SPIN = {"listening": 0.55, "thinking": 2.2, "speaking": 0.9, "alert": 0.4, "erro
 
 # 노치 오른쪽에 가로로 길게 그리는 선 모양 (왼쪽엔 작은 상태 빛)
 WAVES = ("strands", "ripple", "ribbon", "aurora")
-FX_LOOKS = ("sphere", "rings") + WAVES
+# 원형 파형 (노치 왼쪽 동그란 자리, 색은 둘레를 따라 네온 그라데이션)
+CIRCLES = ("burst", "loops", "silk")
+FX_LOOKS = ("sphere", "rings") + CIRCLES + WAVES
 
 
 def is_wave(look: str) -> bool:
@@ -165,6 +175,12 @@ def draw(look: str, state: str, level: float, t: float, size: float, col=None, b
         _ribbon(img, cx, cy, R, state, lvl, t, hi, deep)
     elif look == "aurora":
         _aurora(img, cx, cy, R, state, lvl, t, hi, deep)
+    elif look == "burst":
+        _burst(img, cx, cy, R, state, lvl, t, hi, deep)
+    elif look == "loops":
+        _loops(img, cx, cy, R, state, lvl, t, hi, deep)
+    elif look == "silk":
+        _silk(img, cx, cy, R, state, lvl, t, hi, deep)
     else:
         _sphere(img, cx, cy, R, state, lvl, t, hi, deep)
     return img
@@ -390,6 +406,117 @@ def _aurora(img, cx, cy, R, state, lvl, t, hi, deep):
             _poly(dt, pts, _mix(deep, hi, 0.35 + 0.5 * c), 0.45 + 0.20 * c, lw_thin)
     img.alpha_composite(thin)
     img.alpha_composite(_glow_pass(main, R / 14, 0.9))
+
+
+@lru_cache(maxsize=256)
+def _side_hue(hi: tuple) -> tuple:
+    import colorsys
+    h, l, sat = colorsys.rgb_to_hls(*(c / 255 for c in hi))
+    shift = 0.15 if h > 0.4 else -0.10      # 파랑·보라는 분홍 쪽, 금빛은 주황·다홍 쪽 (초록으로 안 가게)
+    return tuple(c * 255 for c in colorsys.hls_to_rgb((h + shift) % 1, min(0.72, l), min(1.0, sat * 1.25)))
+
+
+def _neon(hi, deep, a: float, t: float) -> tuple:
+    """둘레 각도 a 에 따른 네온 그라데이션: 밝은 색 → 깊은 색 → 색상을 옆으로 돌린 색 → 다시 밝은 색.
+    상태 색(파랑·보라·금빛)은 그대로 알아볼 수 있게 옆 색은 36~54° 만 돌림. 천천히 둘레를 따라 흐름."""
+    side = _side_hue(tuple(int(c) for c in hi))
+    f = (math.sin(a + t * 0.7) + 1) / 2
+    g = (math.sin(a * 2 - t * 0.5) + 1) / 2
+    return _mix(_mix(hi, deep, f * 0.6), side, g * 0.7)
+
+
+def _noise(a: float, t: float, seed: int = 0) -> float:
+    """둘레를 따라 부드럽게 오르내리는 값 0..1 (막대 길이가 소리처럼 들쭉날쭉하지만 튀지 않게)."""
+    return (math.sin(a * 3 + t * 2.3 + seed) * 0.45 + math.sin(a * 7 - t * 3.1 + seed * 2) * 0.35
+            + math.sin(a * 13 + t * 4.7 + seed * 3) * 0.20 + 1) / 2
+
+
+def _burst(img, cx, cy, R, state, lvl, t, hi, deep):
+    """빛살 고리: 원 둘레에서 바깥으로 뻗는 가는 선 36개 (GPT·제미나이 검토로 48→36, 작은 노치에서 뭉개지지 않게). 소리가 크면 길게, 조용하면 짧은 눈금처럼.
+    길이는 둘레를 따라 부드럽게 출렁여서 소리 파형처럼 보임. 천천히 돎."""
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    n = 36
+    r0 = R * 0.50
+    rot = t * SPIN.get(state, 0.5) * 0.35
+    lw = max(1, round(R / 14))
+    think = state == "thinking"
+    for i in range(n):
+        a = i / n * math.tau + rot
+        if think:     # 생각 중: 길어진 부분이 둘레를 따라 돎
+            k = (math.cos(a - t * 3.2) + 1) / 2
+            ln = R * (0.10 + 0.30 * k ** 3)
+        else:
+            ln = R * (0.08 + 0.05 * _noise(a, t * 0.4) + lvl * 0.42 * _noise(a, t, 1))
+        ca, sa = math.cos(a), math.sin(a)
+        c = _neon(hi, deep, a, t)
+        d.line([cx + ca * r0, cy + sa * r0, cx + ca * (r0 + ln), cy + sa * (r0 + ln)],
+               fill=_rgba(c, 0.55 + 0.4 * min(1.0, ln / (R * 0.45))), width=lw)
+    # 안쪽 가는 원 (선들이 떠 있지 않게)
+    rr = r0 * 0.86
+    d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], outline=_rgba(_mix(deep, hi, 0.6), 0.35), width=1)
+    img.alpha_composite(_glow_pass(layer, R / 16, 0.9))
+
+
+def _loop_pts(cx, cy, r, amp, k, ph, n=60, wob=None):
+    pts = []
+    for j in range(n + 1):
+        a = j / n * math.tau
+        rr = r + amp * math.sin(k * a + ph) + (wob(a) if wob else 0)
+        pts.append((cx + math.cos(a) * rr, cy + math.sin(a) * rr, a))
+    return pts
+
+
+def _grad_line(d, pts, hi, deep, t, alpha, lw):
+    for (x0, y0, a0), (x1, y1, _a1) in zip(pts, pts[1:]):
+        d.line([x0, y0, x1, y1], fill=_rgba(_neon(hi, deep, a0, t), alpha), width=lw)
+
+
+def _loops(img, cx, cy, R, state, lvl, t, hi, deep):
+    """일렁 고리: 원 선 세 겹 (검토 의견대로 4→3, 덜 엉키게). 저마다 물결 수(3·4·5)와 도는 방향이 달라 겹쳤다 갈라짐.
+    주선 한 줄만 굵고 빛나고, 나머지는 가늘고 흐리게 (선 물결과 같은 규칙)."""
+    main = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    thin = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    dm, dt = ImageDraw.Draw(main), ImageDraw.Draw(thin)
+    sp = SPIN.get(state, 0.5)
+    base = R * 0.62
+    amp0 = R * (0.04 + 0.17 * lvl)
+    if state == "thinking":
+        amp0 = R * (0.10 + 0.04 * math.sin(t * 3))
+    specs = [(4, 1.0, 0.0, 0.92), (3, -0.7, 1.3, 0.45), (5, 0.55, 2.6, 0.38)]
+    lw_main, lw_thin = max(2, round(R / 9.3)), max(1, round(R / 14))
+    for i, (k, v, ph, br) in enumerate(specs):
+        amp = amp0 * (0.75 + 0.25 * math.sin(t * (1.1 + 0.3 * i) + ph))
+        pts = _loop_pts(cx, cy, base * (1 - 0.05 * i), amp, k, t * sp * 2.0 * v + ph)
+        if i == 0:
+            _grad_line(dm, pts, hi, deep, t, br, lw_main)
+        else:
+            _grad_line(dt, pts, hi, deep, t + i, br, lw_thin)
+    img.alpha_composite(thin)
+    img.alpha_composite(_glow_pass(main, R / 14, 0.9))
+
+
+def _silk(img, cx, cy, R, state, lvl, t, hi, deep):
+    """실타래: 가는 원 선 다섯 줄이 (검토 의견대로 7→5, 주선만 밝고 나머지는 흐리게) 같은 물결을 조금씩 어긋나게 타서 고리 모양의 리본이 됨.
+    리본 폭이 둘레를 따라 넓어졌다 좁아져서 비틀리며 도는 것처럼 보임."""
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    sp = SPIN.get(state, 0.5)
+    base = R * 0.60
+    amp = R * (0.03 + 0.09 * lvl)
+    width = R * (0.07 + 0.15 * lvl)
+    if state == "thinking":
+        amp, width = R * 0.06, R * 0.14
+    lines = 5
+    rot = t * sp * 0.8
+    for i in range(lines):
+        f = i / (lines - 1) * 2 - 1
+        wob = (lambda a, f=f: width * f * math.cos(2 * a - rot * 1.5)
+               + amp * 0.4 * math.sin(5 * a + t * 2.1 + f * 0.8))
+        pts = _loop_pts(cx, cy, base, amp, 3, rot + f * 0.35, n=64, wob=wob)
+        c = 1 - abs(f)
+        _grad_line(d, pts, hi, deep, t, 0.30 + 0.65 * c ** 2, 1 if i != lines // 2 else max(1, round(R / 11)))
+    img.alpha_composite(_glow_pass(layer, R / 15, 1.0))
 
 
 def _error_mark(img, cx, cy, R, col):

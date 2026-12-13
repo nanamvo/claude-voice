@@ -236,7 +236,7 @@ class Speaker:
 
     # ------------------------------------------------------------ 바깥에서 쓰는 것
     def say_local(self, text: str) -> None:
-        """알림처럼 남이 쓴 글은 이 PC 안에서만 읽음 (edge-tts 는 온라인이라 쓰지 않음)."""
+        """알림처럼 남이 쓴 글. 기본은 고른 목소리 그대로 (notify_online), 끄거나 인터넷이 안 되면 PC 안 목소리로."""
         text = (text or "").strip()
         if not text or time.time() < self.hush_until:
             return
@@ -277,7 +277,7 @@ class Speaker:
         return None
 
     notify_voice = "auto"   # 설정 '알림 목소리': auto = 고른 목소리와 같은 성별의 PC 안 목소리
-    notify_online = False   # 설정 '알림도 고른 목소리로': 켜면 알림 글을 마이크로소프트 목소리 서버로 보내 고른 목소리로 읽음
+    notify_online = True    # 설정 '알림도 고른 목소리로' (기본 켬): 알림 글을 마이크로소프트 목소리 서버로 보내 고른 목소리로 읽음
 
     def _online_notify(self, text: str) -> Path | None:
         """알림을 고른 인터넷 목소리 그대로 (설정에서 켰을 때만). 캐시에 남기지 않고 다 읽으면 지움."""

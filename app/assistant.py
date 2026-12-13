@@ -100,7 +100,8 @@ class Assistant:
         self.speaker.on_fallback = self._notice_later
         self.speaker.record_status = True
         self.speaker.notify_voice = str(self.settings.get("notify_voice", "auto"))
-        self.speaker.notify_online = bool(self.settings.get("notify_online", False))
+        # 알림 글도 고른 목소리로 (지훈 2026-12-13 "프라이데이로"). "pc" 면 PC 안 목소리로만
+        self.speaker.notify_online = str(self.settings.get("notify_mode", "chosen")) != "pc"
         self._timing: dict | None = None
         self._warmed = 0.0
         self.brain = Brain(self.settings, BUILTIN_DESC)
@@ -1929,7 +1930,7 @@ class Assistant:
             line = n.line()
             self.ui.show("alert", user_text=n.app, reply=line)
             if speak:
-                self.speaker.say_local(line)   # 알림 글은 PC 안 음성으로만 (밖으로 안 나감)
+                self.speaker.say_local(line)   # 알림 글: 고른 목소리 (설정에서 끄면 PC 안 음성으로만)
             else:
                 time.sleep(4)
         if more:
@@ -1984,7 +1985,7 @@ class Assistant:
         head = f"최근 {where}알림 {len(items)}개예요. " if len(items) > 1 else ""
         text = head + " ".join(x if x.endswith(".") else x + "." for x in lines)
         self.ui.show("speaking", reply=text)
-        self.speaker.say_local(text)          # 알림 글은 PC 안 음성으로만
+        self.speaker.say_local(text)          # 알림 글: 고른 목소리 (설정에서 끄면 PC 안 음성으로만)
         self._extend()
 
     # ------------------------------------------------------------ 알림 울림

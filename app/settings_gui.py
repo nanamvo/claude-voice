@@ -686,7 +686,7 @@ class SettingsWindow:
         self._check(r, "처음부터 팝업 창으로 보기", self.v_popup).pack(anchor="w")
 
         r = self._row(t, "디자인", "버튼·입력 칸·스위치 모양을 하나로 맞춰요. 고르면 이 창이 바로 바뀌어요. "
-                      "노치 모양은 목소리에 반응하는 빛이에요. 빛 구슬 또는 선 물결 중 하나를 골라요. 듣기는 파랑, 생각은 보라, 대답은 금빛이고 깜빡이지 않고 움직임으로만 보여요. "
+                      "노치 모양은 목소리에 반응하는 빛이에요. 빛 구슬·원형 파형·선 물결 중 하나를 골라요. 듣기는 파랑, 생각은 보라, 대답은 금빛이고 깜빡이지 않고 움직임으로만 보여요. "
                       "저장하면 바로 적용돼요. 노치 색은 '단순하게' 모양에서만 써요.")
         g = ttk.Frame(r)
         g.pack(fill="x")
@@ -699,23 +699,25 @@ class SettingsWindow:
         cur_look = self.s.get("notch_look", "sphere")
         self.v_look = tk.StringVar(value=cur_look if cur_look in dict(notch_fx.LOOKS) else "sphere")
         names = {k: lab.split(" · ")[0] for k, lab in notch_fx.LOOKS}
-        # 한 줄에 다 넣으면 창 밖으로 넘쳐서 두 줄: 빛 구슬 | 선 물결 (같은 값을 나눠 씀)
-        orbs = [(k, names[k]) for k, _l in notch_fx.LOOKS if not notch_fx.is_wave(k)]
-        waves = [(k, names[k]) for k, _l in notch_fx.LOOKS if notch_fx.is_wave(k)]
-        UI.Segmented(g, orbs, self.v_look, self.px, COLORS, font=_font(10),
-                     on_change=lambda _v: self._notch_preview_draw()).grid(row=1, column=1, sticky="w",
-                                                                            pady=self.px(4))
-        ttk.Label(g, text="선 물결").grid(row=2, column=0, sticky="w", padx=(0, self.px(14)), pady=self.px(4))
-        UI.Segmented(g, waves, self.v_look, self.px, COLORS, font=_font(10),
-                     on_change=lambda _v: self._notch_preview_draw()).grid(row=2, column=1, sticky="w",
-                                                                            pady=self.px(4))
-        ttk.Label(g, text="노치 색").grid(row=3, column=0, sticky="w", padx=(0, self.px(14)), pady=self.px(4))
+        # 한 줄에 다 넣으면 창 밖으로 넘쳐서 세 줄: 빛 구슬 | 원형 파형 | 선 물결 (같은 값을 나눠 씀)
+        groups = [
+            ("노치 모양", [k for k, _l in notch_fx.LOOKS if not notch_fx.is_wave(k) and k not in notch_fx.CIRCLES]),
+            ("원형 파형", list(notch_fx.CIRCLES)),
+            ("선 물결", [k for k, _l in notch_fx.LOOKS if notch_fx.is_wave(k)]),
+        ]
+        for gi, (title, keys) in enumerate(groups, 1):
+            if gi > 1:
+                ttk.Label(g, text=title).grid(row=gi, column=0, sticky="w", padx=(0, self.px(14)), pady=self.px(4))
+            UI.Segmented(g, [(k, names[k]) for k in keys], self.v_look, self.px, COLORS, font=_font(10),
+                         on_change=lambda _v: self._notch_preview_draw()).grid(row=gi, column=1, sticky="w",
+                                                                                pady=self.px(4))
+        ttk.Label(g, text="노치 색").grid(row=4, column=0, sticky="w", padx=(0, self.px(14)), pady=self.px(4))
         import render as R
         cur = self.s.get("notch_style", "calm")
         self.v_notch = tk.StringVar(value=cur if cur in dict(R.STYLE_NAMES) else "calm")
         short = [("calm", "차분하게"), ("coral", "코랄 그대로"), ("color", "상태별 색")]
         UI.Segmented(g, short, self.v_notch, self.px, COLORS, font=_font(10),
-                     on_change=lambda _v: self._notch_preview_draw()).grid(row=3, column=1, sticky="w",
+                     on_change=lambda _v: self._notch_preview_draw()).grid(row=4, column=1, sticky="w",
                                                                             pady=self.px(4))
         self.l_notch = ttk.Label(r, text="", style="Sub.TLabel")
         self.l_notch.pack(anchor="w", pady=(self.px(6), 0))
@@ -754,7 +756,7 @@ class SettingsWindow:
 
         r = self._row(t, "알림 읽어 주기·게임 중 방해 금지",
                       "카톡·디스코드 같은 앱 알림이 오면 노치에 띄우고 읽어 드려요. 카톡 창이나 채팅방은 절대 열지 않아서 "
-                      "읽음 표시(1)가 그대로 남아요. 알림 내용은 이 PC 밖으로 보내지 않아요. "
+                      "읽음 표시(1)가 그대로 남아요. 알림을 소리로 바꿀 때만 고른 목소리 서버를 써요 (목소리 탭에서 PC 안으로 바꿀 수 있어요). "
                       "게임 중에는 알림·노치를 멈췄다가 끝나면 몇 개 왔는지만 알려 드려요.")
         self.v_notify = tk.BooleanVar(value=bool(self.s.get("notify_enabled", True)))
         self._check(r, "알림 오면 읽어 주기", self.v_notify).pack(anchor="w")
@@ -1058,15 +1060,15 @@ class SettingsWindow:
         threading.Thread(target=self._refresh_voices, daemon=True).start()
 
         r = self._row(t, "알림 읽는 목소리",
-                      "카톡 같은 알림은 남이 쓴 글이라 기본으로 이 PC 안 목소리로만 읽어요. "
-                      "그래서 고른 목소리와 조금 다르게 들릴 수 있어요. 아래를 켜면 알림도 고른 목소리 그대로 읽지만, "
-                      "알림 글이 마이크로소프트 목소리 서버로 가요.")
-        ttk.Label(r, text="PC 안에서 읽을 때 목소리").pack(anchor="w", pady=(0, self.px(4)))
+                      "카톡 같은 알림도 고른 목소리 그대로 읽어요. 이때 알림 글이 마이크로소프트 목소리 서버로 가요. "
+                      "끄면 알림 글은 PC 밖으로 안 나가고, 아래 PC 안 목소리로 읽어요 (목소리가 조금 달라요). "
+                      "인터넷이 안 될 때도 아래 목소리로 읽어요.")
+        self.v_notify_online = tk.BooleanVar(value=str(self.s.get("notify_mode", "chosen")) != "pc")
+        self._check(r, "알림도 고른 목소리로 읽기 (알림 글이 인터넷으로 나가요)",
+                    self.v_notify_online).pack(anchor="w")
+        ttk.Label(r, text="PC 안에서 읽을 때 목소리").pack(anchor="w", pady=(self.px(10), self.px(4)))
         self.cb_notify_voice = self._combo(r, NOTIFY_VOICE, self.s.get("notify_voice", "auto"))
         self.cb_notify_voice.pack(anchor="w")
-        self.v_notify_online = tk.BooleanVar(value=bool(self.s.get("notify_online", False)))
-        self._check(r, "알림도 고른 목소리로 읽기 (알림 글이 인터넷으로 나가요)",
-                    self.v_notify_online).pack(anchor="w", pady=(self.px(10), 0))
 
         r = self._row(t, "대답 도중 멈추기",
                       "말하는 도중에 \"클로드\" 하면 멈추고 바로 들어요. \"클로드, 그만\" 하면 멈추고 대화를 끝내요. "
@@ -1412,7 +1414,7 @@ class SettingsWindow:
         s["barge_in"] = bool(self.v_barge.get())
         s["barge_stop_word"] = self._combo_value(self.cb_stopword, STOP_WORD)
         s["notify_voice"] = self._combo_value(self.cb_notify_voice, NOTIFY_VOICE)
-        s["notify_online"] = bool(self.v_notify_online.get())
+        s["notify_mode"] = "chosen" if self.v_notify_online.get() else "pc"
         s["apps"] = self._apps_from_tree()
         s["_seen_setup"] = True
         save_settings(s)

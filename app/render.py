@@ -337,7 +337,9 @@ def _fx(img: Image.Image, v: View, cx: float, cy: float, s: float, clip: bool = 
         half = em.width / s / 2
         x = (right_x if right_x is not None else v.w - 9 - max(34.0, half - 6)) * s
     else:
-        em = notch_fx.draw(v.look, st, v.level, v.t, FX_SIZE, cols, v.born, s)
+        # 원형 파형은 고리 안이 비어 있어 같은 지름이면 작아 보임 → 조금 크게 (노치 높이 44 안)
+        size = FX_SIZE * 1.2 if v.look in notch_fx.CIRCLES else FX_SIZE
+        em = notch_fx.draw(v.look, st, v.level, v.t, size, cols, v.born, s)
         x = cx * s
     layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
     layer.alpha_composite(em, (int(x - em.width / 2), int(cy * s - em.height / 2)))

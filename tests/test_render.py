@@ -60,7 +60,7 @@ def _glow_sum(img):
 
 def test_fx_looks_move_but_do_not_blink():
     """빛 구슬은 돌면서 움직이지만, 조용할 땐 밝기가 깜빡이듯 오르내리지 않아야 함 (±15% 안)."""
-    for look in ("sphere", "rings", "strands", "ripple", "ribbon", "aurora"):
+    for look in ("sphere", "rings", "strands", "ripple", "ribbon", "aurora", "burst", "loops", "silk"):
         sums = []
         for k in range(12):
             v = R.View(state="listening", t=0.5 + k * 0.37, level=0.0, look=look)
@@ -72,7 +72,7 @@ def test_fx_looks_move_but_do_not_blink():
 
 def test_fx_reacts_to_voice_and_fits_notch():
     import notch_fx
-    for look in ("sphere", "rings", "strands", "ripple", "ribbon", "aurora"):
+    for look in ("sphere", "rings", "strands", "ripple", "ribbon", "aurora", "burst", "loops", "silk"):
         quiet = notch_fx.draw(look, "listening", 0.0, 1.0, 32)
         loud = notch_fx.draw(look, "listening", 1.0, 1.0, 32)
         if notch_fx.is_wave(look):   # 선 물결은 밝기보다 물결 높이로 반응
@@ -93,4 +93,17 @@ def test_fx_state_colors():
     import notch_fx
     assert notch_fx.colors("speaking")[0][0] > notch_fx.colors("speaking")[0][2]   # 금빛
     assert notch_fx.colors("listening")[0][2] > notch_fx.colors("listening")[0][0]  # 파랑
-    assert {k for k, _ in notch_fx.LOOKS} == {"sphere", "rings", "strands", "ripple", "ribbon", "aurora", "simple"}
+    assert {k for k, _ in notch_fx.LOOKS} == {"sphere", "rings", "strands", "ripple", "ribbon", "aurora", "burst", "loops", "silk", "simple"}
+
+
+def test_circle_looks_neon_stays_in_state_hue():
+    """원형 파형의 네온 그라데이션: 금빛이 초록 쪽으로, 파랑이 노랑 쪽으로 가지 않음."""
+    import colorsys
+    import notch_fx
+    for st, lo, hi in (("speaking", -0.12, 0.16), ("listening", 0.50, 0.85)):
+        h_c, d_c = notch_fx.colors(st)
+        for k in range(24):
+            r, g, b = notch_fx._neon(h_c, d_c, k / 24 * 6.283, 1.0)
+            h = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)[0]
+            h = h - 1 if h > 0.9 else h
+            assert lo <= h <= hi, (st, k, h)

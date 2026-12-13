@@ -56,7 +56,13 @@ def test_notify_voice_follows_gender_and_setting():
     assert Speaker("supertonic:M4", "+0%", 0.6).notify_voice_for() == "supertonic:M4"
 
 
-def test_notification_stays_on_pc_by_default_and_is_logged(monkeypatch):
+def test_notification_uses_chosen_voice_by_default():
+    assert Speaker("ko-KR-SunHiNeural", "+12%", 0.6).notify_online is True
+    import config as _c
+    assert _c.load_defaults()["notify_mode"] == "chosen"
+
+
+def test_notification_stays_on_pc_when_switched_off_and_is_logged(monkeypatch):
     used, played = [], []
     _edge(monkeypatch, used)
     sp = Speaker("ko-KR-SunHiNeural", "+12%", 0.6)
@@ -64,6 +70,7 @@ def test_notification_stays_on_pc_by_default_and_is_logged(monkeypatch):
     eng = FakeEngine()
     sp.supertonic_engine = eng
     sp.notify_voice = "supertonic:F2"
+    sp.notify_online = False
     monkeypatch.setattr(sp, "_play_mp3", lambda p: played.append(p))
     sp.say_local("민수: 내일 몇 시에 봐?")
     assert used == [] and eng.styles == ["F2"] and len(played) == 1
