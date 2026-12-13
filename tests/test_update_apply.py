@@ -122,3 +122,9 @@ def test_settings_window_scrolls_and_keeps_buttons():
     assert "t = ttk.Frame(nb)" not in src and src.count("self._page(nb,") == 6
     assert "ttk.Checkbutton(" not in src   # 모두 켜기/끄기 스위치로
     assert "bind_all(ev, self._on_wheel" in src
+
+
+def test_launcher_break_away_only_on_windows(tmp_path):
+    m = _launcher(tmp_path)
+    assert m.break_away("python") is False
+    assert m._in_job() is False

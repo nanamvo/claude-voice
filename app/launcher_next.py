@@ -207,12 +207,48 @@ def leave_program_folder() -> None:
             pass
 
 
+def _in_job() -> bool:
+    """다른 프로그램(터미널·원격 작업 창 등)이 묶어 둔 '작업 그룹' 안에서 켜졌는지."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        res = wintypes.BOOL()
+        k = ctypes.windll.kernel32
+        k.GetCurrentProcess.restype = wintypes.HANDLE
+        if not k.IsProcessInJob(k.GetCurrentProcess(), None, ctypes.byref(res)):
+            return False
+        return bool(res.value)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def break_away(python: str) -> bool:
+    """작업 그룹 안에서 켜졌으면, 그걸 켠 프로그램이 꺼질 때 비서까지 같이 꺼지지 않게
+    따로 떨어진 시작기를 새로 켜고 나는 끝냄. 떨어질 수 없으면 그대로 켬."""
+    if os.name != "nt" or "--detached" in sys.argv or not _in_job():
+        return False
+    flags = 0x01000000 | 0x00000008 | 0x00000200   # 작업 그룹에서 빠져나옴 | 창 없이 따로 | 새 그룹
+    try:
+        subprocess.Popen([python, str(Path(__file__).resolve()), "--detached"], cwd=str(BASE),
+                         creationflags=flags, close_fds=True)
+    except OSError as e:
+        note(f"따로 떨어져 켜지 못해서 그대로 켜요: {e}")
+        return False
+    note("다른 프로그램에 묶여 켜져서, 따로 떨어진 시작기로 다시 켰어요")
+    return True
+
+
 def main() -> None:
     leave_program_folder()
     python = sys.executable
     if os.name == "nt" and python.lower().endswith("python.exe"):
         w = Path(python).with_name("pythonw.exe")
         python = str(w) if w.exists() else python
+    if break_away(python):
+        return
+    note(f"시작기 켜짐 (번호 {os.getpid()})")
     apply_update(python)               # 켤 때 받아 둔 게 있으면 먼저 적용
     crashes: list[float] = []
     extra: list[str] = []
@@ -226,6 +262,7 @@ def main() -> None:
             extra = ["--restart"]
             continue
         if code == 0:
+            note(f"비서가 끄기로 꺼짐 (코드 0, {ran:.0f}초), 시작기도 끝냄")
             return
         note(f"프로그램이 오류로 꺼짐 (코드 {code} / {code & 0xFFFFFFFF:#x}, {ran:.0f}초)")
         if TRIAL.exists() and ran < TRIAL_SEC:

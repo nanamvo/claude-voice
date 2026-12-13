@@ -24,6 +24,7 @@ MODELS = [
 ]
 import voices as voice_list  # noqa: E402
 import ui_shapes as UI  # noqa: E402
+import render as R  # noqa: E402
 
 VOICES = voice_list.BASE
 STT = [
@@ -1589,7 +1590,22 @@ def main():
     except Exception:
         pass
     root = tk.Tk()
-    SettingsWindow(root)
+    try:
+        SettingsWindow(root)
+    except Exception:
+        # 창 없이(pythonw) 켜져서 오류가 안 보이면 '설정이 안 열림'만 남으니 기록하고 알림
+        import traceback
+        try:
+            from config import data_dir
+            d = data_dir() / "logs"
+            d.mkdir(parents=True, exist_ok=True)
+            with open(d / "settings_crash.log", "a", encoding="utf-8") as f:
+                f.write(traceback.format_exc() + "\n")
+        except OSError:
+            pass
+        messagebox.showerror("클로드 음성비서", "설정 창을 여는 중 오류가 났어요. 기록을 남겼어요.")
+        root.destroy()
+        return
     root.mainloop()
 
 

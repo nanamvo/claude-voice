@@ -166,7 +166,13 @@ def start_launcher() -> None:
         py = str(w) if w.exists() else py
     kw = {"cwd": str(PROG_DIR), "close_fds": True}
     if os.name == "nt":
-        kw["creationflags"] = 0x00000008 | 0x08000000   # 따로 떨어져서, 창 없이
+        # 따로 떨어져서, 창 없이, 이 프로그램이 묶인 작업 그룹에서도 빠져나와 (같이 꺼지지 않게)
+        kw["creationflags"] = 0x01000000 | 0x00000008 | 0x00000200
+        try:
+            subprocess.Popen([py, str(PROG_DIR / "launcher.py")], **kw)  # noqa: S603
+            return
+        except OSError:
+            kw["creationflags"] = 0x00000008 | 0x00000200   # 빠져나오기가 막혀 있으면 그냥 따로
     subprocess.Popen([py, str(PROG_DIR / "launcher.py")], **kw)  # noqa: S603
 
 

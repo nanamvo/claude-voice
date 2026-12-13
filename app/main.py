@@ -159,6 +159,7 @@ def main() -> None:
     under_launcher = os.environ.get("CLAUDE_VOICE_LAUNCHER") == "1"
 
     def quit_all(*_):
+        log.info("끄기를 눌러 종료합니다")
         bot.stop()
         root.after(0, root.destroy)
 
@@ -269,7 +270,9 @@ def main() -> None:
     threading.Thread(target=control_server, daemon=True).start()
 
     root.mainloop()
+    log.info("비서 종료 (코드 %s)", exit_code[0])
     auto.stop()
+    logging.shutdown()
     os._exit(exit_code[0])
 
 
