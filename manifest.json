@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.23",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.23.zip",
-  "notes": "노치를 목소리에 반응하는 빛(별빛 구·빛 고리·빛 실)으로 새로 디자인, 부르고 한 말을 '저한테 하신 말씀 아닌 줄' 하고 넘기던 문제 고침, 고른 목소리 대신 다른 목소리가 나오면 이유를 한 번 알리고 설정에 실제 목소리 표시",
-  "sha256": "3723af41733603d34b8696fc448e12c3e95f600cd7351eb1327beac1a54b15f5",
-  "size": 742965,
-  "sig": "hXqnRfFBNZ4aVNLe2CAgwAvdY7JInTm5SJtFXjAg3cEAcPzVtp4wkNZN2L2CXHHrE+jCw5g7IZBquEXEtSSYDA=="
+  "version": "2026.12.13.24",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.24.zip",
+  "notes": "알림을 고른 목소리에 맞춤(설정에서 알림 목소리 고르기), 설정이 저장 뒤 되돌아가던 문제 수정, 선 물결 노치 모양 3가지 추가(겹물결·빛 리본·오로라)",
+  "sha256": "1fdef4988c24dfe7eef089cdf50419a7b9e4f68891e86e84b1c2306d2a46ffc8",
+  "size": 746830,
+  "sig": "rpEecjWkZOS0cz2W1qqkoblhaer/KOR4pEaUG7KdriX/2gNiWz7y820FBcbAnNeGEQyoy6rqC9DD0EnKeenEDw=="
 }
