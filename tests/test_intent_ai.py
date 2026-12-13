@@ -463,3 +463,13 @@ def test_common_mishearings_fixed():
     assert correct.rule_fix("불이 켜져 있는데") == "불이 켜져 있는데"
     assert correct.rule_fix("넷플렉스 틀어줘") == "넷플릭스 틀어줘"
     assert correct.rule_fix("1.5 배석") == "1.5배속"
+
+
+def test_ai_tools_for_video_keys_and_screen():
+    import intent_ai
+    got = intent_ai.to_intents([("video", {"action": "back", "seconds": 20}), ("page_key", {"action": "refresh"}),
+                                ("screen", {"action": "dark"}), ("video", {"action": "speed", "speed": 1.4})], "x")
+    assert got[0] == ("yt_key", {"keys": ["j"], "times": 2, "say": "20초 뒤로 갔어요."})
+    assert got[1][0] == "hotkey" and got[1][1]["keys"] == ["f5"]
+    assert got[2] == ("dark_mode", {"on": True})
+    assert got[3][0] == "yt_speed" and got[3][1]["steps"] == 5

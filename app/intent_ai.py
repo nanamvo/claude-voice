@@ -83,6 +83,16 @@ TOOLS = [
         {"mode": {"type": "string", "enum": ["what", "translate", "summary"]}}),
     _fn("computer", "다른 도구로 안 되는 여러 단계 화면 조작을 마우스·키보드로 직접 하기. 사용자가 해 달라고 한 일일 때만",
         {"goal": _S}, ["goal"]),
+    _fn("video", "유튜브 영상 조작: 앞뒤로 이동(seconds), 처음부터, 자막, 속도(speed 0.5~2)",
+        {"action": {"type": "string", "enum": ["back", "forward", "restart", "captions", "faster", "slower", "speed"]},
+         "seconds": {"type": "integer"}, "speed": {"type": "number"}}, ["action"]),
+    _fn("page_key", "지금 보는 브라우저·프로그램에 단축키",
+        {"action": {"type": "string", "enum": ["new_tab", "close_tab", "reopen_tab", "back", "forward", "refresh", "top",
+                                               "bottom", "zoom_in", "zoom_out", "copy", "paste", "select_all", "find",
+                                               "save", "undo_edit"]}}, ["action"]),
+    _fn("screen", "화면 설정: 모니터 끄기, 어두운/밝은 모드, 밝기",
+        {"action": {"type": "string", "enum": ["monitor_off", "dark", "light", "brighter", "darker"]}}, ["action"]),
+    _fn("again", "방금 한 조작(볼륨·영상 이동·단축키)을 한 번 더", {}, []),
     _fn("clarify", "대상·값이 분명하지 않을 때 짧게 되묻기 (한 문장)", {"question": _S}, ["question"]),
     _fn("chat", "PC 조작이 아니라 질문·대화·설명·추천이면 이걸 고름"),
 ]
@@ -111,6 +121,10 @@ SYSTEM = """너는 한국어 음성비서의 '할 일 고르기' 담당이야. �
 - '이거 꺼줘' (지금 맨 앞 창: 유튜브) -> close_app(유튜브)
 - '방금 거 다시 열어' -> undo
 - '지난번에 쓴 자기소개서 좀 띄워 봐' -> find_file(words=[자기소개서], open=true)
+- '영상 한 20초만 뒤로 돌려봐' -> video(back, seconds=20)
+- '이거 좀 빨리 틀어 한 1.5배로' -> video(speed, speed=1.5)
+- '아까 그 페이지로 돌아가' -> page_key(back)
+- '눈 아파 화면 좀 어둡게' -> screen(darker)
 - '나 오늘 너무 피곤하다' -> chat"""
 
 
@@ -228,6 +242,56 @@ def to_intents(calls: list[tuple[str, dict]], text: str):
             continue
         if name == "undo":
             out.append(("undo", {}))
+            continue
+        if name == "again":
+            out.append(("again", {}))
+            continue
+        if name == "video":
+            act = a.get("action")
+            try:
+                sec = max(5, min(300, int(a.get("seconds") or 10)))
+            except (TypeError, ValueError):
+                sec = 10
+            if act in ("back", "forward"):
+                n = max(1, round(sec / 10))
+                out.append(("yt_key", {"keys": ["j" if act == "back" else "l"], "times": n,
+                                       "say": f"{n * 10}초 {'뒤로' if act == 'back' else '앞으로'} 갔어요."}))
+            elif act == "restart":
+                out.append(("yt_key", {"keys": ["0"], "times": 1, "say": "처음부터 틀었어요."}))
+            elif act == "captions":
+                out.append(("yt_key", {"keys": ["c"], "times": 1, "say": "자막을 바꿨어요."}))
+            elif act in ("faster", "slower"):
+                out.append(("yt_key", {"keys": ["shift", "." if act == "faster" else ","], "times": 1,
+                                       "say": "조금 빠르게 했어요." if act == "faster" else "조금 느리게 했어요."}))
+            elif act == "speed":
+                steps = {0.5: 1, 0.75: 2, 1.0: 3, 1.25: 4, 1.5: 5, 1.75: 6, 2.0: 7}
+                try:
+                    v = min(steps, key=lambda x: abs(x - float(a.get("speed") or 1)))
+                except (TypeError, ValueError):
+                    v = 1.0
+                out.append(("yt_speed", {"steps": steps[v], "say": f"{v:g}배속으로 했어요." if v != 1 else "보통 속도로 했어요."}))
+            continue
+        if name == "page_key":
+            keys = {"new_tab": (["ctrl", "t"], "새 탭을 열었어요."), "close_tab": (["ctrl", "w"], "탭을 닫았어요."),
+                    "reopen_tab": (["ctrl", "shift", "t"], "닫은 탭을 다시 열었어요."),
+                    "back": (["alt", "left"], "이전 페이지로 갔어요."), "forward": (["alt", "right"], "다음 페이지로 갔어요."),
+                    "refresh": (["f5"], "새로 고쳤어요."), "top": (["home"], "맨 위로 갔어요."),
+                    "bottom": (["end"], "맨 아래로 갔어요."), "zoom_in": (["ctrl", "="], "크게 했어요."),
+                    "zoom_out": (["ctrl", "-"], "작게 했어요."), "copy": (["ctrl", "c"], "복사했어요."),
+                    "paste": (["ctrl", "v"], "붙여 넣었어요."), "select_all": (["ctrl", "a"], "전부 선택했어요."),
+                    "find": (["ctrl", "f"], "찾기 창을 열었어요."), "save": (["ctrl", "s"], "저장했어요."),
+                    "undo_edit": (["ctrl", "z"], "실행 취소했어요.")}.get(a.get("action"))
+            if keys:
+                out.append(("hotkey", {"keys": keys[0], "say": keys[1]}))
+            continue
+        if name == "screen":
+            act = a.get("action")
+            if act == "monitor_off":
+                out.append(("monitor_off", {}))
+            elif act in ("dark", "light"):
+                out.append(("dark_mode", {"on": act == "dark"}))
+            elif act in ("brighter", "darker"):
+                out.append(("brightness", {"dir": "up" if act == "brighter" else "down"}))
             continue
         if name == "clarify":
             q = _s(a.get("question"), 120)
