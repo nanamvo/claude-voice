@@ -100,9 +100,39 @@ def tray_icon_image():
     return img
 
 
+def leave_program_folder() -> None:
+    """작업 폴더를 프로그램 폴더 밖으로 옮김. 비서가 켠 크롬·게임이 이 작업 폴더를 물려받아
+    프로그램 폴더를 잡고 있으면 업데이트를 바꿔 끼울 수 없어서."""
+    try:
+        os.chdir(str(data_dir()))
+    except OSError:
+        try:
+            os.chdir(str(Path.home()))
+        except OSError:
+            pass
+
+
+def refresh_launcher(log) -> None:
+    """서명된 업데이트에 든 새 시작기(app/launcher_next.py)로 launcher.py 를 바꿈."""
+    new = APP_DIR / "launcher_next.py"
+    old = APP_DIR.parent / "launcher.py"
+    try:
+        data = new.read_bytes()
+        if not data or (old.exists() and old.read_bytes() == data):
+            return
+        tmp = old.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, old)
+        log.info("시작기(launcher.py)를 새 것으로 바꿨어요")
+    except OSError as e:
+        log.info("시작기 바꾸기는 다음에: %s", e)
+
+
 def main() -> None:
     log_dir = setup_logging()
     log = logging.getLogger("main")
+    leave_program_folder()
+    refresh_launcher(log)
     lock = single_instance()
     if lock is None:
         log.info("이미 실행 중이라 종료합니다")
@@ -149,6 +179,10 @@ def main() -> None:
         root.after(0, root.destroy)
 
     def idle_for_update() -> None:
+        if pending_update[0] and updater.blocked_version() == pending_update[0]:
+            # 지난번에 못 바꿔 끼웠으면 1분마다 다시 꺼졌다 켜지지 않고, 다음에 켤 때 다시 해 봄
+            root.after(15 * 60 * 1000, idle_for_update)
+            return
         if pending_update[0] and under_launcher and bot.is_idle(60):
             apply_update_now()
             return

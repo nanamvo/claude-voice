@@ -24,6 +24,7 @@ READY = BASE / "update_ready.json"
 BACKUP = BASE / "update_backup"
 TRIAL = BASE / "update_trial.json"
 LOG = BASE / "update_log.txt"
+BLOCKED = BASE / "update_blocked.json"   # 바꿔 끼우지 못했을 때 이유 (설정 창·비서가 읽음)
 SWAP = ("app", "config", "installer", "VERSION", "requirements.txt", "README_사용안내.md")
 EXIT_UPDATE, EXIT_RESTART = 3, 4
 TRIAL_SEC = 60
@@ -46,6 +47,28 @@ def _move_set(src: Path, dst: Path) -> None:
             if d.exists():
                 shutil.rmtree(d) if d.is_dir() else d.unlink()
             shutil.move(str(s), str(d))
+
+
+def _copy_set(src: Path, dst: Path) -> None:
+    """폴더를 옮기지 않고 덮어씀. 다른 프로그램이 폴더를 '작업 폴더'로 잡고 있어도 됨."""
+    dst.mkdir(parents=True, exist_ok=True)
+    for name in SWAP:
+        s = src / name
+        if not s.exists():
+            continue
+        d = dst / name
+        if s.is_dir():
+            shutil.copytree(s, d, dirs_exist_ok=True)
+        else:
+            shutil.copy2(s, d)
+
+
+def _block(version, reason: str) -> None:
+    try:
+        BLOCKED.write_text(json.dumps({"version": version, "reason": reason, "at": time.time()},
+                                      ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _req_hash(folder: Path) -> str:
@@ -84,19 +107,33 @@ def apply_update(python: str) -> bool:
         info = json.loads(READY.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         info = {}
-    if not _wait_free(PROG / "app"):
-        note("프로그램 폴더를 다른 창이 쓰고 있어서 이번엔 못 바꿨어요 (다음에 켤 때 다시)")
-        return False
     old_req = _req_hash(PROG)
     if BACKUP.exists():
-        shutil.rmtree(BACKUP)
-    try:
-        _move_set(PROG, BACKUP)
-        _move_set(STAGE, PROG)
-    except OSError as e:
-        note(f"바꾸기 실패, 되돌림: {e}")
-        rollback()
-        return False
+        shutil.rmtree(BACKUP, ignore_errors=True)
+    if _wait_free(PROG / "app"):
+        try:
+            _move_set(PROG, BACKUP)
+            _move_set(STAGE, PROG)
+        except OSError as e:
+            note(f"바꾸기 실패, 되돌림: {e}")
+            rollback()
+            _block(info.get("version"), "move")
+            return False
+    else:
+        # 비서가 켠 크롬·게임 등이 폴더를 잡고 있음 -> 옮기지 않고 덮어쓰기
+        note("프로그램 폴더를 다른 프로그램이 쓰고 있어서 덮어쓰기로 바꿔요")
+        try:
+            _copy_set(PROG, BACKUP)
+            _copy_set(STAGE, PROG)
+        except OSError as e:
+            note(f"덮어쓰기 실패, 되돌림: {e}")
+            try:
+                _copy_set(BACKUP, PROG)
+            except OSError as e2:
+                note(f"되돌리기도 실패: {e2}")
+            _block(info.get("version"), "locked")
+            return False
+    BLOCKED.unlink(missing_ok=True)
     shutil.rmtree(STAGE, ignore_errors=True)
     READY.unlink(missing_ok=True)
     if _req_hash(PROG) != old_req and not _pip(python):
@@ -113,9 +150,12 @@ def rollback() -> None:
         return
     tmp = BASE / "update_failed"
     if tmp.exists():
-        shutil.rmtree(tmp)
-    _move_set(PROG, tmp)
-    _move_set(BACKUP, PROG)
+        shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        _move_set(PROG, tmp)
+        _move_set(BACKUP, PROG)
+    except OSError:
+        _copy_set(BACKUP, PROG)   # 폴더가 잡혀 있으면 덮어써서 되돌림
     shutil.rmtree(BACKUP, ignore_errors=True)
     TRIAL.unlink(missing_ok=True)
     note("새 버전이 바로 꺼져서 이전 버전으로 되돌렸어요")

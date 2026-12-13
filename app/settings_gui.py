@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import os
 import sys
 import threading
 import tkinter as tk
@@ -316,9 +317,13 @@ class SettingsWindow:
             self.l_upd.configure(text=f"이미 최신 버전이에요 ({info})")
             return
         self.l_upd.configure(text=f"새 버전 {info} 받아 둠")
+        extra = ""
+        if updater.blocked_version() == info:
+            extra = ("\n\n지난번엔 다른 프로그램이 비서 폴더를 쓰고 있어서 바꾸지 못했어요. "
+                     "그래도 안 되면 PC 를 다시 시작해 주세요. 켜질 때 먼저 바꿔요.")
         if not messagebox.askyesno("클로드 음성비서",
                                    f"새 버전 {info} 을 받아 뒀어요. 지금 바꿀까요?\n"
-                                   "비서가 몇 초 꺼졌다가 새 버전으로 다시 켜져요. 이 창은 닫혀요."):
+                                   "비서가 몇 초 꺼졌다가 새 버전으로 다시 켜져요. 이 창은 닫혀요." + extra):
             self.l_upd.configure(text=f"새 버전 {info} 은 비서가 쉴 때 알아서 바뀌어요")
             return
         updater.apply_staged_now()
@@ -677,6 +682,10 @@ class SettingsWindow:
 
 
 def main():
+    try:
+        os.chdir(str(Path.home()))   # 프로그램 폴더를 잡고 있지 않게 (업데이트 교체 방해 방지)
+    except OSError:
+        pass
     try:
         import ctypes
         ctypes.windll.shcore.SetProcessDpiAwareness(1)  # type: ignore[attr-defined]

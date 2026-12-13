@@ -32,6 +32,7 @@ PROG_DIR = Path(__file__).resolve().parent.parent          # ...\ClaudeVoice\pro
 BASE_DIR = PROG_DIR.parent                                   # ...\ClaudeVoice
 STAGE_DIR = BASE_DIR / "update_staged"                       # 받아서 풀어 둔 새 버전
 READY_FLAG = BASE_DIR / "update_ready.json"                  # launcher 에게 "바꿔도 돼" 표시
+BLOCKED_FLAG = BASE_DIR / "update_blocked.json"              # launcher 가 바꿔 끼우지 못했을 때
 MAX_ZIP = 60 * 1024 * 1024
 REQUIRED = ("app/main.py", "app/assistant.py", "VERSION", "requirements.txt")
 EXIT_UPDATE = 3      # 프로그램이 이 번호로 끝나면 launcher 가 교체 후 다시 켬
@@ -196,6 +197,14 @@ def check_now() -> tuple[str, str]:
     if ready_version():
         return "ready", ready_version() or ""
     return "latest", current_version()
+
+
+def blocked_version() -> str | None:
+    """launcher 가 바꿔 끼우다 실패한 버전 (없으면 None)."""
+    try:
+        return json.loads(BLOCKED_FLAG.read_text(encoding="utf-8")).get("version")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return None
 
 
 def ready_version() -> str | None:
