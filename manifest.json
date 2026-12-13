@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.42",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.42.zip",
-  "notes": "대답: 첫 문장에 결론과 이유, '그럼 더 싼 건?' 같은 이어 묻기를 앞 주제로 이해, 대상이 빠지면 한 가지만 되묻기",
-  "sha256": "b2f4ec284e0c06a56682cca86663bd255c29ad2d50de6e3de22f7b1cc52aea22",
-  "size": 789382,
-  "sig": "GSorq2r/nwqNfEknxNCg5bAGcpnmOK2TezJxP+XL7enuH3w+AjSpb9+A2sSGcibnMgI8Dd+Cgj7TOzpY93gnBw=="
+  "version": "2026.12.13.43",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.43.zip",
+  "notes": "받아쓰기가 자주 틀리는 말 더 바로잡기 ('꺼져'→'꺼줘', '배석'→'배속', '넷플렉스' 등)",
+  "sha256": "3a183b6a9698ff3e6ccc7b9df786b86eb160ea84f910b232aa679cc76386b82b",
+  "size": 789703,
+  "sig": "bS0fG5kfzCfPOYesL+2KuyQ2guaOGk75nDYdhqByW3L9I7uQJuJ1TXLL0m7jhneDa82FR9t90W5j6XB/V8ZqBw=="
 }
