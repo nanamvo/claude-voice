@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.28",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.28.zip",
-  "notes": "노치 빛 실을 지난 시안 모양 그대로 되돌림. 생각 중 색은 초록.",
-  "sha256": "06afd1987c38f2d58c1fd9ae1d3f2106205ceb2595203962da87dc938fa2e831",
-  "size": 750360,
-  "sig": "LKFVUlUKLPS3mIYtKhrGtxuJNFKlh39RYR9BdEpZBXguLb5HkM7HjYv0dP2UxUOkyocNuezVPiTLFPPNW1YFBg=="
+  "version": "2026.12.13.29",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.29.zip",
+  "notes": "사진 미리보기 새 모양: 노치 바로 아래 큰 사진 1장 + 작은 사진 2장, 매끈한 모서리와 은은한 그림자, 흰 굵은 설명. 누르거나 15초 지나면 닫힘.",
+  "sha256": "931ceaab4ec16d46871846ea4e25713e7b20282e2c2115758eef6bcfc8f2a340",
+  "size": 752182,
+  "sig": "i95AvB00803RAsBlyIimw3Tj/nzxuJ8Uhu7gSHf9GJEZ09ts6C7vTE1BCDKIDo8yoUAtHcXtOcTQQIqrLvxWBw=="
 }
