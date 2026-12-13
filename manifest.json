@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.5",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.5.zip",
-  "notes": "게임 이름 받아쓰기 정확도, 골뱅이 이그노어 안 읽기, 게임 켠 뒤 이어듣기 닫기",
-  "sha256": "3011d0f25241bdcf3352a9378e29a23464f11efa870506956c6b5c9b19118d48",
-  "size": 618286,
-  "sig": "tmOY69JaEpKJOuJPriYnG24GZP3rFir9g9rs6mDDgyi53Fq1P5cz/qdeiXJNb1lkn4kV2lRzG9JXqtiELr4qAw=="
+  "version": "2026.12.13.6",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.6.zip",
+  "notes": "CurseForge 인스턴스(더지랜드) 찾기, 커즈포지 받아쓰기, 대답 없을 때 생각 중으로 멈추지 않기",
+  "sha256": "ea6b991e1dd6bd73ac7491cc50c36627327557c0a10b1b495503b2074b5d3e08",
+  "size": 621321,
+  "sig": "7J8UydekzhL5UvOOAtssTZufqGMAwpeI2ig1gQSA5XZDIub5MNgze3Ymqrud5avti4S6JJ3wbBH6zGAJ+S4kDA=="
 }
