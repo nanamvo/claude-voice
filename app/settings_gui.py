@@ -57,22 +57,57 @@ PRO_MODELS = [
 ]
 
 # ---------- 색·크기 ----------
-# 어두운 바탕 위에 카드 몇 장, 강조색(코랄)은 '선택된 것'과 '켜진 것'에만 씀
-BG = "#121316"        # 창 바탕
-SIDEBAR = "#17181c"   # 왼쪽 메뉴
-CARD = "#1c1d22"      # 카드
-BORDER = "#2a2c33"    # 얇은 선
-FIELD = "#25272e"     # 입력 칸
-HOVER = "#202127"     # 마우스 올림
-SEL = "#26272d"       # 선택된 메뉴
+# 검정 + 은빛 (노치와 같은 결): 채운 흰색은 '저장' 버튼 하나뿐, 상태 색(파랑·초록·금빛)은 로고와 노치 미리보기에만
+BG = "#111113"        # 창 바탕
+SIDEBAR = "#0e0e10"   # 왼쪽 메뉴 (바탕보다 한 단계 어둡게)
+CARD = "#1b1b1f"      # 카드
+BORDER = "#303036"    # 1px 머리카락 선
+FIELD = "#242429"     # 입력 칸
+HOVER = "#18181c"     # 마우스 올림
+SEL = "#1e1e23"       # 선택된 메뉴
 FG = "#f4f4f5"
 SUB = "#a1a1aa"
-ACCENT = "#D97757"
-ACCENT_DOWN = "#c4664a"
-TRACK_OFF = "#34363e"
-COLORS = {"accent": ACCENT, "accent_down": ACCENT_DOWN, "btn": "#2a2c33", "btn_hover": "#33353d",
-          "btn_down": "#26272d", "btn_edge": "#363842", "fg": FG, "sub": SUB, "field": FIELD, "border": BORDER,
-          "focus": ACCENT}
+ACCENT = "#ECEEF2"    # 저장 버튼 (은빛 흰색, 글자는 검정)
+ACCENT_DOWN = "#d2d4da"
+ACCENT_FG = "#111113"
+SILVER = "#c8c8d0"    # 선택 표시 막대·포커스
+ON_TRACK = "#d4d4da"  # 켜진 스위치·슬라이더 (밝은 은빛, 손잡이는 검정)
+ON_TRACK_HOVER = "#e4e4ea"
+TRACK_OFF = "#2c2c32"
+PICK = "#303038"      # 고른 칸 (한 단계 밝은 회색 + 1px 테두리)
+PICK_EDGE = "#666670"
+PICK_LIST = "#34343c" # 목록에서 고른 줄
+COLORS = {"accent": ACCENT, "accent_down": ACCENT_DOWN, "accent_fg": ACCENT_FG, "btn": "#222227",
+          "btn_hover": "#2a2a30", "btn_down": "#1c1c21", "btn_edge": "#3a3a41", "fg": FG, "sub": SUB,
+          "field": FIELD, "border": BORDER, "focus": "#8a8a94", "pick": PICK, "pick_edge": PICK_EDGE,
+          "pick_fg": FG}
+
+# 로고 = 노치의 '빛 실' (대답할 때 금빛). 크기는 논리 px
+LOGO_W, LOGO_H = 46, 26
+LOGO_T = 1.1        # 멈춰 있을 때의 모양 (지난 시안 C 와 같은 순간)
+LOGO_SWAY = 0.9     # 열 때 이만큼 앞에서부터 흘러와 멈춤
+
+
+def logo_image(t: float = LOGO_T, scale: float = 1.0, bg=None):
+    """설정 창 왼쪽 위 로고: notch_fx 의 진짜 빛 실을 그려서 가로로 길게 잘라 바탕에 얹음."""
+    from PIL import Image
+    import notch_fx
+    bg = bg or SIDEBAR
+    ss = 2.0
+    size = 30
+    img = notch_fx.draw("strands", "speaking", 0.5, t, size, ss=ss)
+    R = size * ss * 0.5
+    cx, cy = img.width / 2, img.height / 2
+    span = min(img.width * 0.48, R * 1.45)
+    box = (int(cx - span - R * 0.08), int(cy - R * 0.62), int(cx + span + R * 0.08), int(cy + R * 0.62))
+    img = img.crop(box)
+    W, H = max(4, int(round(LOGO_W * scale))), max(4, int(round(LOGO_H * scale)))
+    img = img.resize((W, H), Image.LANCZOS)
+    rgb = tuple(int(bg[i:i + 2], 16) for i in (1, 3, 5))
+    out = Image.new("RGBA", (W, H), rgb + (255,))
+    out.alpha_composite(img)
+    return out.convert("RGB")
+
 
 PAGE_INFO = {
     "기본": ("", "이름, 화면 표시, 자동 실행, 알림을 정해요."),
@@ -190,11 +225,12 @@ class Toggle(tk.Frame):
         c.delete("all")
         bg = self.cget("bg")
         if on:
-            track, edge, kn = (ACCENT_DOWN if self._hover else ACCENT), "", "#ffffff"
+            track, edge, kn = (ON_TRACK_HOVER if self._hover else ON_TRACK), "", "#0c0c0e"
         else:
-            track, edge, kn = ("#3c3f48" if self._hover else TRACK_OFF), "#4a4d57", "#d4d4d8"
+            track, edge, kn = ("#34343b" if self._hover else TRACK_OFF), "#46464e", "#a0a0a8"
         if focus:
-            UI.round_box(c, 0, 0, W + 2 * m, H + 2 * m, UI.radius(H + 2 * m, "control", self.px), bg, bg, ACCENT)
+            UI.round_box(c, 0, 0, W + 2 * m, H + 2 * m, UI.radius(H + 2 * m, "control", self.px), bg, bg,
+                         COLORS["focus"])
         UI.round_box(c, m, m, m + W, m + H, UI.radius(H, "control", self.px), track, bg, edge or track)
         inset = max(3, H // 6)
         d = H - 2 * inset
@@ -259,9 +295,9 @@ class Slider(tk.Canvas):
         rb = UI.radius(2 * t, "bar", self.px)
         UI.round_box(self, x0, int(cy - t), x1, int(cy + t), rb, TRACK_OFF, bg)
         if x > x0 + 2:
-            UI.round_box(self, x0, int(cy - t), int(x), int(cy + t), rb, ACCENT, bg)
+            UI.round_box(self, x0, int(cy - t), int(x), int(cy + t), rb, ON_TRACK, bg)
         d = 2 * self.R - (0 if self._hover or focus else 2)
-        UI.knob(self, x, cy, d, "#ffffff", bg, ring=ACCENT if focus else "", px=self.px)
+        UI.knob(self, x, cy, d, "#ffffff", bg, ring=COLORS["focus"] if focus else "", px=self.px)
 
 
 class SideNav:
@@ -349,10 +385,11 @@ class SideNav:
         c.delete("all")
         if sel or it["hover"] or focus:
             UI.round_box(c, 0, 0, w, h, UI.radius(h, "control", px), SEL if sel else HOVER, SIDEBAR,
-                         ACCENT if focus and not sel else "")
-        if sel:
+                         COLORS["focus"] if focus and not sel else "")
+        if sel:   # 왼쪽 2px 은빛 막대 하나로만 표시
             bh = px(16)
-            UI.round_box(c, px(8), (h - bh) // 2, px(11), (h + bh) // 2, UI.radius(px(3), "bar", px), ACCENT,
+            bw = max(2, px(2))
+            UI.round_box(c, px(9), (h - bh) // 2, px(9) + bw, (h + bh) // 2, UI.radius(bw, "bar", px), SILVER,
                          SEL)
         c.create_text(px(22), h / 2, text=it["text"], anchor="w", font=_font(10, sel),
                       fill=FG if sel or focus else SUB)
@@ -382,14 +419,19 @@ class SettingsWindow:
         side.pack_propagate(False)
         tk.Frame(root, bg=BORDER, width=1).pack(side="left", fill="y")
         brand = tk.Frame(side, bg=SIDEBAR)
-        brand.pack(fill="x", padx=px(20), pady=(px(22), px(18)))
-        mark = tk.Canvas(brand, width=px(26), height=px(26), bg=SIDEBAR, highlightthickness=0, bd=0)
-        mark.pack(side="left")
-        self._draw_mark(mark, px(13), px(13), px(11))
-        names = tk.Frame(brand, bg=SIDEBAR)
-        names.pack(side="left", padx=(px(10), 0))
-        tk.Label(names, text="클로드 비서", bg=SIDEBAR, fg=FG, font=_font(12, True)).pack(anchor="w")
-        tk.Label(names, text="\"클로드\" 하고 부르면 깨어나요", bg=SIDEBAR, fg=SUB, font=_font(8)).pack(anchor="w")
+        brand.pack(fill="x", padx=px(18), pady=(px(22), px(4)))
+        # 로고: 노치와 같은 '빛 실' 세 가닥 (지난 시안 C 모양). 창을 열 때·마우스를 올릴 때만 잠깐 일렁이고 멈춤
+        self._logo = tk.Canvas(brand, width=px(LOGO_W), height=px(LOGO_H), bg=SIDEBAR, highlightthickness=0, bd=0)
+        self._logo.pack(side="left")
+        self._logo_img = None
+        self._logo_job = None
+        self._logo_play()
+        self._logo.bind("<Enter>", lambda _e: self._logo_play())
+        tk.Label(brand, text="클로드 비서", bg=SIDEBAR, fg=FG, font=_font(12, True)).pack(side="left",
+                                                                                     padx=(px(8), 0))
+        # 부제는 로고 아래 한 줄 전체를 씀 (로고 옆에 두면 폭이 모자라 잘림)
+        tk.Label(side, text="\"클로드\" 하고 부르면 깨어나요", bg=SIDEBAR, fg=SUB, font=_font(8),
+                 anchor="w").pack(fill="x", padx=px(22), pady=(0, px(16)))
         nav = tk.Frame(side, bg=SIDEBAR)
         nav.pack(fill="x")
 
@@ -437,14 +479,31 @@ class SettingsWindow:
         """화면 배율(125%, 150% …)에 맞춘 픽셀."""
         return int(round(n * self._scale))
 
-    @staticmethod
-    def _draw_mark(cv, cx, cy, r):
-        """기하학적인 코랄 별 (Claude 느낌, 단순하게)."""
-        import math
-        for i in range(6):
-            a = math.pi * i / 6
-            dx, dy = math.cos(a) * r, math.sin(a) * r
-            cv.create_line(cx - dx, cy - dy, cx + dx, cy + dy, fill=ACCENT, width=max(2, r // 4), capstyle="round")
+    def _logo_play(self):
+        """로고 빛 실을 0.6초 동안 일렁인 뒤 마지막 모양에서 멈춤 (계속 움직이면 눈이 감)."""
+        if self._logo_job:
+            try:
+                self.root.after_cancel(self._logo_job)
+            except tk.TclError:
+                pass
+        frames = 18
+
+        def step(i=0):
+            k = i / frames
+            ease = 1 - (1 - k) ** 3                      # 처음엔 빠르게, 끝에서 천천히 멈춤
+            self._logo_draw(LOGO_T - LOGO_SWAY * (1 - ease))
+            self._logo_job = self.root.after(33, step, i + 1) if i < frames else None
+        step()
+
+    def _logo_draw(self, t: float):
+        from PIL import ImageTk
+        try:
+            ph = ImageTk.PhotoImage(logo_image(t, self._scale))
+            self._logo.delete("all")
+            self._logo.create_image(self.px(LOGO_W) // 2, self.px(LOGO_H) // 2, image=ph, anchor="center")
+            self._logo_img = ph
+        except Exception:  # noqa: BLE001  로고가 안 그려져도 설정 창은 열려야 함
+            pass
 
     def _on_page(self, text):
         self.l_title.configure(text=text)
@@ -523,7 +582,7 @@ class SettingsWindow:
             pass
         st.configure(".", background=CARD, foreground=FG, fieldbackground=FIELD, font=_font(10),
                      bordercolor=BORDER, lightcolor=CARD, darkcolor=CARD, troughcolor=FIELD,
-                     focuscolor=ACCENT, selectbackground=ACCENT, selectforeground="#ffffff")
+                     focuscolor=COLORS["focus"], selectbackground=PICK_LIST, selectforeground=FG)
         st.configure("TFrame", background=CARD)
         st.configure("TLabel", background=CARD, foreground=FG)
         st.configure("Sub.TLabel", background=CARD, foreground=SUB, font=_font(9))
@@ -536,7 +595,7 @@ class SettingsWindow:
                          padding=(px(8), px(5)))
             st.map(name, fieldbackground=[("readonly", FIELD), ("disabled", CARD)],
                    foreground=[("readonly", FG), ("disabled", SUB)],
-                   bordercolor=[("focus", ACCENT), ("hover", "#3a3c44")],
+                   bordercolor=[("focus", COLORS["focus"]), ("hover", "#3a3a41")],
                    lightcolor=[("focus", FIELD)], darkcolor=[("focus", FIELD)],
                    selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", FG)],
                    arrowcolor=[("hover", FG)])
@@ -553,27 +612,27 @@ class SettingsWindow:
                    arrowcolor=[("hover", FG)])
         self.root.option_add("*TCombobox*Listbox.background", FIELD)
         self.root.option_add("*TCombobox*Listbox.foreground", FG)
-        self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
-        self.root.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
+        self.root.option_add("*TCombobox*Listbox.selectBackground", PICK_LIST)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", FG)
         self.root.option_add("*TCombobox*Listbox.font", _font(10))
         self.root.option_add("*TCombobox*Listbox.borderWidth", 0)
         st.configure("Treeview", background=FIELD, fieldbackground=FIELD, foreground=FG, rowheight=px(30),
                      bordercolor=BORDER, lightcolor=FIELD, darkcolor=FIELD)
-        st.map("Treeview", background=[("selected", "#4a2f26")], foreground=[("selected", FG)])
+        st.map("Treeview", background=[("selected", PICK_LIST)], foreground=[("selected", FG)])
         st.configure("Treeview.Heading", background=SEL, foreground=SUB, relief="flat",
                      bordercolor=BORDER, lightcolor=SEL, darkcolor=SEL, padding=(px(8), px(6)))
         st.map("Treeview.Heading", background=[("active", HOVER)])
-        st.configure("Horizontal.TScale", background=ACCENT, troughcolor=TRACK_OFF, bordercolor=CARD,
-                     lightcolor=ACCENT, darkcolor=ACCENT, gripcount=0)
-        st.map("Horizontal.TScale", background=[("active", ACCENT_DOWN)])
+        st.configure("Horizontal.TScale", background=ON_TRACK, troughcolor=TRACK_OFF, bordercolor=CARD,
+                     lightcolor=ON_TRACK, darkcolor=ON_TRACK, gripcount=0)
+        st.map("Horizontal.TScale", background=[("active", ON_TRACK_HOVER)])
         st.layout("Dark.Vertical.TScrollbar", [
             ("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
                 ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
-        st.configure("Dark.Vertical.TScrollbar", background="#3a3c44", troughcolor=BG, bordercolor=BG,
-                     lightcolor="#3a3c44", darkcolor="#3a3c44", arrowsize=px(8), gripcount=0)
-        st.map("Dark.Vertical.TScrollbar", background=[("active", "#4d5059"), ("pressed", "#5a5d66")])
-        st.configure("Vertical.TScrollbar", background="#3a3c44", troughcolor=FIELD, bordercolor=FIELD,
-                     lightcolor="#3a3c44", darkcolor="#3a3c44", arrowcolor=SUB)
+        st.configure("Dark.Vertical.TScrollbar", background="#36363d", troughcolor=BG, bordercolor=BG,
+                     lightcolor="#36363d", darkcolor="#36363d", arrowsize=px(8), gripcount=0)
+        st.map("Dark.Vertical.TScrollbar", background=[("active", "#47474f"), ("pressed", "#55555e")])
+        st.configure("Vertical.TScrollbar", background="#36363d", troughcolor=FIELD, bordercolor=FIELD,
+                     lightcolor="#36363d", darkcolor="#36363d", arrowcolor=SUB)
 
     def _btn(self, parent, text, cmd, primary=False):
         return UI.RoundButton(parent, text, cmd, self.px, COLORS, primary=primary, font=_font(10, primary))
@@ -582,7 +641,7 @@ class SettingsWindow:
         box = UI.FieldBox(parent, self.px, COLORS)
         e = tk.Entry(box, bg=FIELD, fg=FG, insertbackground=FG, relief="flat", width=width, bd=0,
                      font=_font(10), show=show or "", highlightthickness=0,
-                     disabledbackground=FIELD, selectbackground=ACCENT, selectforeground="#ffffff")
+                     disabledbackground=FIELD, selectbackground=PICK_LIST, selectforeground=FG)
         if textvariable is not None:
             e.configure(textvariable=textvariable)
         else:
@@ -686,7 +745,7 @@ class SettingsWindow:
         self._check(r, "처음부터 팝업 창으로 보기", self.v_popup).pack(anchor="w")
 
         r = self._row(t, "디자인", "버튼·입력 칸·스위치 모양을 하나로 맞춰요. 고르면 이 창이 바로 바뀌어요. "
-                      "노치 모양은 목소리에 반응하는 빛이에요. 빛 구슬·원형 파형·선 물결 중 하나를 골라요. 듣기는 파랑, 생각은 보라, 대답은 금빛이고 깜빡이지 않고 움직임으로만 보여요. "
+                      "노치 모양은 목소리에 반응하는 빛이에요. 빛 구슬·원형 파형·선 물결 중 하나를 골라요. 듣기는 파랑, 생각은 초록, 대답은 금빛이고 깜빡이지 않고 움직임으로만 보여요. "
                       "저장하면 바로 적용돼요. 노치 색은 '단순하게' 모양에서만 써요.")
         g = ttk.Frame(r)
         g.pack(fill="x")
@@ -800,13 +859,13 @@ class SettingsWindow:
         cell = w / 3
         cv.delete("all")
         self._notch_imgs = []
-        UI.round_box(cv, 0, 0, w, int(cv.cget("height")), UI.radius(0, "card", self.px) // 2, "#2b3140",
-                     _bg_of(cv.master))
+        UI.round_box(cv, 0, 0, w, int(cv.cget("height")), UI.radius(0, "card", self.px) // 2, "#080809",
+                     _bg_of(cv.master), BORDER)
         for i, (name, v) in enumerate(views):
             v.style, v.scale, v.t, v.look = style, sc, t, look
             v.w, v.h = R.notch_target(v)
             im = R.render_notch(v)
-            bg = Image.new("RGBA", im.size, (43, 49, 64, 255))
+            bg = Image.new("RGBA", im.size, (8, 8, 9, 255))
             bg.alpha_composite(im)
             ph = ImageTk.PhotoImage(bg.convert("RGB"))
             self._notch_imgs.append(ph)
@@ -1321,7 +1380,7 @@ class SettingsWindow:
                           "할 수 있어서, 인터넷 코드를 몰래 실행하지 않아요.",
                   style="Sub.TLabel", wraplength=560).pack(anchor="w", padx=16, pady=(12, 6))
         self.lb = self._boxed(t, lambda box: tk.Listbox(box, bg=FIELD, fg=FG, relief="flat", font=_font(10),
-                                                        selectbackground=ACCENT, height=14, highlightthickness=0,
+                                                        selectbackground=PICK_LIST, height=14, highlightthickness=0,
                                                         bd=0, activestyle="none"), fill_both=True)
         self.lb.pack(fill="both", expand=True, padx=16)
         self._learned_refresh()

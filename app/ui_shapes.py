@@ -184,12 +184,12 @@ class RoundButton(tk.Canvas):
             focus = False
         if self.primary:
             fill = c["accent_down"] if (self._hover or self._down) else c["accent"]
-            edge, fg = fill, "#ffffff"
+            edge, fg = fill, c.get("accent_fg", "#ffffff")
         else:
             fill = c["btn_down"] if self._down else (c["btn_hover"] if self._hover else c["btn"])
             edge, fg = c["btn_edge"], c["fg"]
         if focus:
-            edge = c["focus"] if not self.primary else "#ffffff"
+            edge = c["focus"] if not self.primary else c.get("pick_edge", "#ffffff")
         self.delete("all")
         round_box(self, 0, 0, self.W, self.H, radius(self.H, "control", self.px), fill, self.bgc, edge)
         self.create_text(self.W / 2, self.H / 2, text=self.text, fill=fg, font=self.font)
@@ -254,7 +254,7 @@ class FieldBox(tk.Canvas):
 
 
 class Segmented(tk.Canvas):
-    """두세 개 중 하나 고르기 (예: 둥글게 | 각지게). 고른 칸이 코랄로 채워짐."""
+    """두세 개 중 하나 고르기 (예: 둥글게 | 각지게). 고른 칸은 한 단계 밝은 회색 + 얇은 테두리."""
 
     def __init__(self, parent, options: list[tuple[str, str]], variable: tk.StringVar, px, colors: dict, font=None,
                  on_change=None):
@@ -312,9 +312,10 @@ class Segmented(tk.Canvas):
             w = self.seg_w[i]
             if i == sel:
                 hh = self.H - 2 * inset
-                round_box(self, x, inset, x + w, self.H - inset, radius(hh, "control", self.px), c["accent"], c["field"])
+                round_box(self, x, inset, x + w, self.H - inset, radius(hh, "control", self.px),
+                          c.get("pick", c["accent"]), c["field"], c.get("pick_edge", ""))
             self.create_text(x + w / 2, self.H / 2, text=lab, font=self.font,
-                             fill="#ffffff" if i == sel else c["sub"])
+                             fill=c.get("pick_fg", "#ffffff") if i == sel else c["sub"])
             x += w
 
 
