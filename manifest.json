@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.13.35",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.35.zip",
-  "notes": "모르는 걸 물으면 AI가 직접 찾아보고 답하기, 자세히 물으면 더 길게 설명",
-  "sha256": "4e79c926cb814054d95f4af86a45e3f7446f684a3fca7ae431621f19da7010d2",
-  "size": 775792,
-  "sig": "q6m0YTYG9Wb1I/v7+Z8n1cN3vXwv0etRVyaX+xJA/cMP7j4GNZC6wtrngliLOGepaa6ilKU7a4uSrgt4uiebBg=="
+  "version": "2026.12.13.36",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.36.zip",
+  "notes": "방금 한 일 되돌리기, '이거 꺼 줘', PC 파일 찾아 열기",
+  "sha256": "25c674ffa9cb4dcf3b4372662ca4f6d98cb127cbf92e4195441ee4d9d30a8a25",
+  "size": 779835,
+  "sig": "7uMnBSD2hUovG8OaI2qsggcWeYeB6jPVyRxz7zI5Oe3pWEMGYRrnB+5cVvgnoy2ZPavEY8l4dn4cegiMvKdKAA=="
 }
