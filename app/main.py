@@ -164,6 +164,12 @@ def main() -> None:
     bot = Assistant(ui=overlay, settings=settings)
     overlay.on_tap = lambda: bot.on_gesture("stop")  # 노치 한 번 누르기 = 말 멈추기
     bot.start()
+    # 휴대폰에서 쓰기(집 PC + Tailscale)를 켜 뒀으면 이 PC 안 서버도 함께 켬
+    try:
+        import phone_local
+        phone_local.autostart()
+    except Exception:  # noqa: BLE001
+        log.exception("휴대폰용 서버 준비 실패")
     # 클로드 서버에 '손님'으로 붙기 (설정에 서버 주소가 있을 때만. 휴대폰·웹에서 PC 조작을 부탁할 수 있게)
     link = None
 

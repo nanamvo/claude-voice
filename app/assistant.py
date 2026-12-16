@@ -271,6 +271,12 @@ class Assistant:
         except Exception:  # noqa: BLE001
             log.exception("공용 메모·일정 읽기를 시작하지 못함")
         if self.start_audio:
+            try:
+                import phone_inbox
+                phone_inbox.start(self, self.settings)   # 휴대폰 비서 페이지가 구글 문서에 적은 부탁 (읽기만)
+            except Exception:  # noqa: BLE001
+                log.exception("휴대폰 부탁 받기를 시작하지 못함")
+        if self.start_audio:
             self.notes.start()
         self.gestures = None
         if self.settings.get("webcam_gestures"):

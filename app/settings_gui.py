@@ -1385,6 +1385,24 @@ class SettingsWindow:
     def _tab_server(self, nb):
         import fallback_ai as fb
         t = self._page(nb, "어디서든")
+        r = self._row(t, "휴대폰 비서 페이지의 부탁 받기 (구글 문서 'PC 명령함')",
+                      "휴대폰의 클로드 비서 페이지(claude.ai)는 이 PC가 꺼져 있어도 대답해요. PC에 시킨 일은 지훈님 구글 문서 "
+                      "'클로드 비서 PC 명령함'에 적히고, 이 PC는 3분마다 읽기만 해서 영상·소리·앱·창·알림·메모·전원 일만 해요.")
+        self.v_inbox = tk.BooleanVar(value=bool(self.s.get("phone_inbox", True)))
+        self._check(r, "켜기 (저장하고 비서를 다시 켜면 적용)", self.v_inbox).pack(anchor="w", pady=(4, 0))
+        ttk.Label(r, text=self._inbox_state(), style="Sub.TLabel", wraplength=self.px(520)).pack(anchor="w", pady=(2, 0))
+        r = self._row(t, "휴대폰에서 쓰기 (집 PC + Tailscale, 무료)",
+                      "이 PC 안에서 서버를 켜고, Tailscale 로 지훈님 기기끼리만 열어요(인터넷 전체에는 안 열어요). "
+                      "PC와 아이폰 모두 Tailscale 에 같은 계정으로 로그인한 뒤 눌러 주세요. 켜 두면 비서가 켜질 때 함께 켜져요.")
+        row = ttk.Frame(r)
+        row.pack(fill="x", pady=(4, 0))
+        self.b_phone = ttk.Button(row, text="휴대폰에서 쓰기 켜기", command=self._phone_on)
+        self.b_phone.pack(side="left")
+        self._phone_install = False
+        self.l_phone = ttk.Label(r, text="", style="Sub.TLabel", wraplength=self.px(520))
+        self.l_phone.pack(anchor="w", pady=(4, 0))
+        self.l_phonecode = ttk.Label(r, text="", style="Sub.TLabel")
+        self.l_phonecode.pack(anchor="w", pady=(2, 0))
         r = self._row(t, "클로드 서버에 붙기",
                       "서버 주소와 연결 번호 6자리를 넣고 연결을 누르면, 휴대폰·웹에서 부탁한 PC 일(유튜브, 앱 켜기 등)을 "
                       "이 PC 가 받아서 해요. 그때 대답은 부탁한 기기로 가요. 연결하면 1분 안에 저절로 붙어요.")
@@ -1418,7 +1436,7 @@ class SettingsWindow:
         self.l_pair = ttk.Label(row, text="", style="Sub.TLabel")
         self.l_pair.pack(side="left", padx=10)
         self._pair_job = None
-        r = self._row(t, "서버 처음 올리기 (Oracle 무료)",
+        r = self._row(t, "서버 처음 올리기 (Oracle 무료, 지금은 안 써도 돼요)",
                       "1) '준비 글 복사'를 누르고 Oracle 서버 만들기 화면의 cloud-init 칸에 붙여 넣어요. "
                       "2) 서버가 만들어지면 공인 IP 를 아래에 넣고 'Oracle 서버 연결'을 눌러요. "
                       "서버가 켜질 때까지(보통 10분) 기다렸다가 이 PC 를 붙이고 휴대폰 번호를 보여 줘요.")
@@ -1538,6 +1556,87 @@ class SettingsWindow:
             messagebox.showinfo("서버 올리기", "서버 올리기 파일을 찾지 못했어요. 업데이트 뒤에 다시 눌러 주세요.")
             return
         subprocess.Popen(["cmd", "/c", "start", "", str(bat)], cwd=str(bat.parent))
+
+    @staticmethod
+    def _inbox_state() -> str:
+        try:
+            import time as _t
+            import phone_inbox
+            st = phone_inbox.load_state()
+        except Exception:  # noqa: BLE001
+            return ""
+        if not st.get("last_read"):
+            return "아직 읽은 적 없어요 (비서가 켜지고 1~2분 뒤부터 읽어요)."
+        ago = int((_t.time() - float(st["last_read"])) // 60)
+        msg = f"마지막으로 읽은 때: {ago}분 전"
+        if st.get("last_error"):
+            msg += f" (못 읽음: {st['last_error']})"
+        if st.get("last_cmd"):
+            msg += f", 마지막 부탁 실행: {int((_t.time() - float(st['last_cmd'])) // 60)}분 전"
+        return msg
+
+    def _phone_on(self):
+        """'휴대폰에서 쓰기 켜기' (부품이 없으면 '부품 설치하고 켜기'로 바뀌고, 그걸 눌러야 설치)."""
+        import threading
+        import phone_local
+        install = self._phone_install
+        self.b_phone.state(["disabled"])
+        self.l_phone.configure(text="확인하는 중…")
+
+        def say(msg):
+            try:
+                self.after(0, lambda: self.l_phone.configure(text=msg))
+            except Exception:  # noqa: BLE001
+                pass
+
+        def work():
+            try:
+                res = phone_local.setup(progress=say, install=install)
+            except Exception as e:  # noqa: BLE001
+                res = {"ok": False, "msg": f"켜지 못했어요 ({type(e).__name__}). 다시 눌러 주세요.", "need": ""}
+            try:
+                self.after(0, lambda: self._phone_done(res))
+            except Exception:  # noqa: BLE001
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def _phone_done(self, res):
+        self.b_phone.state(["!disabled"])
+        self.l_phone.configure(text=res.get("msg", ""))
+        self._phone_install = res.get("need") == "install"
+        self.b_phone.configure(text="부품 설치하고 켜기" if self._phone_install else "휴대폰에서 쓰기 켜기")
+        if not res.get("ok"):
+            return
+        self.s["phone_local"] = True
+        self.s["server_url"] = "http://127.0.0.1:8787"
+        if hasattr(self, "e_srv"):
+            self.e_srv.delete(0, "end")
+            self.e_srv.insert(0, "http://127.0.0.1:8787")
+        if hasattr(self, "e_srvtok"):
+            import fallback_ai
+            self._srv_old = fallback_ai.api_key("CLAUDE_SERVER_TOKEN")
+            self.e_srvtok.delete(0, "end")
+            self.e_srvtok.insert(0, self._srv_old)
+        self.b_phone.configure(text="휴대폰 번호 다시 받기")
+        self._show_phone_code(res.get("code"))
+
+    def _show_phone_code(self, got):
+        if getattr(self, "_phone_job", None):
+            self.after_cancel(self._phone_job)
+            self._phone_job = None
+        if not got:
+            self.l_phonecode.configure(text="휴대폰 번호를 못 받았어요. 버튼을 한 번 더 눌러 주세요.")
+            return
+        code, left = got
+
+        def tick(n=left):
+            if n <= 0:
+                self.l_phonecode.configure(text="번호 시간이 지났어요. 버튼을 다시 눌러 주세요.")
+                self._phone_job = None
+                return
+            self.l_phonecode.configure(text=f"휴대폰 연결 번호  {code[:3]} {code[3:]}   ({n // 60}:{n % 60:02d})")
+            self._phone_job = self.after(1000, tick, n - 1)
+        tick()
 
     def _pair_code(self):
         """서버에서 6자리 연결 번호를 받아 보여 줌 (창이 멈추지 않게 따로 받음)."""
@@ -1843,6 +1942,8 @@ class SettingsWindow:
                     fb.save_env_key("CLAUDE_SERVER_TOKEN", tok)
                 except Exception as e:  # noqa: BLE001
                     messagebox.showerror("서버 열쇠", f"열쇠를 저장하지 못했어요.\n{e}")
+        if hasattr(self, "v_inbox"):
+            s["phone_inbox"] = bool(self.v_inbox.get())
         s["voice_learn"] = bool(self.v_vlearn.get())
         s["heard_log"] = bool(self.v_heard.get())
         if self.v_vsamples.get():

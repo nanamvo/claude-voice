@@ -434,7 +434,25 @@ def tidy_request(text: str) -> str:
     return t.strip()
 
 
+# '유튜브 10초 앞으로', '영상 좀 멈춰', '노래 소리 줄여' — 앞에 무엇을(유튜브·영상·노래) 말해도 재생 조작이면 재생 조작으로
+_PLAY_SUBJ = re.compile(r"(유튜브|유투브|youtube|영상|동영상|비디오|노래|음악)\s*(앱|어플)?\s*(에서|을|를|은|는|좀|도)?\s+")
+PLAYBACK = {"media", "yt_key", "yt_speed", "volume"}
+
+
 def parse(text: str, learned: list[dict] | None = None) -> Intent:
+    one = _parse(text, learned)
+    if one.kind in PLAYBACK or one.kind == "multi":
+        return one
+    t = normalize(text)
+    m = _PLAY_SUBJ.match(t)
+    if m and t[m.end():].strip():
+        rest = _parse(t[m.end():], learned)
+        if rest.kind in PLAYBACK:
+            return rest
+    return one
+
+
+def _parse(text: str, learned: list[dict] | None = None) -> Intent:
     one = _parse_two(text, learned)
     if one.kind == "chat":
         tidy = tidy_request(text)
@@ -632,7 +650,7 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("talk_style", st)
 
     # 2-2) 조용히 (말하는 중이 아닐 때 들어온 '그만', '조용히 해')
-    if re.fullmatch(r"(아\s*|아니\s*|이제\s*)?(그만|그만해|조용히|조용히 해|조용|쉿|됐어|됐어요|됐다|됐고)(\s*(좀|줘|해 ?줘|요))?"
+    if re.fullmatch(r"(아\s*|아니\s*|이제\s*|잠깐\s*|잠깐만\s*|일단\s*|제발\s*)?(그만|그만해|조용히|조용히 해|조용|쉿|됐어|됐어요|됐다|됐고)(\s*(좀|줘|해 ?줘|요))?"
                     r"(\s*(그만|그만해|됐어|됐다|말해|말하고|얘기해|이야기해|말\s*안\s*해도\s*돼)(\s*(줘|요))?)?", t):
         return Intent("hush")
     # '잠깐만', '잠깐 기다려 봐' — 말을 멈추고 듣기만 함 (생각할 틈)
