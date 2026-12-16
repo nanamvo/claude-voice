@@ -7,7 +7,8 @@
   대화 기억(2주), "기억해 둬" 메모, 알림·타이머. 모두 서버의 `/data` 에 저장.
 - **웹 앱(PWA)**: 서버 주소로 들어가 휴대폰 홈 화면에 추가. 마이크를 누르고 말하면 말이 끝날 때 저절로 보냄.
   대답 뒤 6초 동안 다시 들어서 이어 말할 수 있음. 노치를 누르면 말 멈춤.
-- **집 PC**: 설정 창 '어디서든' 탭에 서버 주소와 접속 열쇠를 넣으면 서버에 붙음.
+- **집 PC**: 설정 창 '어디서든' 탭에 서버 주소와 연결 번호 6자리를 넣고 '연결'을 누르면 1분 안에 서버에 붙음
+  (긴 접속 열쇠는 PC 의 .env 에만 저장되고 화면에 안 보임). "PC에서 유튜브 켜 줘"처럼 말해도 PC 는 'PC에서'를 빼고 들음.
   휴대폰에서 "유튜브 일시정지" 같은 PC 일을 시키면 PC 가 하고, 대답은 시킨 기기로 감. PC 가 꺼져 있으면 그렇다고 말함.
 
 ## 보안
@@ -20,8 +21,11 @@
 - 시험: `cd server && pip install -r requirements.txt && python hub.py` → http://localhost:8787
 - Docker: 저장소 맨 위에서 `docker build -f server/Dockerfile -t claude-server .` 후
   `docker run -d -p 8787:8787 -v claude-data:/data claude-server`
-- Fly.io: 가입·결제 수단 등록은 지훈님이 직접. 그다음 저장소 맨 위에서 `powershell -ExecutionPolicy Bypass -File server\deploy_fly.ps1`
-  (로그인 확인 → 앱·저장 공간 만들기 → 올리기 → 주소와 접속 열쇠를 지훈님 화면에만 보여 줌. 아무것도 설치하지 않음)
+- Fly.io (가장 쉬운 길): 가입·결제 수단 등록과 flyctl 설치는 지훈님이 직접. 그다음 비서 설정 창 '어디서든' > '서버 올리기'
+  (= 프로그램 폴더 installer\서버_올리기.bat). 로그인 확인 → 앱·저장 공간 만들기 → Fly.io 빌더로 올리기(이 PC 에 Docker 필요 없음)
+  → 이 PC 를 번호로 연결 → 휴대폰에 넣을 주소와 6자리 번호를 보여 줌. 아무것도 설치하지 않고, 접속 열쇠를 화면에 꺼내지 않음.
+  서버 안에서 번호만 따로 받기: `fly ssh console -C "env CLAUDE_VOICE_DATA=/data python /srv/server/hub.py --new-code"` (15분, 한 번만)
+- 저장소에서 직접: `powershell -ExecutionPolicy Bypass -File server\deploy_fly.ps1` (예전 방식)
 - 내 서버(VM, 예: Oracle 무료)에 올리기: 가입·VM 만들기는 지훈님이 직접. VM 에 Docker 와 git 을 OS 기본 꾸러미로 깔고
   (인터넷 스크립트를 바로 실행하지 말 것), 방화벽에서 80·443 을 열고, 이 저장소를 받은 뒤
   `cd server/vm && SITE=<공인IP를 -로 이은 것>.sslip.io docker compose up -d --build`
@@ -30,6 +34,11 @@
 - 접속 열쇠 보기: 서버 안에서 `cat /data/token` (채팅이나 로그에 붙이지 말 것)
 - 휴대폰 연결은 더 쉽게: 이미 연결된 기기의 설정 → 다른 기기 연결 → 번호 받기. 새 기기에서 그 6자리를 넣으면 끝
   (5분, 한 번만, 1분에 다섯 번 넘게 틀리면 잠깐 막힘)
+
+## 집 PC 스스로 점검
+- 비서는 켜고 20초 뒤 켜짐·노치·비서 일꾼·마이크·받아쓰기(Deepgram) 연결을 점검해 `%LOCALAPPDATA%\ClaudeVoice\health.json`·`health_log.txt` 에 적음.
+  적는 것은 버전, 통과 여부, 짧은 오류 요약뿐 (대화·목소리·화면 내용, 키 값은 안 적음). 서버에 붙어 있으면 서버 '연결 점검'에도 보임.
+- 새 버전으로 바꾼 직후 노치나 비서 일꾼이 실패하면 시작기가 이전 버전으로 되돌림 (마이크·인터넷 문제는 기록만).
 
 ## 앱을 닫아도 알림 받기 (웹 푸시)
 - 웹 앱 설정에서 '앱을 닫아도 알림 받기'를 켜면, 알림·타이머가 울릴 때 휴대폰에 알림이 옵니다.
