@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.13.79",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.79.zip",
+  "notes": "타이머 남은 시간·5분 더·울린 뒤 미루기, 밝기 최대/최소, 크롬 새 창",
+  "sha256": "cb8b06d82225d4f3b2b0843d84007c30f5d2aafb3adf3d5e62cb103ca24b1a5e",
+  "size": 962877,
+  "sig": "u0OilDDNduVol/RmmBdErLWh/1VDClVfKmthTtDppIfFXAkQ3IgE6xlo1yRqiKkjQakO4LWDXD3hZx3NDalbCg=="
+}
