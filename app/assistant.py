@@ -1493,8 +1493,9 @@ class Assistant:
                 more = f" 외 {len(items) - 3}개" if len(items) > 3 else ""
                 self._say(f"알림 {len(items)}개 있어요. " + ", ".join(parts) + more + ".")
         elif k == "reminder_cancel":
-            n = self.reminders.cancel(p.get("all", False))
-            self._say("지울 알림이 없어요." if n == 0 else f"알림 {n}개 지웠어요.")
+            from reminders import cancel_reply
+            n = self.reminders.cancel(p.get("all", False), p.get("at", ""), p.get("label", ""), p.get("span"))
+            self._say(cancel_reply(n, p))
         elif k in ("memo_add", "memo_read"):
             from config import data_dir
             f = data_dir() / "memo.txt"

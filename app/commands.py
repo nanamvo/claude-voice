@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta
 
 from colloquial import normalize_colloquial
 from dataclasses import dataclass, field
@@ -92,6 +93,47 @@ def _split_message(t: str, channel_re: str) -> tuple[str | None, str]:
     topic = re.sub(r"\s+", " ", t).strip()
     topic = re.sub(r"^(좀|하나)\s*|\s*(좀|하나)$", "", topic).strip()
     return to, topic
+
+
+_CANCEL_ALL = re.compile(r"전부|모두|모든|전체|싹\s*다|다\s*(취소|지워|삭제|꺼|없애)|있는\s*거\s*다")
+
+
+def cancel_target(t: str) -> dict:
+    """'알람 다 지워' -> 전부, '다섯 시 알람 지워' -> 그 시각 것만, '라면 타이머 꺼' -> 그 이름 것만.
+
+    '다섯'의 '다'를 '전부'로 잘못 읽어 알림을 다 지우던 일을 막습니다."""
+    if _CANCEL_ALL.search(t):
+        return {"all": True}
+    rest = re.sub(r"(알림|알람|타이머|리마인드)", " ", t)
+    rest = re.sub(r"(취소|지워|삭제|꺼|없애)(\s*(해|줘|줄래|주세요|버려|봐))*", " ", rest)
+    rest = re.sub(r"(에|은|는|을|를|이|가|도|좀|그|이|저|거|것|맞춘|맞춰\s*둔|맞춰\s*놓은|해\s*둔|방금|아까|마지막)(?=\s|$)", " ", rest)
+    rest = re.sub(r"\s+", " ", rest).strip()
+    if not rest:
+        return {"all": False}
+    if re.search(r"\d|시|반", rest) and re.search(r"(\d|[한두세네다여일아열])\S*\s*시", rest):
+        when = parse_reminder(rest + " 알람")
+        if when:
+            return {"all": False, "at": f"{when.due.hour:02d}:{when.due.minute:02d}", "say": rest}
+    span = _day_span(rest)
+    if span:
+        return {"all": False, "span": span, "say": rest}
+    if len(rest) <= 12 and not re.search(r"\d|분|초", rest):
+        return {"all": False, "label": rest, "say": rest}
+    return {"all": False}
+
+
+_PARTS = {"새벽": (0, 6), "아침": (5, 11), "오전": (0, 12), "점심": (11, 14), "오후": (12, 24), "저녁": (17, 22), "밤": (19, 24)}
+
+
+def _day_span(rest: str):
+    """'내일 아침' -> 내일 5시~11시 (ISO 시작, 끝). 날·때 말만 있을 때."""
+    words = rest.split()
+    if not words or any(w not in ("오늘", "내일", "낼", "모레", *_PARTS) for w in words):
+        return None
+    day = 1 if ("내일" in words or "낼" in words) else 2 if "모레" in words else 0
+    a, b = next((_PARTS[w] for w in words if w in _PARTS), (0, 24))
+    base = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=day)
+    return [(base + timedelta(hours=a)).isoformat(timespec="seconds"), (base + timedelta(hours=b)).isoformat(timespec="seconds")]
 
 
 _PAUSE_WORDS = {"일시정지", "멈춰", "멈추", "멈춤", "정지", "스톱", "스탑", "중지", "pause", "잠깐멈춰", "잠시멈춰"}
@@ -578,9 +620,13 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     if _has(t, "알림", "알람", "타이머", "리마인드") and _has(t, "목록", "뭐 있", "뭐있", "몇 개", "확인", "남았"):
         return Intent("reminder_list")
     if _has(t, "알림", "알람", "타이머") and _has(t, "취소", "지워", "삭제", "꺼", "없애"):
-        return Intent("reminder_cancel", {"all": _has(t, "전부", "다", "모두", "전체")})
+        return Intent("reminder_cancel", cancel_target(t))
 
     # 4) 알림/타이머 맞추기 ('알려줘'만 있으면 질문일 수 있어서 시간이 있거나 '이따가' 같은 말이 있을 때만)
+    # '3분만 재 줘', '30초 세 줘' = 타이머
+    m = re.fullmatch(r"(.*?(분|초|시간))\s*(만|정도|동안)?\s*(재|세|재어|세어)\s*(줘|줄래|봐|주세요)", t)
+    if m and parse_reminder(m.group(1) + " 타이머"):
+        t = m.group(1) + " 타이머"
     if _has(t, "알려", "알림", "알람", "타이머", "깨워", "리마인드"):
         pr = parse_reminder(t)
         if pr:

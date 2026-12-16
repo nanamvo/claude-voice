@@ -125,3 +125,7 @@
 메모 한 거 읽어 줘|memo_read
 방금 뭐라고 했어|repeat
 지금 몇 도야|web_answer
+다섯 시 알람 지워|reminder_cancel
+모든 알람 꺼|reminder_cancel
+라면 타이머 꺼|reminder_cancel
+3분만 재 줘|reminder

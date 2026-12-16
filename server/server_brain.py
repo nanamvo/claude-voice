@@ -427,8 +427,10 @@ class Brain:
         r.say.append(f"알림 {len(items)}개 있어요. " + ", ".join(parts) + ".")
 
     def _reminder_cancel(self, p, text, r):
-        n = self.reminders.cancel(p.get("all", False)) if self.reminders else 0
-        r.say.append("지울 알림이 없어요." if n == 0 else f"알림 {n}개 지웠어요.")
+        from reminders import cancel_reply
+        n = self.reminders.cancel(p.get("all", False), p.get("at", ""), p.get("label", ""), p.get("span")) \
+            if self.reminders else 0
+        r.say.append(cancel_reply(n, p))
 
     def _help(self, p, text, r):
         r.say.append("대화, 메모와 기억, 알림과 타이머, 시간과 계산은 어디서든 돼요. "
