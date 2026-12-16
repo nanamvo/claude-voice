@@ -49,7 +49,7 @@ class Reminders:
         with self._lock:
             return list(self.items)
 
-    def cancel(self, all_: bool = False, at: str = "", label: str = "", span=None) -> int:
+    def cancel(self, all_: bool = False, at: str = "", label: str = "", span=None, kind: str = "") -> int:
         """전부, 말한 시각/이름의 것, 아니면 가장 최근에 맞춘 것 하나를 지웁니다.
 
         at 은 'HH:MM' — 오전/오후를 안 붙여 말하는 일이 많아서 12시간 기준으로 맞춥니다.
@@ -75,10 +75,71 @@ class Reminders:
                 self.items = [it for it in self.items if it not in gone]
                 n = len(gone)
             else:
-                self.items.remove(max(self.items, key=lambda x: x.get("created", 0)))
+                pool = [it for it in self.items if it.get("kind") == kind] if kind else self.items
+                if not pool:
+                    return 0
+                self.items.remove(max(pool, key=lambda x: x.get("created", 0)))
                 n = 1
             self._save()
             return n
+
+    def _match(self, p: dict) -> list[dict]:
+        """cancel_target 이 만든 p(at/label/span/kind)에 맞는 것들. 아무 조건이 없으면 가장 최근에 맞춘 것 하나."""
+        at, label, span, kind = p.get("at", ""), p.get("label", ""), p.get("span"), p.get("kind", "")
+        if span:
+            return [it for it in self.items if span[0] <= it["due"] < span[1]]
+        if at:
+            h, m = (int(x) for x in at.split(":"))
+            return [it for it in self.items if (lambda d: d.hour % 12 == h % 12 and d.minute == m)(datetime.fromisoformat(it["due"]))]
+        if label:
+            return [it for it in self.items if label in it.get("label", "")]
+        pool = [it for it in self.items if it.get("kind") == kind] if kind else self.items
+        return [max(pool, key=lambda x: x.get("created", 0))] if pool else []
+
+    def move(self, p: dict, due: datetime, now: datetime | None = None) -> dict | None:
+        """'알람 일곱 시로 바꿔 줘': 맞는 알림 하나를 새 시각으로. 되풀이 알림이면 맞는 요일로 맞춤.
+
+        조건에 맞는 게 여러 개면 손대지 않음 (엉뚱한 걸 옮기지 않게)."""
+        now = now or datetime.now()
+        with self._lock:
+            hits = self._match(p)
+            if len(hits) != 1:
+                return None
+            it = hits[0]
+            rep = it.get("repeat", "")
+            if p.get("free"):
+                old = datetime.fromisoformat(it["due"])
+                h = due.hour % 12
+                opts = [old.replace(hour=hh, minute=due.minute, second=0) for hh in (h, h + 12)]
+                due = min(opts, key=lambda d: abs((d - old).total_seconds()))
+                if due <= now and not rep:
+                    due += timedelta(days=1)
+            if rep:
+                from korean_time import _repeat_ok
+                while due <= now or not _repeat_ok(due, rep):
+                    due += timedelta(days=1)
+            it["due"] = due.isoformat(timespec="seconds")
+            self.items.sort(key=lambda x: x["due"])
+            self._save()
+            return dict(it)
+
+    def again(self, now: datetime | None = None) -> dict | None:
+        """'타이머 다시 시작': 돌고 있는 타이머가 있으면 그걸 처음부터, 없으면 방금 울린 타이머를 같은 길이로."""
+        now = now or datetime.now()
+        with self._lock:
+            timers = [it for it in self.items if it.get("kind") == "timer"]
+            src = max(timers, key=lambda x: x.get("created", 0)) if timers else None
+            if src:
+                self.items = [it for it in self.items if it is not src]
+        if not src:
+            last = getattr(self, "last_fired", None)
+            src = last[0] if last and last[0].get("kind") == "timer" else None
+        if not src or not src.get("created"):
+            return None
+        secs = datetime.fromisoformat(src["due"]).timestamp() - float(src["created"])
+        if not 1 <= secs <= 24 * 3600:
+            return None
+        return self.add(now + timedelta(seconds=round(secs)), src.get("label", "타이머"), "timer")
 
     def extend(self, minutes: int, now: datetime | None = None) -> tuple[str, dict | None]:
         """'5분 더': 돌고 있는 타이머(없으면 가장 최근에 맞춘 알림)를 늘리고, 다 울린 뒤라면 다시 울리게(미루기).
@@ -167,3 +228,19 @@ def extend_reply(how: str, item: dict | None, minutes: int, now: datetime | None
     if how == "snooze":
         return f"{minutes}분 뒤에 다시 알려 드릴게요."
     return "늘릴 알림이 없어요."
+
+
+def move_reply(item: dict | None, p: dict, now: datetime | None = None) -> str:
+    if not item:
+        what = (p or {}).get("say", "")
+        return f"'{what}' 알림을 하나로 못 골랐어요. 몇 시 알림인지 말해 주세요." if what else "옮길 알림이 없어요."
+    due = datetime.fromisoformat(item["due"])
+    when = say_repeat(due, item["repeat"]) if item.get("repeat") else say_time(due, now)
+    return f"{item.get('label') or '알림'} 알림을 {when}으로 바꿨어요."
+
+
+def again_reply(item: dict | None, now: datetime | None = None) -> str:
+    if not item:
+        return "다시 맞출 타이머가 없어요."
+    now = now or datetime.now()
+    return f"{say_duration(datetime.fromisoformat(item['due']) - now)} 타이머 다시 시작했어요."

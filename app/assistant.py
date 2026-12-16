@@ -51,7 +51,7 @@ BUILTIN_DESC = ("유튜브 켜기·검색, 게임/프로그램 켜기, 저장(Ct
 
 # Vosk(빠른 인식) 결과만으로 바로 실행해도 되는 명령. 검색어·알림 내용처럼 글자가 정확해야 하는
 # 명령은 Whisper 로 한 번 더 확인합니다.
-FAST_INTENTS = {"hotkey", "volume", "media", "time", "date", "reminder_list", "reminder_cancel", "talk_style", "reminder_extend",
+FAST_INTENTS = {"hotkey", "volume", "media", "time", "date", "reminder_list", "reminder_cancel", "talk_style", "reminder_extend", "reminder_move", "reminder_again",
                 "game_choose", "open_app", "open_site", "power", "learned", "ui", "image_close"}
 
 # 말하는 도중 "클로드, 그만" 할 때 '그만' 자리에 오는 말
@@ -1500,8 +1500,15 @@ class Assistant:
             self._say(said)
         elif k == "reminder_cancel":
             from reminders import cancel_reply
-            n = self.reminders.cancel(p.get("all", False), p.get("at", ""), p.get("label", ""), p.get("span"))
+            n = self.reminders.cancel(p.get("all", False), p.get("at", ""), p.get("label", ""), p.get("span"),
+                                      p.get("kind", ""))
             self._say(cancel_reply(n, p))
+        elif k == "reminder_move":
+            from reminders import move_reply
+            self._say(move_reply(self.reminders.move(p, p["due"]), p))
+        elif k == "reminder_again":
+            from reminders import again_reply
+            self._say(again_reply(self.reminders.again()))
         elif k in ("memo_add", "memo_read"):
             from config import data_dir
             f = data_dir() / "memo.txt"

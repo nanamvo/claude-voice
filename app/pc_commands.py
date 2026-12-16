@@ -197,7 +197,7 @@ def parse_pc(t: str, raw: str):
     m = re.search(r"^(.+?)\s*(?:창)?\s*(?:으로|로)\s*(?:좀\s*)?(?:바꿔|넘어가|넘어 가|전환|이동|돌아가|돌아 가|가\s*줘|가자|가)" + _TAIL, t)
     if m:
         name = _clean_name(m.group(1))
-        if name and name not in _NOT_APP and not re.search(r"(소리|볼륨|목소리|노치|팝업|원래|한국어|영어|다크|라이트|곡|노래|영상|화면|버전|모드|설정|페이지|탭|채널|처음|위|아래|앞|뒤|다음|이전)", name):
+        if name and name not in _NOT_APP and not re.search(r"(소리|볼륨|목소리|노치|팝업|원래|한국어|영어|다크|라이트|곡|노래|영상|화면|버전|모드|설정|페이지|탭|채널|처음|위|아래|앞|뒤|다음|이전|알람|알림|타이머)", name):
             return "switch_window", {"name": name}
 
     # 닫기/끄기 ('유튜브 좀 꺼줘', '크롬 닫아', '롤 종료해')

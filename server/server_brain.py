@@ -32,7 +32,7 @@ log = logging.getLogger("brain")
 
 # 서버에서 바로 하는 일 (PC 가 없어도 됨)
 SERVER_KINDS = {"search", "memo_add", "memo_read", "recipe_forget", "time", "date", "calc", "reminder", "reminder_ask",
-                "reminder_list", "reminder_cancel", "reminder_extend", "chat", "web_answer", "help", "thanks", "hush", "empty",
+                "reminder_list", "reminder_cancel", "reminder_extend", "reminder_move", "reminder_again", "chat", "web_answer", "help", "thanks", "hush", "empty",
                 "wake_only", "version", "repeat", "recall", "schedule", "talk_style"}
 
 USER = os.environ.get("CLAUDE_VOICE_USER", "지훈")
@@ -449,9 +449,18 @@ class Brain:
 
     def _reminder_cancel(self, p, text, r):
         from reminders import cancel_reply
-        n = self.reminders.cancel(p.get("all", False), p.get("at", ""), p.get("label", ""), p.get("span")) \
-            if self.reminders else 0
+        n = self.reminders.cancel(p.get("all", False), p.get("at", ""), p.get("label", ""), p.get("span"),
+                                  p.get("kind", "")) if self.reminders else 0
         r.say.append(cancel_reply(n, p))
+
+    def _reminder_move(self, p, text, r):
+        from reminders import move_reply
+        due = p["due"] if isinstance(p["due"], datetime) else datetime.fromisoformat(p["due"])
+        r.say.append(move_reply(self.reminders.move(p, due) if self.reminders else None, p))
+
+    def _reminder_again(self, p, text, r):
+        from reminders import again_reply
+        r.say.append(again_reply(self.reminders.again() if self.reminders else None))
 
     def _help(self, p, text, r):
         r.say.append("대화, 메모와 기억, 알림과 타이머, 시간과 계산은 어디서든 돼요. "

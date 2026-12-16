@@ -165,3 +165,8 @@
 소리 다시 켜|volume
 음소거 풀어 줘|volume
 소리 꺼|volume
+알람 일곱 시로 바꿔 줘|reminder_move
+타이머 다시 시작|reminder_again
+타이머 멈춰|reminder_cancel
+내일 알람 뭐야|reminder_list
+게임 다시 시작|chat

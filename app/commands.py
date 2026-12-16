@@ -569,7 +569,8 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("power", {"cmd": "shutdown", "confirm": True, "delay": delay})
     if delay and re.search(r"(컴퓨터|컴|피씨|pc)\s*(좀\s*)?(재워|절전)", t):
         return Intent("power", {"cmd": "sleep", "confirm": True, "delay": delay})
-    if _has(t, "재부팅", "재시작", "다시 시작", "리부트"):
+    if _has(t, "재부팅", "리부트") or (_has(t, "재시작", "다시 시작") and not re.search(
+            r"(타이머|알람|알림|노래|음악|영상|게임|다운로드|유튜브|앱|프로그램|크롬|카톡|처음부터)", t)):
         return Intent("power", {"cmd": "restart", "confirm": True})
     if _has(t, "절전", "잠자기", "슬립 모드", "슬립모드") or re.search(r"(컴퓨터|컴|피씨|pc)\s*(좀\s*)?재워", t):
         return Intent("power", {"cmd": "sleep", "confirm": True})
@@ -641,10 +642,26 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("reminder_extend", {"minutes": int(m.group(1))})
     if re.fullmatch(r"(조금|좀|쪼금)\s*(만)?\s*더\s*(자고|잘게|잘래|잘게요|잘래요|잘\s*거야)\s*(싶어)?", t):
         return Intent("reminder_extend", {"minutes": 5})
-    if _has(t, "알림", "알람", "타이머", "리마인드") and _has(t, "목록", "뭐 있", "뭐있", "몇 개", "확인", "남았"):
+    if re.fullmatch(r"(?:방금\s*|그\s*)?타이머\s*(?:를\s*)?(?:다시\s*(?:시작|맞춰|돌려|켜)|처음부터)\s*(?:해\s*줘|해|줘|줄래|주세요)?", t):
+        return Intent("reminder_again")
+    # '알람 일곱 시로 바꿔 줘', '여섯 시 알람 일곱 시 반으로 옮겨 줘', '내일 아침 알람 여덟 시로'
+    m = re.fullmatch(r"(.*?)(알람|알림)\s*(?:을|를)?\s*(.+?)\s*(?:으로|로)\s*(?:좀\s*)?(바꿔|옮겨|미뤄|당겨|변경해|수정해)?\s*(?:줘|줄래|주세요|봐)?", t)
+    if m and (m.group(4) or (re.search(r"시", m.group(3)) and not re.search(r"(맞춰|설정|해\s*줘|켜)", t))):
+        nw = parse_reminder(m.group(3) + " 알람")
+        if nw and nw.kind != "timer":
+            mv = {**cancel_target((m.group(1) or "") + " 알람"), "due": nw.due}
+            mv.pop("all", None)
+            # '일곱 시로'처럼 오전/오후·날이 없으면, 원래 알림과 같은 날 가까운 쪽(아침 알람이면 아침)으로 맞춤
+            mv["free"] = not re.search(r"(오전|오후|아침|저녁|밤|새벽|낮|점심|내일|모레|오늘|요일|매일)", m.group(3))
+            return Intent("reminder_move", mv)
+    if _has(t, "알림", "알람", "타이머", "리마인드") and _has(t, "목록", "뭐 있", "뭐있", "몇 개", "확인", "남았", "뭐야", "언제야", "몇 시야"):
         return Intent("reminder_list", {"left": bool(re.search(r"(얼마나|몇\s*분)\s*남", t)) or (_has(t, "타이머") and _has(t, "남았"))})
-    if _has(t, "알림", "알람", "타이머") and _has(t, "취소", "지워", "삭제", "꺼", "없애"):
-        return Intent("reminder_cancel", cancel_target(t))
+    if _has(t, "알림", "알람", "타이머") and (_has(t, "취소", "지워", "삭제", "꺼", "없애") or
+                                       (_has(t, "타이머") and re.search(r"(멈춰|정지|그만|스톱|스탑)", t))):
+        ct = cancel_target(re.sub(r"(멈춰|정지|그만|스톱|스탑)", "꺼", t))
+        if _has(t, "타이머") and not ct.get("all") and set(ct) == {"all"}:
+            ct["kind"] = "timer"
+        return Intent("reminder_cancel", ct)
 
     # 4) 알림/타이머 맞추기 ('알려줘'만 있으면 질문일 수 있어서 시간이 있거나 '이따가' 같은 말이 있을 때만)
     # '3분만 재 줘', '30초 세 줘' = 타이머
@@ -873,7 +890,7 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
 # 키워드만 일부 맞는 긴 문장, 앞 대화를 가리키는 말, '말고·말이야' 같은 말이 있으면 AI 가 앞 대화와
 # 열린 창 목록을 보고 판단함.
 SURE_KINDS = {"empty", "wake_only", "calc", "time", "help", "memo_read", "memo_add", "undo", "again", "more",
-              "thanks", "hush", "repeat", "reminder", "reminder_cancel", "reminder_extend", "power", "recycle_empty", "talk_style",
+              "thanks", "hush", "repeat", "reminder", "reminder_cancel", "reminder_extend", "reminder_again", "reminder_move", "power", "recycle_empty", "talk_style",
               "clipboard_read", "now_playing", "image_close"}
 # 앞에 한 말을 가리키는 게 원래 일인 명령: "아까/그거" 는 괜찮지만 길거나 따지는 말이면 AI 에게
 REF_OK = {"recall", "open_recent_download", "screen_ask", "clipboard_ask"}

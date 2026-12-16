@@ -248,3 +248,52 @@ def test_mute_keys_set_state_without_knowing_it(monkeypatch):
     pressed.clear()
     actions.volume("mute_off")
     assert pressed == ["volume_up", "volume_down"]
+
+
+def test_move_alarm_keeps_morning_and_picks_one():
+    r = _fresh()
+    now = datetime(2026, 12, 16, 22, 0, 0)
+    r.add(datetime(2026, 12, 17, 6, 0), "기상", "reminder")
+    p = parse("알람 일곱 시로 바꿔 줘").params
+    it = r.move(p, p["due"], now=now)
+    assert it and datetime.fromisoformat(it["due"]) == datetime(2026, 12, 17, 7, 0)
+    assert rem.move_reply(it, p, now=now).startswith("기상 알림을 내일")
+    # 두 개 중 어느 건지 모르면 손대지 않음
+    r.add(datetime(2026, 12, 17, 9, 0), "회의", "reminder")
+    p2 = parse("내일 아침 알람 여덟 시로").params
+    assert r.move(p2, p2["due"], now=now) is None
+    p3 = parse("여섯 시 알람 일곱 시 반으로 옮겨 줘").params
+    assert r.move(p3, p3["due"], now=now) is None   # 이미 7시로 옮겨서 6시 알람 없음
+    p4 = parse("아홉 시 알람 열 시로 바꿔 줘").params
+    it4 = r.move(p4, p4["due"], now=now)
+    assert datetime.fromisoformat(it4["due"]) == datetime(2026, 12, 17, 10, 0)
+
+
+def test_timer_again_and_stop():
+    r = _fresh()
+    import time as _t
+    now = datetime.now()
+    r.add(now + timedelta(minutes=3), "라면", "timer")
+    r.add(now + timedelta(hours=1), "회의", "reminder")
+    it = r.again(now=now + timedelta(minutes=1))
+    assert it["label"] == "라면" and len([i for i in r.items if i["kind"] == "timer"]) == 1
+    left = datetime.fromisoformat(it["due"]) - (now + timedelta(minutes=1))
+    assert abs(left.total_seconds() - 180) < 3
+    assert rem.again_reply(it, now=now + timedelta(minutes=1)).endswith("타이머 다시 시작했어요.")
+    # '타이머 멈춰'는 회의 알림이 아니라 타이머를 지움
+    p = parse("타이머 멈춰").params
+    assert r.cancel(p.get("all", False), kind=p.get("kind", "")) == 1
+    assert [i["label"] for i in r.items] == ["회의"]
+    assert r.cancel(kind="timer") == 0
+    assert r.again() is None
+
+
+def test_restart_words_dont_reboot_pc():
+    assert parse("타이머 다시 시작").kind == "reminder_again"
+    assert parse("게임 다시 시작").kind != "power"
+    assert parse("노래 처음부터 다시 시작").kind != "power"
+    assert parse("컴퓨터 재시작해 줘").kind == "power"
+    assert parse("알람 일곱 시로 바꿔 줘").kind == "reminder_move"
+    assert parse("카톡으로 바꿔 줘").kind == "switch_window"
+    assert parse("일곱 시로 알람 맞춰 줘").params["label"] == "알림"
+    assert parse("내일 알람 뭐야").kind == "reminder_list"

@@ -78,3 +78,5 @@
 민수한테 늦는다고 전해 줘|pc
 5분 더|reminder_extend
 타이머 얼마나 남았어|reminder_list
+알람 일곱 시로 바꿔 줘|reminder_move
+타이머 다시 시작|reminder_again
