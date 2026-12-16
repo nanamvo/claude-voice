@@ -164,6 +164,15 @@ def main() -> None:
     bot = Assistant(ui=overlay, settings=settings)
     overlay.on_tap = lambda: bot.on_gesture("stop")  # 노치 한 번 누르기 = 말 멈추기
     bot.start()
+    # 클로드 서버에 '손님'으로 붙기 (설정에 서버 주소가 있을 때만. 휴대폰·웹에서 PC 조작을 부탁할 수 있게)
+    link = None
+    if str(settings.get("server_url", "")).strip():
+        try:
+            import server_link
+            link = server_link.Link(bot, settings["server_url"])
+            link.start()
+        except Exception:  # noqa: BLE001
+            log.exception("서버 연결 준비 실패 (비서는 그대로 씀)")
 
     exit_code = [0]
     under_launcher = os.environ.get("CLAUDE_VOICE_LAUNCHER") == "1"

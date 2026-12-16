@@ -1,0 +1,309 @@
+"""클로드 서버: 휴대폰·웹·집 PC 가 모두 여기에 붙습니다.
+
+    python hub.py            (기본 0.0.0.0:8787)
+
+- 접속은 지훈님 전용 토큰으로만 (CLAUDE_VOICE_TOKEN 환경 변수, 없으면 처음 켤 때 data 폴더의 token 파일에 만듦).
+- 대화·메모·알림은 서버에 저장되어 집 PC 가 꺼져 있어도 됩니다. PC 조작은 PC 손님이 붙어 있을 때만.
+- 바깥에 열 때는 반드시 https(wss) 뒤에 둡니다 (Caddy 같은 앞단이 인증서를 붙임)."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hmac
+import json
+import logging
+import os
+import secrets
+import sys
+import time
+import uuid
+from pathlib import Path
+
+from aiohttp import WSMsgType, web
+
+HERE = Path(__file__).resolve().parent
+os.environ.setdefault("CLAUDE_VOICE_DATA", str(HERE / "data"))
+os.environ.setdefault("TZ", "Asia/Seoul")
+try:
+    time.tzset()
+except AttributeError:
+    pass
+sys.path.insert(0, str(HERE))
+
+import server_brain as brain_mod  # noqa: E402
+import services  # noqa: E402
+
+log = logging.getLogger("hub")
+PC_WAIT = 25.0
+
+
+def load_token() -> str:
+    t = os.environ.get("CLAUDE_VOICE_TOKEN", "").strip()
+    if t:
+        return t
+    from config import data_dir
+    f = data_dir() / "token"
+    if f.exists():
+        return f.read_text(encoding="utf-8").strip()
+    t = secrets.token_urlsafe(24)
+    f.write_text(t, encoding="utf-8")
+    try:
+        os.chmod(f, 0o600)
+    except OSError:
+        pass
+    log.warning("새 접속 토큰을 만들어 %s 에 저장했어요 (값은 기록하지 않음).", f)
+    return t
+
+
+class Hub:
+    def __init__(self, token: str, ai=None, stt=None, tts=None):
+        self.token = token
+        self.clients: dict[web.WebSocketResponse, dict] = {}
+        self.pc: web.WebSocketResponse | None = None
+        self.waiting: dict[str, asyncio.Future] = {}
+        self.lock = asyncio.Lock()
+        self.stt = stt or services.transcribe
+        self.tts = tts or services.speak
+        import reminders as rem_mod
+        self.reminders = rem_mod.Reminders(self._due_from_thread)
+        self.brain = brain_mod.Brain(ai or services.ask_ai, self.reminders, lambda: self.pc is not None)
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.http = None
+
+    # ------------------------------------------------------------ 인증
+    def ok_token(self, given: str) -> bool:
+        return bool(given) and hmac.compare_digest(given.encode(), self.token.encode())
+
+    # ------------------------------------------------------------ 보내기
+    async def send(self, ws, obj: dict) -> None:
+        try:
+            await ws.send_str(json.dumps(obj, ensure_ascii=False))
+        except (ConnectionError, RuntimeError):
+            pass
+
+    async def broadcast(self, obj: dict, role: str | None = None) -> None:
+        for ws, info in list(self.clients.items()):
+            if role is None or info["role"] == role:
+                await self.send(ws, obj)
+
+    async def say_to(self, ws, text: str, voice: bool = True) -> None:
+        rid = uuid.uuid4().hex[:8]
+        await self.send(ws, {"t": "reply", "id": rid, "text": text})
+        if voice and text:
+            try:
+                mp3 = await self.tts(text)
+                await self.send(ws, {"t": "voice", "id": rid, "mp3": base64.b64encode(mp3).decode()})
+            except Exception as e:  # noqa: BLE001
+                log.warning("목소리 만들기 실패: %s", type(e).__name__)
+                # 기기 안 목소리로라도 읽게 (조용히 글만 뜨지 않게)
+                await self.send(ws, {"t": "voice_fail", "id": rid, "text": text})
+
+    async def status(self) -> None:
+        await self.broadcast({"t": "status", "pc_online": self.pc is not None,
+                              "keys": services.keys_status()})
+
+    # ------------------------------------------------------------ 알림
+    def _due_from_thread(self, item: dict) -> None:
+        if self.loop:
+            asyncio.run_coroutine_threadsafe(self._due(item), self.loop)
+
+    async def _due(self, item: dict) -> None:
+        label = item.get("label") or "알림"
+        text = "타이머가 끝났어요." if item.get("kind") == "timer" else f"알림이에요. {label}."
+        await self.broadcast({"t": "notify", "text": text})
+        for ws, info in list(self.clients.items()):
+            if info["role"] == "web":
+                await self.say_to(ws, text)
+
+    # ------------------------------------------------------------ 들은 말 처리
+    async def handle_text(self, ws, text: str) -> None:
+        await self.send(ws, {"t": "heard", "text": text})
+        async with self.lock:
+            res = await asyncio.get_running_loop().run_in_executor(None, self.brain.handle, text)
+        if res.to_pc:
+            said = await self.ask_pc(res.to_pc)
+            if said is None:
+                res.say.append("집 PC가 대답하지 않아요. 잠시 뒤 다시 말씀해 주세요.")
+            else:
+                res.say.extend(said or ["했어요."])
+        for line in res.say:
+            await self.say_to(ws, line, voice=self.clients.get(ws, {}).get("voice", True))
+        await self.send(ws, {"t": "idle", "listen_again": bool(res.pending)})
+
+    async def ask_pc(self, text: str) -> list[str] | None:
+        if not self.pc:
+            return None
+        rid = uuid.uuid4().hex[:8]
+        fut = asyncio.get_running_loop().create_future()
+        self.waiting[rid] = fut
+        await self.send(self.pc, {"t": "run", "id": rid, "text": text})
+        try:
+            return await asyncio.wait_for(fut, PC_WAIT)
+        except asyncio.TimeoutError:
+            return None
+        finally:
+            self.waiting.pop(rid, None)
+
+    # ------------------------------------------------------------ 연결
+    async def ws(self, request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(heartbeat=25, max_msg_size=8 * 1024 * 1024)
+        await ws.prepare(request)
+        try:
+            first = await ws.receive(timeout=10)
+        except asyncio.TimeoutError:
+            await ws.close()
+            return ws
+        try:
+            hello = json.loads(first.data) if first.type == WSMsgType.TEXT else {}
+        except json.JSONDecodeError:
+            hello = {}
+        if hello.get("t") != "hello" or not self.ok_token(str(hello.get("token", ""))):
+            await asyncio.sleep(1.0)   # 토큰 맞추기 막기
+            await self.send(ws, {"t": "denied"})
+            await ws.close()
+            return ws
+        role = "pc" if hello.get("role") == "pc" else "web"
+        self.clients[ws] = {"role": role, "name": str(hello.get("name", ""))[:40], "voice": True, "mime": ""}
+        if role == "pc":
+            if self.pc is not None:
+                await self.pc.close()
+            self.pc = ws
+        log.info("%s 연결 (%s)", role, self.clients[ws]["name"])
+        await self.send(ws, {"t": "welcome", "pc_online": self.pc is not None, "keys": services.keys_status()})
+        await self.status()
+        try:
+            async for msg in ws:
+                if msg.type == WSMsgType.TEXT:
+                    await self.on_text(ws, msg.data)
+                elif msg.type == WSMsgType.BINARY:
+                    await self.on_audio(ws, msg.data)
+        finally:
+            self.clients.pop(ws, None)
+            if self.pc is ws:
+                self.pc = None
+                await self.status()
+            log.info("%s 연결 끊김", role)
+        return ws
+
+    async def on_text(self, ws, data: str) -> None:
+        try:
+            m = json.loads(data)
+        except json.JSONDecodeError:
+            return
+        t = m.get("t")
+        info = self.clients.get(ws, {})
+        if t == "say" and info.get("role") == "web":
+            text = str(m.get("text", "")).strip()[:500]
+            if text:
+                await self.handle_text(ws, text)
+        elif t == "audio":
+            info["mime"] = str(m.get("mime", "audio/webm"))[:60]
+        elif t == "voice":
+            info["voice"] = bool(m.get("on", True))
+        elif t == "done" and info.get("role") == "pc":
+            fut = self.waiting.get(str(m.get("id")))
+            if fut and not fut.done():
+                fut.set_result([str(s) for s in (m.get("said") or [])][:6])
+        elif t == "ping":
+            await self.send(ws, {"t": "pong"})
+
+    async def on_audio(self, ws, data: bytes) -> None:
+        info = self.clients.get(ws, {})
+        if info.get("role") != "web" or len(data) < 800:
+            return
+        try:
+            text = await self.stt(data, info.get("mime") or "audio/webm", self.http)
+        except Exception as e:  # noqa: BLE001
+            log.warning("받아쓰기 실패: %s", e)
+            await self.say_to(ws, "받아쓰기가 안 됐어요. 설정에서 받아쓰기 키를 확인해 주세요."
+                              if "키" in str(e) else "잘 못 들었어요. 다시 말씀해 주세요.")
+            await self.send(ws, {"t": "idle"})
+            return
+        if not text:
+            await self.send(ws, {"t": "heard", "text": ""})
+            await self.send(ws, {"t": "idle"})
+            return
+        await self.handle_text(ws, text)
+
+    # ------------------------------------------------------------ 키 설정 (토큰 필요)
+    def _authed(self, request: web.Request) -> bool:
+        h = request.headers.get("Authorization", "")
+        return h.startswith("Bearer ") and self.ok_token(h[7:].strip())
+
+    async def keys_get(self, request):
+        if not self._authed(request):
+            await asyncio.sleep(1.0)
+            raise web.HTTPUnauthorized()
+        return web.json_response(services.keys_status())
+
+    async def keys_post(self, request):
+        if not self._authed(request):
+            await asyncio.sleep(1.0)
+            raise web.HTTPUnauthorized()
+        body = await request.json()
+        try:
+            services.save_key(str(body.get("name", "")), str(body.get("value", "")))
+        except ValueError:
+            raise web.HTTPBadRequest() from None
+        await self.status()
+        return web.json_response(services.keys_status())
+
+
+def make_app(hub: Hub) -> web.Application:
+    app = web.Application(client_max_size=8 * 1024 * 1024)
+
+    async def on_start(app_):
+        import aiohttp
+        hub.loop = asyncio.get_running_loop()
+        hub.http = aiohttp.ClientSession()
+        hub.reminders.start()
+
+    async def on_stop(app_):
+        hub.reminders.stop()
+        if hub.http:
+            await hub.http.close()
+
+    async def index(request):
+        return web.FileResponse(HERE / "static" / "index.html",
+                                headers={"Cache-Control": "no-cache"})
+
+    async def sw(request):
+        return web.FileResponse(HERE / "static" / "sw.js",
+                                headers={"Cache-Control": "no-cache", "Content-Type": "text/javascript"})
+
+    async def manifest(request):
+        return web.FileResponse(HERE / "static" / "manifest.webmanifest",
+                                headers={"Content-Type": "application/manifest+json"})
+
+    async def health(request):
+        return web.json_response({"ok": True, "pc_online": hub.pc is not None})
+
+    app.on_startup.append(on_start)
+    app.on_cleanup.append(on_stop)
+    app.router.add_get("/", index)
+    app.router.add_get("/ws", hub.ws)
+    app.router.add_get("/healthz", health)
+    app.router.add_get("/sw.js", sw)
+    app.router.add_get("/manifest.webmanifest", manifest)
+    app.router.add_get("/api/keys", hub.keys_get)
+    app.router.add_post("/api/keys", hub.keys_post)
+    app.router.add_static("/static/", HERE / "static", show_index=False)
+
+    @web.middleware
+    async def headers(request, handler):
+        resp = await handler(request)
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        return resp
+    app.middlewares.append(headers)
+    return app
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    hub = Hub(load_token())
+    web.run_app(make_app(hub), host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("PORT", "8787")))
+
+
+if __name__ == "__main__":
+    main()

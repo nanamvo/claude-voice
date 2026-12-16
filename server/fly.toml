@@ -1,0 +1,24 @@
+# Fly.io 로 올릴 때 (지훈님이 가입·결정한 뒤에만). 저장소 맨 위에서: fly deploy -c server/fly.toml
+app = "claude-voice-jihun"          # 처음 만들 때 정한 이름으로 바꿈
+primary_region = "nrt"              # 도쿄 (서울은 목록에 없음)
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  TZ = "Asia/Seoul"
+  CLAUDE_VOICE_DATA = "/data"
+
+[[mounts]]
+  source = "claude_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  auto_stop_machines = "off"        # 알림이 제때 울리게 늘 켜 둠
+  min_machines_running = 1
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

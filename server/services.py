@@ -1,0 +1,149 @@
+"""서버의 귀·입·생각: Deepgram 받아쓰기, edge-tts 목소리(프라이데이), 대답 AI.
+
+키는 서버의 .env 파일(지훈님이 설정 화면에 직접 붙여 넣음)이나 환경 변수에서만 읽고, 로그에 적지 않습니다."""
+from __future__ import annotations
+
+import io
+import json
+import logging
+import os
+import sys
+import urllib.parse
+from pathlib import Path
+
+import aiohttp
+
+APP = Path(__file__).resolve().parent.parent / "app"
+if str(APP) not in sys.path:
+    sys.path.insert(0, str(APP))
+
+log = logging.getLogger("services")
+
+KEY_NAMES = ("GEMINI_API_KEY", "DEEPGRAM_API_KEY", "ANTHROPIC_API_KEY")
+VOICE = ("ko-KR-SunHiNeural", "+12%", "+4Hz")   # 프라이데이 (설정 창과 같은 값)
+KEYTERMS = ["클로드", "유튜브", "일시정지", "카톡", "메모", "알림", "타이머"]
+
+
+def env_file() -> Path:
+    from config import data_dir
+    return data_dir() / ".env"
+
+
+def key(name: str) -> str:
+    v = os.environ.get(name, "").strip()
+    if v:
+        return v
+    f = env_file()
+    if f.exists():
+        for ln in f.read_text(encoding="utf-8").splitlines():
+            k, _, val = ln.partition("=")
+            if k.strip() == name:
+                return val.strip().strip('"')
+    return ""
+
+
+def save_key(name: str, value: str) -> None:
+    """설정 화면에서 붙여 넣은 키 저장 (서버 안 파일, 본인만 읽기)."""
+    if name not in KEY_NAMES:
+        raise ValueError("모르는 키 이름")
+    value = value.strip().replace("\n", "")
+    f = env_file()
+    lines = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
+    lines = [ln for ln in lines if ln.partition("=")[0].strip() != name]
+    if value:
+        lines.append(f"{name}={value}")
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    try:
+        os.chmod(f, 0o600)
+    except OSError:
+        pass
+
+
+def keys_status() -> dict:
+    return {n: bool(key(n)) for n in KEY_NAMES}
+
+
+# ------------------------------------------------------------------ 귀
+async def transcribe(audio: bytes, mime: str, session: aiohttp.ClientSession) -> str:
+    k = key("DEEPGRAM_API_KEY")
+    if not k:
+        raise RuntimeError("받아쓰기 키가 없어요")
+    q = [("model", "nova-3"), ("language", "ko"), ("smart_format", "true"), ("punctuate", "true")]
+    q += [("keyterm", t) for t in KEYTERMS]
+    url = "https://api.deepgram.com/v1/listen?" + urllib.parse.urlencode(q)
+    async with session.post(url, data=audio, headers={"Authorization": f"Token {k}",
+                                                      "Content-Type": mime or "audio/webm"},
+                            timeout=aiohttp.ClientTimeout(total=20)) as resp:
+        if resp.status != 200:
+            raise RuntimeError(f"받아쓰기 오류 {resp.status}")
+        obj = await resp.json()
+    try:
+        return obj["results"]["channels"][0]["alternatives"][0]["transcript"].strip()
+    except (KeyError, IndexError, TypeError):
+        return ""
+
+
+# ------------------------------------------------------------------ 입
+async def speak(text: str) -> bytes:
+    """프라이데이 목소리 mp3. (Microsoft 목소리 서버로 대답 글이 갑니다 — PC 판과 같음)"""
+    import edge_tts
+    buf = io.BytesIO()
+    com = edge_tts.Communicate(text[:600], VOICE[0], rate=VOICE[1], pitch=VOICE[2])
+    async for chunk in com.stream():
+        if chunk["type"] == "audio":
+            buf.write(chunk["data"])
+    return buf.getvalue()
+
+
+# ------------------------------------------------------------------ 생각
+def ask_ai(system: str, messages: list[dict]) -> str:
+    """대답 AI. Claude 키가 있으면 Claude 먼저, 안 되면 Gemini(무료 키). 둘 다 없으면 빈 문자열."""
+    last = None
+    if key("ANTHROPIC_API_KEY"):
+        try:
+            return _ask_claude(system, messages)
+        except Exception as e:  # noqa: BLE001
+            last = e
+            log.warning("Claude 대답 실패, Gemini 로: %s", type(e).__name__)
+    if key("GEMINI_API_KEY"):
+        return _ask_gemini(system, messages)
+    if last:
+        raise last
+    return ""
+
+
+def _ask_claude(system: str, messages: list[dict]) -> str:
+    import anthropic
+    client = anthropic.Anthropic(api_key=key("ANTHROPIC_API_KEY"), timeout=25.0)
+    msgs = _alternate(messages)
+    resp = client.messages.create(model=os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"),
+                                  max_tokens=600, system=system, messages=msgs,
+                                  output_config={"effort": "low"})
+    if resp.stop_reason == "refusal":
+        return "그건 제가 도와드리기 어려워요."
+    return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
+
+
+def _alternate(messages: list[dict]) -> list[dict]:
+    """Claude 는 user/assistant 가 번갈아 와야 해서 같은 쪽 말은 합칩니다."""
+    out: list[dict] = []
+    for m in messages:
+        role = "assistant" if m.get("role") == "assistant" else "user"
+        text = str(m.get("content", ""))
+        if out and out[-1]["role"] == role:
+            out[-1]["content"] += "\n" + text
+        else:
+            out.append({"role": role, "content": text})
+    while out and out[0]["role"] != "user":
+        out.pop(0)
+    return out or [{"role": "user", "content": "안녕"}]
+
+
+def _ask_gemini(system: str, messages: list[dict]) -> str:
+    import fallback_ai
+    p = fallback_ai.PROVIDERS["gemini"]
+    body = {"model": p.model, "max_tokens": 500,
+            "messages": [{"role": "system", "content": system}] + messages}
+    with fallback_ai._post(p, body, 20.0, key("GEMINI_API_KEY")) as resp:
+        obj = json.loads(resp.read().decode("utf-8", "ignore"))
+    return (obj.get("choices") or [{}])[0].get("message", {}).get("content") or ""

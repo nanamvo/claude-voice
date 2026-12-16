@@ -1,0 +1,123 @@
+"""집 PC 를 클로드 서버에 '손님'으로 붙입니다.
+
+서버(휴대폰·웹)가 PC 조작을 부탁하면 여기서 받아 평소처럼 처리하고, 할 말은 PC 스피커 대신 서버로 돌려보냅니다.
+설정의 server_url(https://...)이 있을 때만 켜지고, 접속 열쇠는 이 PC 의 .env 에 CLAUDE_SERVER_TOKEN 으로 둡니다
+(지훈님이 설정 창에 직접 붙여 넣음. 값은 로그에 적지 않음).
+연결 문제는 비서의 평소 동작에 영향을 주지 않습니다(끊기면 조금씩 기다렸다 다시 붙음)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import socket
+import threading
+
+log = logging.getLogger("server_link")
+RUN_LIMIT = 22.0
+
+
+def ws_url(server_url: str) -> str:
+    u = (server_url or "").strip().rstrip("/")
+    if u.startswith("https://"):
+        return "wss://" + u[8:] + "/ws"
+    if u.startswith("http://"):
+        return "ws://" + u[7:] + "/ws"
+    if u.startswith(("ws://", "wss://")):
+        return u if u.endswith("/ws") else u + "/ws"
+    return ""
+
+
+def token() -> str:
+    try:
+        import fallback_ai
+        return fallback_ai.api_key("CLAUDE_SERVER_TOKEN")
+    except Exception:  # noqa: BLE001
+        return os.environ.get("CLAUDE_SERVER_TOKEN", "").strip()
+
+
+def run_remote(bot, text: str, lock: threading.Lock) -> list[str]:
+    """비서에게 글로 시키고, 말하려던 내용을 모아 돌려줌."""
+    said: list[str] = []
+    with lock:
+        bot._remote = said
+        try:
+            bot.handle_text(text, False)
+        except Exception:  # noqa: BLE001
+            log.exception("원격 부탁 처리 실패")
+            said.append("PC에서 처리하다가 문제가 생겼어요.")
+        finally:
+            bot._remote = None
+    return said[:6]
+
+
+class Link:
+    def __init__(self, bot, server_url: str):
+        self.bot = bot
+        self.url = ws_url(server_url)
+        self.lock = threading.Lock()
+        self._stop = threading.Event()
+        self.online = False
+        self._thread: threading.Thread | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._ws = None
+
+    def start(self) -> bool:
+        if not self.url or not token():
+            log.info("서버 연결 안 함 (주소나 열쇠 없음)")
+            return False
+        self._thread = threading.Thread(target=lambda: asyncio.run(self._main()), daemon=True, name="server-link")
+        self._thread.start()
+        return True
+
+    def stop(self) -> None:
+        self._stop.set()
+        loop, ws = self._loop, self._ws
+        if loop and ws is not None and not loop.is_closed():
+            try:
+                asyncio.run_coroutine_threadsafe(ws.close(), loop)
+            except RuntimeError:
+                pass
+
+    async def _main(self) -> None:
+        import aiohttp
+        self._loop = asyncio.get_running_loop()
+        wait = 2.0
+        async with aiohttp.ClientSession() as http:
+            while not self._stop.is_set():
+                try:
+                    async with http.ws_connect(self.url, heartbeat=25, timeout=aiohttp.ClientWSTimeout(ws_close=10)) as ws:
+                        self._ws = ws
+                        await ws.send_str(json.dumps({"t": "hello", "token": token(), "role": "pc",
+                                                      "name": socket.gethostname()[:40]}))
+                        async for msg in ws:
+                            if msg.type != aiohttp.WSMsgType.TEXT:
+                                continue
+                            m = json.loads(msg.data)
+                            if m.get("t") == "denied":
+                                log.warning("서버가 열쇠를 받지 않았어요. 설정에서 열쇠를 확인해 주세요.")
+                                self._stop.wait(300)
+                                break
+                            if m.get("t") == "welcome":
+                                self.online, wait = True, 2.0
+                                log.info("서버에 붙었어요")
+                            elif m.get("t") == "run":
+                                asyncio.create_task(self._run(ws, m))
+                            if self._stop.is_set():
+                                break
+                except Exception as e:  # noqa: BLE001
+                    log.info("서버 연결 끊김: %s", type(e).__name__)
+                self._ws = None
+                self.online = False
+                if self._stop.wait(wait):
+                    break
+                wait = min(wait * 2, 60.0)
+
+    async def _run(self, ws, m: dict) -> None:
+        text = str(m.get("text", ""))[:500]
+        loop = asyncio.get_running_loop()
+        try:
+            said = await asyncio.wait_for(loop.run_in_executor(None, run_remote, self.bot, text, self.lock), RUN_LIMIT)
+        except asyncio.TimeoutError:
+            said = ["PC에서 아직 하고 있어요."]
+        await ws.send_str(json.dumps({"t": "done", "id": m.get("id"), "said": said}, ensure_ascii=False))

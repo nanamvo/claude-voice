@@ -1,0 +1,226 @@
+"""서버 '두뇌': 받아쓴 말 -> 할 일 고르기 -> 서버에서 할 일은 여기서, PC 조작은 PC 손님에게.
+
+집 PC 가 꺼져 있어도 대화·메모·알림·시간·계산은 여기서 됩니다.
+기존 PC 프로그램의 말 알아듣기(app/correct.py, app/commands.py)를 그대로 씁니다."""
+from __future__ import annotations
+
+import logging
+import os
+import sys
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+APP = Path(__file__).resolve().parent.parent / "app"
+if str(APP) not in sys.path:
+    sys.path.insert(0, str(APP))
+
+import commands  # noqa: E402
+import convo_memory  # noqa: E402
+from correct import local_fix  # noqa: E402
+from korean_time import parse_reminder, say_duration, say_time  # noqa: E402
+from text_utils import is_no, is_yes  # noqa: E402
+
+# 서버가 두뇌라서 대화를 더 오래 간직 (집 PC 판은 30마디·하루)
+convo_memory.KEEP = 600
+convo_memory._DROP_SEC = 14 * 86400
+
+log = logging.getLogger("brain")
+
+# 서버에서 바로 하는 일 (PC 가 없어도 됨)
+SERVER_KINDS = {"memo_add", "memo_read", "recipe_forget", "time", "date", "calc", "reminder", "reminder_ask",
+                "reminder_list", "reminder_cancel", "chat", "web_answer", "help", "thanks", "hush", "empty",
+                "wake_only", "version", "repeat", "recall"}
+
+USER = os.environ.get("CLAUDE_VOICE_USER", "지훈")
+
+SYSTEM = f"""너는 '클로드'라는 이름의 음성 비서야. {USER}님이 휴대폰·웹·집 PC 어디서든 너를 불러. 네 대답은 소리로 읽혀.
+- 항상 정중한 존댓말 한국어로, 핵심만 1~3문장. 목록·마크다운·이모지 없이 말하듯이.
+- 첫 문장에 결론. 얼버무리거나 군말하지 않는다. 할 말을 다 했으면 멈춘다.
+- 앞 대화를 기억하고 "그거", "아까 말한 거"는 앞 대화에서 찾는다. 짧은 반응("아 진짜?", "그렇구나")엔 한두 마디로 받아 준다.
+- 되물을 땐 하나만. 보내기·결제·삭제처럼 되돌리기 어려운 일은 하기 전에 한 번 확인한다.
+- 줄임말·신조어·게임 용어를 알아듣되 따라 쓰지 않는다.
+- 말은 음성 받아쓰기라 소리가 비슷한 다른 글자로 적혔을 수 있다. 소리가 비슷한 말로 이해한다.
+- 모르는 것은 모른다고 말한다. 지어내지 않는다."""
+
+
+@dataclass
+class Result:
+    say: list[str] = field(default_factory=list)
+    to_pc: str = ""          # PC 손님에게 넘길 말 (원래 말 그대로)
+    pending: dict | None = None
+
+
+class Brain:
+    def __init__(self, ask_ai, reminders=None, pc_online=lambda: False):
+        """ask_ai(system, messages) -> str. reminders: app/reminders.Reminders."""
+        self.ask_ai = ask_ai
+        self.reminders = reminders
+        self.pc_online = pc_online
+        self.last_reply = ""
+        self.pending: dict | None = None
+
+    # -------------------------------------------------------------- 진입점
+    def handle(self, heard: str) -> Result:
+        text = local_fix(heard or "").strip()
+        r = Result()
+        if not text:
+            return r
+        if self.pending:
+            pd, self.pending = self.pending, None
+            if self._pending(pd, text, r):
+                self._remember(text, r)
+                return r
+        it = commands.parse(text)
+        kind, p = it.kind, it.params
+        log.info("들은 말 %r -> %s", text, kind)
+        if kind not in SERVER_KINDS:
+            if self.pc_online():
+                r.to_pc = heard
+            else:
+                r.say.append("그건 집 PC에서 하는 일인데, 지금 PC가 꺼져 있어요. 대화나 메모, 알림은 여기서 바로 돼요.")
+            return r
+        getattr(self, "_" + kind, self._chat)(p, text, r)
+        if r.pending:
+            self.pending = r.pending
+        self._remember(text, r)
+        return r
+
+    def _remember(self, text: str, r: Result) -> None:
+        if r.say:
+            self.last_reply = " ".join(r.say)
+            convo_memory.add("user", text)
+            convo_memory.add("assistant", self.last_reply)
+
+    def _pending(self, pd: dict, text: str, r: Result) -> bool:
+        """되물은 것에 대한 대답이면 처리하고 True."""
+        if pd["type"] == "reminder_ask":
+            pr = parse_reminder(text)
+            if pr:
+                label = pr.label if pr.label not in ("알림", "") else (parse_reminder(pd["request"] + " 1분 뒤") or pr).label
+                self._reminder({"due": pr.due, "label": label, "kind": pr.kind}, text, r)
+                return True
+            if is_no(text):
+                r.say.append("알겠어요.")
+                return True
+            return False
+        if pd["type"] == "memo_clear":
+            if is_yes(text):
+                n = len(convo_memory.memo_forget(None, everything=True))
+                r.say.append(f"메모 {n}개를 다 지웠어요." if n else "지울 메모가 없어요.")
+            else:
+                r.say.append("그대로 둘게요.")
+            return True
+        return False
+
+    # -------------------------------------------------------------- 서버에서 하는 일
+    def _memo_add(self, p, text, r):
+        from config import data_dir
+        with open(data_dir() / "memo.txt", "a", encoding="utf-8") as fh:
+            fh.write(f"{datetime.now():%m-%d %H:%M}\t{p['text']}\n")
+        r.say.append(f"기억해 둘게요. {p['text']}." if p.get("fact") else f"메모했어요. {p['text']}.")
+
+    def _memo_read(self, p, text, r):
+        items = convo_memory.memo_lines(3)
+        r.say.append("메모한 게 없어요." if not items else "최근 메모는 " + ", ".join(items) + "예요.")
+
+    def _recipe_forget(self, p, text, r):
+        if p.get("all"):
+            r.pending = {"type": "memo_clear"}
+            r.say.append("기억해 둔 메모를 전부 지울까요? 되돌릴 수 없어요.")
+            return
+        gone = convo_memory.memo_forget(p.get("name") or p.get("phrase"), bool(p.get("all")))
+        if not gone:
+            r.say.append("그런 걸 기억해 둔 게 없어요.")
+        elif len(gone) == 1:
+            r.say.append(f"'{gone[0][:30]}' 메모를 잊었어요.")
+        else:
+            r.say.append(f"메모 {len(gone)}개를 잊었어요.")
+
+    def _time(self, p, text, r):
+        now = datetime.now()
+        r.say.append(f"지금 {say_time(now, now)}이에요.")
+
+    def _date(self, p, text, r):
+        now = datetime.now()
+        r.say.append(f"오늘은 {now.month}월 {now.day}일 {'월화수목금토일'[now.weekday()]}요일이에요.")
+
+    def _calc(self, p, text, r):
+        r.say.append(p["say"])
+
+    def _reminder(self, p, text, r):
+        if not self.reminders:
+            r.say.append("알림 기능이 아직 준비되지 않았어요.")
+            return
+        due = p["due"]
+        self.reminders.add(due, p["label"], p["kind"])
+        now = datetime.now()
+        if p["kind"] == "timer":
+            r.say.append(f"{say_duration(due - now)} 타이머 맞췄어요.")
+        else:
+            r.say.append(f"{say_time(due, now)}에 알려 드릴게요. 휴대폰이나 PC 어디서든 울려요.")
+
+    def _reminder_ask(self, p, text, r):
+        r.pending = {"type": "reminder_ask", "request": p["request"]}
+        r.say.append("몇 시에, 또는 몇 분 뒤에 알려 드릴까요?")
+
+    def _reminder_list(self, p, text, r):
+        items = self.reminders.upcoming() if self.reminders else []
+        if not items:
+            r.say.append("맞춰 둔 알림이 없어요.")
+            return
+        parts = [f"{say_time(datetime.fromisoformat(i['due']))} {i['label']}" for i in items[:3]]
+        r.say.append(f"알림 {len(items)}개 있어요. " + ", ".join(parts) + ".")
+
+    def _reminder_cancel(self, p, text, r):
+        n = self.reminders.cancel(p.get("all", False)) if self.reminders else 0
+        r.say.append("지울 알림이 없어요." if n == 0 else f"알림 {n}개 지웠어요.")
+
+    def _help(self, p, text, r):
+        r.say.append("대화, 메모와 기억, 알림과 타이머, 시간과 계산은 어디서든 돼요. "
+                     "유튜브나 프로그램처럼 PC를 만지는 일은 집 PC가 켜져 있을 때 해요.")
+
+    def _thanks(self, p, text, r):
+        r.say.append("천만에요.")
+
+    def _repeat(self, p, text, r):
+        r.say.append(self.last_reply or "아직 드린 말씀이 없어요.")
+
+    def _hush(self, p, text, r):
+        pass
+
+    _empty = _wake_only = _hush
+
+    def _version(self, p, text, r):
+        r.say.append("서버로 도는 클로드예요.")
+
+    def _recall(self, p, text, r):
+        """'오늘 뭐 했어', '아까 뭐라 했지': 서버에 남은 오늘 대화를 붙여서 대답."""
+        start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        today = [(w, t) for w, t in convo_memory.recent(time.time() - start + 1, 80)]
+        lines = [f"{'지훈' if w == 'user' else '클로드'}: {t}" for w, t in today][-60:]
+        extra = ("\n\n오늘 나눈 대화 기록 (이걸 보고 짧게 정리해서 대답):\n" + "\n".join(lines)) if lines \
+            else "\n\n오늘 서버에 남은 대화 기록이 없어요. 없다고 솔직히 말하세요."
+        self._chat(p, text, r, extra=extra)
+
+    def _web_answer(self, p, text, r):
+        self._chat(p, text, r)
+
+    def _chat(self, p, text, r, extra: str = ""):
+        # 서버는 집 PC 보다 길게 기억: 최근 3시간 안의 대화 16마디까지 이어서
+        msgs = [{"role": "user" if who == "user" else "assistant", "content": t}
+                for who, t in convo_memory.recent(3 * 3600, 16)]
+        msgs.append({"role": "user", "content": text})
+        memo = convo_memory.memo_note({})
+        system = SYSTEM + (f"\n\n{USER}님이 기억해 달라고 한 것:\n{memo}" if memo else "") + \
+            f"\n\n지금은 {datetime.now():%Y-%m-%d %H:%M} (한국 시간)." + extra
+        failed = False
+        try:
+            ans = (self.ask_ai(system, msgs) or "").strip()
+        except Exception as e:  # noqa: BLE001
+            log.warning("AI 실패: %s", type(e).__name__)
+            ans, failed = "", True
+        if not ans and not failed:
+            ans = "대답 AI 키가 아직 서버에 없어요. 오른쪽 위 설정에서 키를 넣어 주시면 바로 대화할 수 있어요."
+        r.say.append(ans or "지금은 대답 AI에 연결이 안 돼요. 잠시 뒤에 다시 말씀해 주세요.")

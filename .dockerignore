@@ -1,0 +1,6 @@
+.git
+server/data/
+**/__pycache__
+tests/
+*.pem
+.env

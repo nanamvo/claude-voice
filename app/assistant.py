@@ -3003,6 +3003,11 @@ class Assistant:
         if getattr(self, "_collect", None) is not None and text:
             self._collect.append(text)
             return
+        if getattr(self, "_remote", None) is not None:
+            if text:   # 휴대폰·웹에서 시킨 일: PC 스피커로 말하지 않고 서버로 돌려보냄
+                self._remote.append(text)
+                self._note_turn("me", text)
+            return
         if not text or time.time() < self.speaker.hush_until:
             return   # 방금 말로 멈췄으면 같은 대답의 남은 말은 하지 않음
         self.ui.show(keep_ui or "speaking", reply=display or text)

@@ -4,3 +4,8 @@ __pycache__/
 .env
 *.pem
 settings.json
+
+# 서버 저장 데이터·열쇠 (절대 올리지 않음)
+server/data/
+.env
+*.pem

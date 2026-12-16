@@ -1,0 +1,261 @@
+// 클로드 웹 앱: 휴대폰·PC 브라우저에서 같은 서버에 붙습니다.
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const LABEL = { idle: "대기", listening: "듣는 중", thinking: "생각 중", speaking: "말하는 중", offline: "연결 중" };
+  const store = {
+    get token() { return localStorage.getItem("cv_token") || ""; },
+    set token(v) { v ? localStorage.setItem("cv_token", v) : localStorage.removeItem("cv_token"); },
+    flag(name, def) { const v = localStorage.getItem("cv_" + name); return v === null ? def : v === "1"; },
+    setFlag(name, v) { localStorage.setItem("cv_" + name, v ? "1" : "0"); },
+  };
+
+  let ws = null, state = "offline", retry = 0, level = 0;
+  let audioCtx = null, player = null, queue = [], playing = false;
+  let rec = null, stream = null, analyser = null, recTimer = null;
+  let followUp = false;
+
+  // ---------------------------------------------------------------- 화면
+  function setState(s) {
+    state = s;
+    $("notch").dataset.state = s;
+    $("stateLabel").textContent = LABEL[s] || s;
+    $("micBtn").classList.toggle("on", s === "listening");
+  }
+  function add(kind, text) {
+    if (!text) return;
+    const d = document.createElement("div");
+    d.className = "msg " + kind;
+    d.textContent = text;
+    $("log").appendChild(d);
+    d.scrollIntoView({ block: "end", behavior: "smooth" });
+  }
+  function pcBadge(on) {
+    const b = $("pcBadge");
+    b.className = "badge " + (on ? "on" : "off");
+    b.textContent = on ? "집 PC 연결됨" : "집 PC 꺼짐 · 대화·메모·알림은 돼요";
+  }
+  function showKeys(k) {
+    const names = { DEEPGRAM_API_KEY: "받아쓰기", ANTHROPIC_API_KEY: "Claude", GEMINI_API_KEY: "Gemini" };
+    $("keys").innerHTML = "";
+    for (const [n, ok] of Object.entries(k || {})) {
+      const s = document.createElement("span");
+      s.className = ok ? "ok" : "";
+      s.textContent = (names[n] || n) + (ok ? " 있음" : " 없음");
+      $("keys").appendChild(s);
+    }
+  }
+
+  // 빛 실: 상태에 따라 굵기와 흔들림이 바뀌는 선
+  const cv = $("line"), g = cv.getContext("2d");
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function draw(t) {
+    const w = cv.width, h = cv.height, mid = h / 2;
+    g.clearRect(0, 0, w, h);
+    const css = getComputedStyle(document.documentElement);
+    const color = state === "thinking" ? css.getPropertyValue("--amber")
+      : state === "offline" ? css.getPropertyValue("--sub") : css.getPropertyValue("--accent");
+    const amp = state === "listening" ? 4 + level * 18 : state === "speaking" ? 9 : state === "thinking" ? 5 : 1.5;
+    const strands = 3;
+    for (let k = 0; k < strands; k++) {
+      g.beginPath();
+      g.lineWidth = k === 1 ? 2.2 : 1.2;
+      g.globalAlpha = k === 1 ? 0.95 : 0.45;
+      g.strokeStyle = color.trim();
+      for (let x = 0; x <= w; x += 4) {
+        const u = x / w, env = Math.sin(Math.PI * u);
+        const ph = calm ? 0 : t / (state === "thinking" ? 260 : 420);
+        const y = mid + env * amp * Math.sin(u * 9 + ph + k * 2.1);
+        x ? g.lineTo(x, y) : g.moveTo(x, y);
+      }
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+
+  // ---------------------------------------------------------------- 연결
+  function connect() {
+    if (!store.token) { $("login").showModal(); return; }
+    const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
+    ws = new WebSocket(url);
+    ws.onopen = () => ws.send(JSON.stringify({ t: "hello", token: store.token, role: "web", name: navigator.platform || "web" }));
+    ws.onmessage = (e) => onMsg(JSON.parse(e.data));
+    ws.onclose = () => {
+      setState("offline");
+      if (!store.token) return;
+      const wait = Math.min(15000, 800 * 2 ** retry++);
+      setTimeout(connect, wait);
+    };
+  }
+  function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+
+  function onMsg(m) {
+    switch (m.t) {
+      case "denied":
+        store.token = "";
+        $("loginErr").textContent = "열쇠가 맞지 않아요. 다시 붙여 넣어 주세요.";
+        $("login").showModal();
+        break;
+      case "welcome":
+        retry = 0; setState("idle"); pcBadge(m.pc_online); showKeys(m.keys);
+        send({ t: "voice", on: store.flag("voice", true) });
+        if (!$("log").children.length) add("note", "‘클로드’를 부르지 않아도 돼요. 마이크를 누르고 말씀하세요.");
+        break;
+      case "status": pcBadge(m.pc_online); showKeys(m.keys); break;
+      case "heard":
+        if (m.text) { add("me", m.text); setState("thinking"); }
+        else { add("note", "아무 말도 안 들렸어요."); setState("idle"); }
+        break;
+      case "reply": add("ai", m.text); break;
+      case "voice": queue.push(m.mp3); playNext(); break;
+      case "voice_fail": queue.push({ say: m.text }); playNext(); break;
+      case "notify": add("alert", m.text); if (navigator.vibrate) navigator.vibrate([120, 60, 120]); break;
+      case "idle":
+        followUp = !!m.listen_again;
+        if (!playing && !queue.length) afterTalk();
+        break;
+    }
+  }
+
+  // ---------------------------------------------------------------- 대답 듣기
+  function ensureAudio() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    if (!player) {
+      player = new Audio();
+      // 휴대폰(특히 아이폰)은 처음 누를 때 한 번 소리를 내 둬야 나중 대답이 들림
+      player.src = "data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA";
+      player.play().catch(() => {});
+      player.onended = () => { playing = false; playNext(); };
+    }
+  }
+  function playNext() {
+    if (playing) return;
+    const b64 = queue.shift();
+    if (!b64) { if (state === "speaking") afterTalk(); return; }
+    ensureAudio();
+    playing = true; setState("speaking");
+    if (typeof b64 === "object") {   // 서버 목소리가 안 될 때: 기기 안 한국어 목소리
+      if (!window.speechSynthesis) { playing = false; playNext(); return; }
+      const u = new SpeechSynthesisUtterance(b64.say);
+      u.lang = "ko-KR"; u.rate = 1.1;
+      u.onend = u.onerror = () => { playing = false; playNext(); };
+      speechSynthesis.speak(u);
+      return;
+    }
+    player.src = "data:audio/mpeg;base64," + b64;
+    player.play().catch(() => { playing = false; afterTalk(); });
+  }
+  function stopTalking() {
+    queue = [];
+    if (player) { player.pause(); player.removeAttribute("src"); }
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    playing = false;
+  }
+  function afterTalk() {
+    setState("idle");
+    if (store.flag("autoListen", true) && (followUp || lastWasVoice)) startListening(6000);
+  }
+
+  // ---------------------------------------------------------------- 말하기 (말이 끝나면 저절로 보냄)
+  let lastWasVoice = false;
+  async function startListening(giveUpMs = 9000) {
+    if (state === "listening") return;
+    ensureAudio();
+    stopTalking();
+    try {
+      stream = stream || await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch (e) {
+      add("note", "마이크를 쓸 수 없어요. 브라우저에서 마이크를 허용해 주세요.");
+      return;
+    }
+    const src = audioCtx.createMediaStreamSource(stream);
+    analyser = audioCtx.createAnalyser(); analyser.fftSize = 1024;
+    src.connect(analyser);
+    const mime = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
+    rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    const chunks = [];
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    rec.onstop = async () => {
+      clearInterval(recTimer); level = 0;
+      src.disconnect();
+      if (!spoke) { setState("idle"); return; }
+      const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+      setState("thinking");
+      send({ t: "audio", mime: blob.type });
+      ws.send(await blob.arrayBuffer());
+      lastWasVoice = true;
+    };
+    // 주변 소리 높이를 먼저 재고, 그보다 확실히 큰 소리를 말로 봅니다 (민감도는 저절로 맞춤)
+    let floor = 0.01, spoke = false, lastLoud = 0;
+    const started = performance.now();
+    const buf = new Float32Array(analyser.fftSize);
+    recTimer = setInterval(() => {
+      analyser.getFloatTimeDomainData(buf);
+      let sum = 0; for (const v of buf) sum += v * v;
+      const rms = Math.sqrt(sum / buf.length), now = performance.now();
+      level = Math.min(1, rms * 12);
+      if (!spoke && now - started < 400) { floor = Math.max(floor, rms); return; }
+      if (rms > Math.max(0.015, floor * 2.6)) { spoke = true; lastLoud = now; }
+      else if (!spoke) floor = floor * 0.98 + rms * 0.02;
+      const quiet = now - lastLoud;
+      if ((spoke && quiet > 850) || (!spoke && now - started > giveUpMs) || now - started > 20000) {
+        if (rec.state === "recording") rec.stop();
+      }
+    }, 50);
+    rec.start();
+    setState("listening");
+  }
+
+  $("micBtn").addEventListener("click", () => {
+    if (state === "listening") { if (rec && rec.state === "recording") rec.stop(); return; }
+    if (state === "speaking") { stopTalking(); setState("idle"); }
+    startListening();
+  });
+  $("notch").addEventListener("click", () => { if (state === "speaking") { stopTalking(); setState("idle"); } });
+  $("typeForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = $("typeBox").value.trim();
+    if (!text) return;
+    ensureAudio(); stopTalking();
+    lastWasVoice = false;
+    send({ t: "say", text });
+    $("typeBox").value = "";
+  });
+
+  // ---------------------------------------------------------------- 연결·설정 창
+  $("loginForm").addEventListener("submit", () => {
+    const v = $("tokenBox").value.trim();
+    $("tokenBox").value = "";
+    if (v) { store.token = v; $("loginErr").textContent = ""; connect(); }
+  });
+  $("menuBtn").addEventListener("click", () => {
+    $("voiceOn").checked = store.flag("voice", true);
+    $("autoListen").checked = store.flag("autoListen", true);
+    $("settings").showModal();
+  });
+  $("voiceOn").addEventListener("change", (e) => { store.setFlag("voice", e.target.checked); send({ t: "voice", on: e.target.checked }); });
+  $("autoListen").addEventListener("change", (e) => store.setFlag("autoListen", e.target.checked));
+  $("keySave").addEventListener("click", async () => {
+    const value = $("keyValue").value.trim();
+    $("keyValue").value = "";
+    if (!value) return;
+    try {
+      const r = await fetch("/api/keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + store.token },
+        body: JSON.stringify({ name: $("keyName").value, value }),
+      });
+      if (!r.ok) throw new Error(r.status);
+      showKeys(await r.json());
+      $("keyMsg").textContent = "저장했어요.";
+    } catch (e) { $("keyMsg").textContent = "저장이 안 됐어요. 다시 해 주세요."; }
+  });
+  $("logout").addEventListener("click", () => { store.token = ""; if (ws) ws.close(); $("settings").close(); $("login").showModal(); });
+
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  setState("offline");
+  connect();
+})();

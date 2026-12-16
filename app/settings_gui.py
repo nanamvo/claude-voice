@@ -149,6 +149,7 @@ PAGE_INFO = {
     "대답 AI": ("", "질문에 대답할 AI 와 그 순서를 정해요."),
     "목소리·마이크": ("", "마이크, 호출어, 목소리, 대답 도중 멈추기를 정해요."),
     "받아쓰기": ("", "말을 글로 바꾸는 방식과 맞춤 학습을 정해요."),
+    "어디서든": ("\ue774", "휴대폰·웹에서 이 PC 에 일을 시킬 수 있게 서버에 붙어요."),
     "앱·게임": ("", "\"마크 켜줘\"처럼 부를 앱과 게임을 정해요."),
     "배운 명령": ("", "말로 가르친 명령을 보고 지워요."),
 }
@@ -491,6 +492,7 @@ class SettingsWindow:
         self._tab_ai(nb)
         self._tab_voice(nb)
         self._tab_stt(nb)
+        self._tab_server(nb)
         self._tab_apps(nb)
         self._tab_learned(nb)
         self._wheel_setup()
@@ -1365,6 +1367,25 @@ class SettingsWindow:
         self._btn(r, "고친 말·녹음 모두 지우기", self._forget_voice).pack(anchor="w", pady=(4, 0))
         self._voice_stats()
 
+    # ---------- 어디서든 (클로드 서버) ----------
+    def _tab_server(self, nb):
+        import fallback_ai as fb
+        t = self._page(nb, "어디서든")
+        r = self._row(t, "클로드 서버에 붙기",
+                      "서버 주소와 접속 열쇠를 넣으면, 휴대폰·웹에서 부탁한 PC 일(유튜브, 창 열기 등)을 이 PC 가 받아서 해요. "
+                      "그때 대답은 PC 스피커가 아니라 부탁한 기기로 가요. 비워 두면 서버에 붙지 않아요. 다시 켜면 적용돼요.")
+        row = ttk.Frame(r)
+        row.pack(fill="x", pady=(4, 0))
+        ttk.Label(row, text="서버 주소", style="Sub.TLabel").pack(side="left")
+        self.e_srv = self._entry(row, str(self.s.get("server_url", "")), width=34)
+        self.e_srv.pack(side="left", padx=6)
+        row = ttk.Frame(r)
+        row.pack(fill="x", pady=(6, 0))
+        ttk.Label(row, text="접속 열쇠", style="Sub.TLabel").pack(side="left")
+        self._srv_old = fb.api_key("CLAUDE_SERVER_TOKEN")
+        self.e_srvtok = self._entry(row, self._srv_old, show="•", width=34)
+        self.e_srvtok.pack(side="left", padx=6)
+
     def _voice_stats(self):
         try:
             import voice_learn
@@ -1596,6 +1617,18 @@ class SettingsWindow:
             except Exception as e:  # noqa: BLE001
                 messagebox.showerror("Deepgram 키", f"키를 저장하지 못했어요.\n{e}")
         s["deepgram"] = bool(self.v_dg.get())
+        if hasattr(self, "e_srv"):
+            url = self.e_srv.get().strip()
+            if url and not url.startswith(("https://", "http://")):
+                url = "https://" + url
+            s["server_url"] = url
+            tok = self.e_srvtok.get().strip()
+            if tok != self._srv_old:
+                try:
+                    import fallback_ai as fb
+                    fb.save_env_key("CLAUDE_SERVER_TOKEN", tok)
+                except Exception as e:  # noqa: BLE001
+                    messagebox.showerror("서버 열쇠", f"열쇠를 저장하지 못했어요.\n{e}")
         s["voice_learn"] = bool(self.v_vlearn.get())
         if self.v_vsamples.get():
             s["voice_samples"] = True

@@ -1,0 +1,330 @@
+"""서버(두뇌·허브) 시험: 바깥 서비스(받아쓰기·목소리·AI)는 가짜로 바꿔서 돌립니다."""
+import asyncio
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+aiohttp = pytest.importorskip("aiohttp")
+from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+SERVER = ROOT / "server"
+TOKEN = "test-token-abc"
+
+
+@pytest.fixture()
+def hubmod(monkeypatch):
+    d = tempfile.mkdtemp()
+    monkeypatch.setenv("CLAUDE_VOICE_DATA", d)
+    for n in ("GEMINI_API_KEY", "DEEPGRAM_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(n, raising=False)
+    sys.path.insert(0, str(SERVER))
+    sys.path.insert(0, str(ROOT / "app"))
+    import importlib
+    import hub
+    importlib.reload(hub)
+    yield hub
+    sys.path.remove(str(SERVER))
+
+
+def make(hubmod, ai=None):
+    calls = {"ai": []}
+
+    def fake_ai(system, msgs):
+        calls["ai"].append(msgs[-1]["content"])
+        return ai(msgs) if ai else "네, 말씀하세요."
+
+    async def fake_tts(text):
+        return b"ID3fake"
+
+    async def fake_stt(data, mime, session):
+        return data.decode("utf-8", "ignore").strip("\x00 ")
+
+    h = hubmod.Hub(TOKEN, ai=fake_ai, stt=fake_stt, tts=fake_tts)
+    return h, calls
+
+
+async def _client(h, hubmod):
+    c = TestClient(TestServer(hubmod.make_app(h)))
+    await c.start_server()
+    return c
+
+
+async def _join(c, role="web", token=TOKEN):
+    ws = await c.ws_connect("/ws")
+    await ws.send_str(json.dumps({"t": "hello", "token": token, "role": role, "name": "t"}))
+    return ws
+
+
+async def _until(ws, kind, limit=20):
+    got = []
+    for _ in range(limit):
+        m = json.loads((await asyncio.wait_for(ws.receive(), 5)).data)
+        got.append(m)
+        if m["t"] == kind:
+            return got
+    raise AssertionError(f"{kind} 안 옴: {got}")
+
+
+def replies(msgs):
+    return [m["text"] for m in msgs if m["t"] == "reply"]
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def test_wrong_token_denied(hubmod):
+    async def go():
+        h, _ = make(hubmod)
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c, token="nope")
+            m = json.loads((await ws.receive()).data)
+            assert m["t"] == "denied"
+            assert not h.clients
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_say_chat_and_voice(hubmod):
+    async def go():
+        h, calls = make(hubmod)
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "오늘 기분 어때"}))
+            got = await _until(ws, "idle")
+            assert any(m["t"] == "heard" and m["text"] == "오늘 기분 어때" for m in got)
+            assert replies(got) == ["네, 말씀하세요."]
+            assert any(m["t"] == "voice" for m in got)
+            assert calls["ai"] == ["오늘 기분 어때"]
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_pc_command_when_pc_off(hubmod):
+    async def go():
+        h, _ = make(hubmod)
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "유튜브 일시정지해 줘"}))
+            got = await _until(ws, "idle")
+            assert any("PC가 꺼져" in r for r in replies(got)), replies(got)
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_pc_command_forwarded(hubmod):
+    async def go():
+        h, _ = make(hubmod)
+        c = await _client(h, hubmod)
+        try:
+            pc = await _join(c, role="pc")
+            await _until(pc, "welcome")
+            web_ = await _join(c)
+            await _until(web_, "welcome")
+
+            async def pc_side():
+                while True:
+                    m = json.loads((await pc.receive()).data)
+                    if m["t"] == "run":
+                        assert "일시정지" in m["text"]
+                        await pc.send_str(json.dumps({"t": "done", "id": m["id"], "said": ["멈췄어요."]}))
+                        return
+            task = asyncio.create_task(pc_side())
+            await web_.send_str(json.dumps({"t": "say", "text": "유튜브 일시정지해 줘"}))
+            got = await _until(web_, "idle")
+            await task
+            assert "멈췄어요." in replies(got)
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_memo_add_then_read_survives_restart(hubmod):
+    async def go():
+        h, _ = make(hubmod)
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "우유 사기 기억해 둬"}))
+            got = await _until(ws, "idle")
+            assert replies(got)
+        finally:
+            await c.close()
+        memo = Path(os.environ["CLAUDE_VOICE_DATA"]) / "memo.txt"
+        assert "우유" in memo.read_text(encoding="utf-8")
+    run(go())
+
+
+def test_reminder_rings_on_web(hubmod):
+    async def go():
+        h, _ = make(hubmod)
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await h._due({"label": "회의", "kind": "reminder"})
+            got = await _until(ws, "voice")
+            assert any(m["t"] == "notify" and "회의" in m["text"] for m in got)
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_audio_goes_through_stt(hubmod):
+    async def go():
+        h, calls = make(hubmod)
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "audio", "mime": "audio/webm"}))
+            await ws.send_bytes("안녕 반가워".encode() + b"\x00" * 1000)
+            got = await _until(ws, "idle")
+            assert any(m["t"] == "heard" and m["text"] == "안녕 반가워" for m in got)
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_keys_api_needs_token_and_never_echoes(hubmod):
+    async def go():
+        h, _ = make(hubmod)
+        c = await _client(h, hubmod)
+        try:
+            r = await c.get("/api/keys")
+            assert r.status == 401
+            r = await c.post("/api/keys", json={"name": "GEMINI_API_KEY", "value": "secret-value-123"},
+                             headers={"Authorization": "Bearer " + TOKEN})
+            body = await r.text()
+            assert r.status == 200 and "secret-value-123" not in body
+            assert json.loads(body)["GEMINI_API_KEY"] is True
+            r = await c.post("/api/keys", json={"name": "EVIL", "value": "x"},
+                             headers={"Authorization": "Bearer " + TOKEN})
+            assert r.status == 400
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_static_and_health(hubmod):
+    async def go():
+        h, _ = make(hubmod)
+        c = await _client(h, hubmod)
+        try:
+            for path in ("/", "/sw.js", "/manifest.webmanifest", "/static/app.js", "/healthz"):
+                r = await c.get(path)
+                assert r.status == 200, path
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_alternate_merges_same_side():
+    sys.path.insert(0, str(SERVER))
+    import services
+    out = services._alternate([{"role": "assistant", "content": "a"}, {"role": "user", "content": "b"},
+                               {"role": "user", "content": "c"}])
+    assert out == [{"role": "user", "content": "b\nc"}]
+
+
+def test_pc_link_end_to_end(hubmod, monkeypatch):
+    """진짜 PC 손님(server_link.Link)이 서버에 붙어서 부탁을 처리하고 말을 돌려보냄."""
+    import server_link
+    monkeypatch.setenv("CLAUDE_SERVER_TOKEN", TOKEN)
+
+    class FakeBot:
+        _remote = None
+        heard = []
+
+        def handle_text(self, text, follow_up):
+            self.heard.append(text)
+            self._remote.append("유튜브 멈췄어요.")
+
+    async def go():
+        h, _ = make(hubmod)
+        c = await _client(h, hubmod)
+        bot = FakeBot()
+        link = server_link.Link(bot, f"http://127.0.0.1:{c.port}")
+        try:
+            assert link.start()
+            for _ in range(100):
+                if h.pc is not None:
+                    break
+                await asyncio.sleep(0.05)
+            assert h.pc is not None
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "유튜브 일시정지해 줘"}))
+            got = await _until(ws, "idle")
+            assert "유튜브 멈췄어요." in replies(got)
+            assert bot.heard and "일시정지" in bot.heard[0]
+            assert bot._remote is None
+        finally:
+            link.stop()
+            await c.close()
+    run(go())
+
+
+def test_ws_url_forms():
+    sys.path.insert(0, str(ROOT / "app"))
+    import server_link
+    assert server_link.ws_url("https://a.b/") == "wss://a.b/ws"
+    assert server_link.ws_url("http://1.2.3.4:8787") == "ws://1.2.3.4:8787/ws"
+    assert server_link.ws_url("") == ""
+
+
+def test_recall_today_sends_todays_turns(hubmod):
+    seen = {}
+
+    def ai(msgs):
+        return "오늘은 우유 메모를 하셨어요."
+
+    async def go():
+        h, calls = make(hubmod, ai=ai)
+        orig = h.brain.ask_ai
+
+        def spy(system, msgs):
+            seen["system"] = system
+            return orig(system, msgs)
+        h.brain.ask_ai = spy
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            for t in ("우유 사기 기억해 둬", "오늘 뭐 했어"):
+                await ws.send_str(json.dumps({"t": "say", "text": t}))
+                got = await _until(ws, "idle")
+            assert "오늘은 우유" in replies(got)[0]
+            assert "우유" in seen["system"] and "오늘 나눈 대화" in seen["system"]
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_no_ai_key_message(hubmod):
+    async def go():
+        h, _ = make(hubmod, ai=lambda msgs: "")
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "심심해"}))
+            got = await _until(ws, "idle")
+            assert "키" in replies(got)[0]
+        finally:
+            await c.close()
+    run(go())

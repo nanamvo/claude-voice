@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>클로드</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header id="top">
+  <div id="notch" data-state="idle" aria-live="polite">
+    <canvas id="line" width="440" height="56" aria-hidden="true"></canvas>
+    <span id="stateLabel">대기</span>
+  </div>
+  <button id="menuBtn" class="round" aria-label="설정">⋯</button>
+</header>
+
+<main id="log" aria-live="polite"></main>
+
+<div id="pcBadge" class="badge off">집 PC 꺼짐</div>
+
+<footer id="bar">
+  <form id="typeForm" autocomplete="off">
+    <input id="typeBox" placeholder="말 대신 글로 적어도 돼요" maxlength="500">
+  </form>
+  <button id="micBtn" class="mic" aria-label="말하기">
+    <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11z"/></svg>
+  </button>
+</footer>
+
+<dialog id="login">
+  <form method="dialog" id="loginForm">
+    <h2>클로드에 연결</h2>
+    <p class="sub">서버를 처음 켤 때 만들어진 접속 열쇠(토큰)를 붙여 넣어 주세요. 이 기기에만 저장돼요.</p>
+    <input id="tokenBox" type="password" autocomplete="off" placeholder="접속 열쇠">
+    <p id="loginErr" class="err"></p>
+    <button class="primary">연결</button>
+  </form>
+</dialog>
+
+<dialog id="settings">
+  <form method="dialog">
+    <h2>설정</h2>
+    <label class="row"><span>목소리로 대답</span><input type="checkbox" id="voiceOn" checked></label>
+    <label class="row"><span>대답 뒤 바로 다시 듣기</span><input type="checkbox" id="autoListen" checked></label>
+    <h3>서버 열쇠</h3>
+    <p class="sub">키는 서버에만 저장되고 여기서 다시 보이지 않아요.</p>
+    <div id="keys"></div>
+    <div class="keyRow">
+      <select id="keyName">
+        <option value="DEEPGRAM_API_KEY">받아쓰기 (Deepgram)</option>
+        <option value="ANTHROPIC_API_KEY">대답 AI (Claude)</option>
+        <option value="GEMINI_API_KEY">대답 AI 예비 (Gemini)</option>
+      </select>
+      <input id="keyValue" type="password" autocomplete="off" placeholder="키 붙여 넣기">
+      <button type="button" id="keySave">저장</button>
+    </div>
+    <p id="keyMsg" class="sub"></p>
+    <div class="actions">
+      <button type="button" id="logout">이 기기 연결 끊기</button>
+      <button class="primary">닫기</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

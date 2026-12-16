@@ -1,0 +1,4 @@
+# 클로드 서버 (Apache-2.0 / LGPL-3.0 / MIT)
+aiohttp>=3.9
+edge-tts>=6.1.10
+anthropic>=0.70
