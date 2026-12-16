@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.87",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.87.zip",
+  "notes": "휴대폰 PC 전원 화면(켜기 안내·끄기·재시작·절전), 원격 켜기 준비 버튼, 휴대폰에서 PC에 부탁하기",
+  "sha256": "2e1ce64c82154f0e0b312500774c8e49083ce8d7e48717fae9856f614e747e77",
+  "size": 1143852,
+  "sig": "EDt9IEquYb7u5rO5ca1O04F57VE77BOZflKYNLYZWQOVKFbMoUenLM3gD6yCV93llGd6YE8SsX0LWMJmbzPPCw=="
+}
