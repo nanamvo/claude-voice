@@ -20,7 +20,8 @@
 - 시험: `cd server && pip install -r requirements.txt && python hub.py` → http://localhost:8787
 - Docker: 저장소 맨 위에서 `docker build -f server/Dockerfile -t claude-server .` 후
   `docker run -d -p 8787:8787 -v claude-data:/data claude-server`
-- Fly.io: `fly launch --no-deploy -c server/fly.toml`, `fly volumes create claude_data -s 1 -r nrt`, `fly deploy -c server/fly.toml`
+- Fly.io: 가입·결제 수단 등록은 지훈님이 직접. 그다음 저장소 맨 위에서 `powershell -ExecutionPolicy Bypass -File server\deploy_fly.ps1`
+  (로그인 확인 → 앱·저장 공간 만들기 → 올리기 → 주소와 접속 열쇠를 지훈님 화면에만 보여 줌. 아무것도 설치하지 않음)
 - 접속 열쇠 보기: 서버 안에서 `cat /data/token` (채팅이나 로그에 붙이지 말 것)
 
 ## 앱을 닫아도 알림 받기 (웹 푸시)

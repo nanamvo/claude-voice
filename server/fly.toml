@@ -1,9 +1,7 @@
-# Fly.io 로 올릴 때 (지훈님이 가입·결정한 뒤에만). 저장소 맨 위에서: fly deploy -c server/fly.toml
+# Fly.io 로 올릴 때 (지훈님이 가입·결정한 뒤에만). 저장소 맨 위에서:
+#   fly deploy . --config server/fly.toml --dockerfile server/Dockerfile   (또는 server/deploy_fly.ps1)
 app = "claude-voice-jihun"          # 처음 만들 때 정한 이름으로 바꿈
 primary_region = "nrt"              # 도쿄 (서울은 목록에 없음)
-
-[build]
-  dockerfile = "Dockerfile"
 
 [env]
   TZ = "KST-9"               # 한국 시간 (시간대 파일 없이도 되는 표기, 서머타임 없음)
