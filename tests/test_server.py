@@ -1453,3 +1453,34 @@ def test_talk_style_on_server_changes_prompt_and_voice(hubmod):
     assert "한 문장, 길어도 두 문장" in seen[-1] and "지훈님이 더 짧게" in seen[-1]
     assert b.handle("천천히 말해 줘").say == ["조금 더 천천히 말할게요."] and talk_style.rate("+12%") == "+2%"
     talk_style.save_json(talk_style.FILE, {})
+
+
+def test_upload_transcribe_reports_unsure_words(hubmod):
+    """녹음 올리기 경로도 확신 낮은 낱말을 돌려줌 (실시간 받아쓰기와 같게)."""
+    import asyncio as _a
+    import services
+
+    class Resp:
+        status = 200
+
+        async def json(self):
+            return {"results": {"channels": [{"alternatives": [{"transcript": "우유 사기 메모해 줘", "words": [
+                {"word": "우유", "confidence": 0.3}, {"word": "사기", "confidence": 0.95}, {"word": "줘", "confidence": 0.2}]}]}]}}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    class Sess:
+        def post(self, *a, **k):
+            return Resp()
+    old = services.key
+    services.key = lambda n: "x"
+    try:
+        out = {}
+        text = _a.run(services.transcribe(b"a", "audio/webm", Sess(), [], out=out))
+    finally:
+        services.key = old
+    assert text == "우유 사기 메모해 줘" and out["unsure"] == ["우유"]

@@ -66,7 +66,9 @@ def keys_status() -> dict:
 
 
 # ------------------------------------------------------------------ 귀
-async def transcribe(audio: bytes, mime: str, session: aiohttp.ClientSession, extra: list[str] | None = None) -> str:
+async def transcribe(audio: bytes, mime: str, session: aiohttp.ClientSession, extra: list[str] | None = None,
+                     out: dict | None = None) -> str:
+    """녹음 한 번에 받아쓰기. out 을 주면 out['unsure'] 에 확신이 낮은 낱말을 넣음 (실시간 받아쓰기와 같게)."""
     k = key("DEEPGRAM_API_KEY")
     if not k:
         raise RuntimeError("받아쓰기 키가 없어요")
@@ -80,9 +82,12 @@ async def transcribe(audio: bytes, mime: str, session: aiohttp.ClientSession, ex
             raise RuntimeError(f"받아쓰기 오류 {resp.status}")
         obj = await resp.json()
     try:
-        return obj["results"]["channels"][0]["alternatives"][0]["transcript"].strip()
+        alt = obj["results"]["channels"][0]["alternatives"][0]
     except (KeyError, IndexError, TypeError):
         return ""
+    if out is not None:
+        out["unsure"] = unsure_words(alt)
+    return str(alt.get("transcript") or "").strip()
 
 
 UNSURE_BELOW = 0.45

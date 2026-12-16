@@ -461,14 +461,18 @@ class Hub:
             await self._after_stt(ws, "")     # 너무 짧으면 그냥 듣기 끝 (화면이 '생각 중'에 멈추지 않게)
             return
         try:
-            text = await self.stt(data, info.get("mime") or "audio/webm", self.http, self.brain.stt_terms())
+            got: dict = {}
+            if self.stt is services.transcribe:      # 확신 낮은 낱말도 받아서 '이렇게 들었는데 맞아요?' 되묻기에 씀
+                text = await self.stt(data, info.get("mime") or "audio/webm", self.http, self.brain.stt_terms(), out=got)
+            else:
+                text = await self.stt(data, info.get("mime") or "audio/webm", self.http, self.brain.stt_terms())
         except Exception as e:  # noqa: BLE001
             log.warning("받아쓰기 실패: %s", e)
             await self.say_to(ws, "받아쓰기가 안 됐어요. 설정에서 받아쓰기 키를 확인해 주세요."
                               if "키" in str(e) else "잘 못 들었어요. 다시 말씀해 주세요.")
             await self.send(ws, {"t": "idle"})
             return
-        await self._after_stt(ws, text)
+        await self._after_stt(ws, text, got.get("unsure"))
 
     async def _after_stt(self, ws, text: str, unsure: list[str] | None = None) -> None:
         if not text:
