@@ -202,3 +202,27 @@ def best_match(spoken: str, items: list[Item], need: float = 0.72) -> Item | Non
         log.info("화면에서 찾음 (%.2f): %s", top, best.name[:40])
         return best
     return None
+
+
+def button_match(spoken: str, items: list[Item], need: float = 0.72) -> Item | None:
+    """'확인 눌러'처럼 버튼·링크 이름을 부를 때: 짧은 이름도 받고, 소리가 똑같은 것 > 짧은 것 순으로 고름.
+    (긴 영상 제목 속에 '다음'이 들어 있어도 '다음' 버튼을 먼저)"""
+    q = sound_key(spoken)
+    if len(q) < 2:
+        return None
+    ranked = []
+    for it in items:
+        k = sound_key(_core(it.name))
+        if len(k) < 2:
+            continue
+        s = score(spoken, it.name)
+        if s < need:
+            continue
+        exact = 1 if k == q else 0
+        ranked.append((exact, s, -len(k), it))
+    if not ranked:
+        return None
+    ranked.sort(key=lambda r: (r[0], r[1], r[2]), reverse=True)
+    best = ranked[0][3]
+    log.info("화면 버튼 찾음 (%.2f): %s", ranked[0][1], best.name[:40])
+    return best

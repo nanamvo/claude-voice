@@ -230,6 +230,89 @@ def liaison(text: str) -> str:
     return "".join(out)
 
 
+# 표준 발음법 몇 가지를 글자 단위로 (받아쓰기가 '국물'을 '궁물', '좋다'를 '조타'로 적어도 같은 말로 보려고)
+# 규칙은 국립국어원 표준 발음법(제9·12·18·19·20항)을 보고 직접 짠 것 (외부 코드 없음)
+_NEUT = {"ㄲ": "ㄱ", "ㅋ": "ㄱ", "ㄳ": "ㄱ", "ㄺ": "ㄱ", "ㅅ": "ㄷ", "ㅆ": "ㄷ", "ㅈ": "ㄷ", "ㅊ": "ㄷ", "ㅌ": "ㄷ",
+         "ㅎ": "ㄷ", "ㅍ": "ㅂ", "ㄿ": "ㅂ", "ㅄ": "ㅂ", "ㄵ": "ㄴ", "ㄶ": "ㄴ", "ㄻ": "ㅁ", "ㄼ": "ㄹ", "ㄽ": "ㄹ",
+         "ㄾ": "ㄹ", "ㅀ": "ㄹ"}
+_ASP = {"ㄱ": "ㅋ", "ㄷ": "ㅌ", "ㅈ": "ㅊ", "ㅂ": "ㅍ"}
+_NASAL = {"ㄱ": "ㅇ", "ㄷ": "ㄴ", "ㅂ": "ㅁ"}
+_TENSE = {"ㄲ": "ㄱ", "ㄸ": "ㄷ", "ㅃ": "ㅂ", "ㅆ": "ㅅ", "ㅉ": "ㅈ"}
+_JUNG_MERGE = {1: 5, 3: 7, 10: 11, 15: 11}   # ㅐ->ㅔ, ㅒ->ㅖ, ㅙ->ㅞ, ㅚ->ㅞ (요즘 말에서 거의 같은 소리)
+
+
+def pronounce(text: str) -> str:
+    """소리 나는 대로 (비교용, 정확한 발음 사전은 아님): 연음, ㅎ 탈락·거센소리, 받침 대표음, 콧소리되기, 흐름소리되기."""
+    out = list(liaison_h(text))
+    n = len(out)
+    for i in range(n - 1):
+        a, b = _syl(out[i]), _syl(out[i + 1])
+        if not a or not b:
+            continue
+        jong, cho = _JONG[a[2]], _CHO[b[0]]
+        # ㅎ 받침 + ㄱㄷㅈ -> ㅋㅌㅊ (좋다 -> 조타), ㄱㄷㅂㅈ 받침 + ㅎ -> 거센소리 (축하 -> 추카)
+        if jong in ("ㅎ", "ㄶ", "ㅀ") and cho in _ASP:
+            keep = {"ㅎ": "", "ㄶ": "ㄴ", "ㅀ": "ㄹ"}[jong]
+            out[i] = _mk(a[0], a[1], _JONG.index(keep))
+            out[i + 1] = _mk(_CHO.index(_ASP[cho]), b[1], b[2])
+            continue
+        nj = _NEUT.get(jong, jong)
+        if cho == "ㅎ" and nj in _ASP:
+            out[i] = _mk(a[0], a[1], 0)
+            out[i + 1] = _mk(_CHO.index(_ASP[nj]), b[1], b[2])
+            continue
+        if nj != jong:
+            out[i] = _mk(a[0], a[1], _JONG.index(nj))
+            a = _syl(out[i])
+            jong = nj
+        # 흐름소리되기: ㄴ+ㄹ, ㄹ+ㄴ -> ㄹㄹ (신라 -> 실라)
+        if (jong == "ㄴ" and cho == "ㄹ") or (jong == "ㄹ" and cho == "ㄴ"):
+            out[i] = _mk(a[0], a[1], _JONG.index("ㄹ"))
+            out[i + 1] = _mk(_CHO.index("ㄹ"), b[1], b[2])
+            continue
+        # ㅁ·ㅇ + ㄹ -> ㄴ (침략 -> 침냑), ㄱ·ㅂ + ㄹ -> ㅇ·ㅁ + ㄴ (협력 -> 혐녁)
+        if cho == "ㄹ" and jong in ("ㅁ", "ㅇ", "ㄱ", "ㅂ"):
+            out[i + 1] = _mk(_CHO.index("ㄴ"), b[1], b[2])
+            cho = "ㄴ"
+        # 콧소리되기: ㄱㄷㅂ 받침 + ㄴㅁ -> ㅇㄴㅁ (국물 -> 궁물, 합니다 -> 함니다)
+        if cho in ("ㄴ", "ㅁ") and jong in _NASAL:
+            out[i] = _mk(a[0], a[1], _JONG.index(_NASAL[jong]))
+    if out:
+        last = _syl(out[-1])
+        if last and _JONG[last[2]] in _NEUT:
+            out[-1] = _mk(last[0], last[1], _JONG.index(_NEUT[_JONG[last[2]]]))
+    return "".join(out)
+
+
+def liaison_h(text: str) -> str:
+    """연음 + 'ㅎ' 받침이 모음 앞에서 빠지는 것 ('좋아' -> '조아', '않아' -> '아나', '싫어' -> '시러')."""
+    chars = [c for c in (text or "") if not c.isspace()]
+    for i in range(len(chars) - 1):
+        a, b = _syl(chars[i]), _syl(chars[i + 1])
+        if not a or not b or b[0] != _CHO.index("ㅇ"):
+            continue
+        jong = _JONG[a[2]]
+        if jong in ("ㅎ", "ㄶ", "ㅀ"):
+            moved = {"ㅎ": "", "ㄶ": "ㄴ", "ㅀ": "ㄹ"}[jong]
+            chars[i] = _mk(a[0], a[1], 0)
+            if moved:
+                chars[i + 1] = _mk(_CHO.index(moved), b[1], b[2])
+    return liaison("".join(chars))
+
+
+def loose(text: str) -> str:
+    """더 느슨하게: 된소리 -> 예사소리, ㅐ/ㅔ 같은 소리로 (받아쓰기가 '꼭/곡', '게임/개임'을 헷갈림)."""
+    out = []
+    for c in text:
+        s = _syl(c)
+        if not s:
+            out.append(c)
+            continue
+        cho = _CHO.index(_TENSE.get(_CHO[s[0]], _CHO[s[0]]))
+        out.append(_mk(cho, _JUNG_MERGE.get(s[1], s[1]), s[2]))
+    return "".join(out)
+
+
 def sound_key(text: str) -> str:
-    """비교용: 정리 + 띄어쓰기 없앰 + 소리 나는 대로."""
-    return liaison(normalize(text).replace(" ", ""))
+    """비교용: 정리 + 띄어쓰기 없앰 + 소리 나는 대로 + 헷갈리는 소리 합치기."""
+    return loose(pronounce(normalize(text).replace(" ", "")))

@@ -114,7 +114,7 @@ def _say_delay(sec: int) -> str:
 
 
 PC_KINDS = {"more", "close_app", "switch_window", "window", "open_settings", "open_folder", "open_recent_download",
-            "clipboard_read", "clipboard_ask", "type_text", "hush", "recycle_empty", "undo", "find_file", "repeat", "now_playing", "thanks", "yt_key", "yt_speed", "multi", "monitor_off", "dark_mode", "brightness", "again"}
+            "clipboard_read", "clipboard_ask", "type_text", "hush", "recycle_empty", "undo", "find_file", "repeat", "now_playing", "thanks", "yt_key", "yt_speed", "multi", "monitor_off", "dark_mode", "brightness", "again", "click_text"}
 
 
 def _iga(word: str) -> str:
@@ -1081,6 +1081,51 @@ class Assistant:
                 return True
         return False
 
+    def _click_text(self, p: dict, text: str) -> None:
+        """눈+손: 앞 창에 보이는 버튼·링크 이름을 이 PC 안에서 읽고, 말한 것과 비슷한 걸 누름.
+        못 찾으면 화면 조작 AI 로 넘김 (켜져 있을 때만). 보내기·결제·삭제 같은 이름은 먼저 확인."""
+        import screen_find
+        import screen_control
+        import winctl
+        name = p.get("name", "")
+        if p.get("hands_off"):
+            self._say(f"'{name}' 버튼은 돈이나 계정이 걸려 있어서 지훈님이 직접 눌러 주세요.")
+            return
+        fg = winctl.foreground()
+        if fg and winctl.own_focus():
+            fg = None
+        if not fg:
+            self._say("눌러 드릴 창을 못 찾았어요. 그 창을 한 번 앞으로 가져와 주세요.")
+            return
+        try:
+            items = screen_find.items_on_screen(fg.hwnd)
+        except Exception:  # noqa: BLE001
+            log.exception("화면 글자 읽기 실패")
+            items = []
+        best = screen_find.button_match(name, items, float(self.settings.get("screen_match_need", 0.72)))
+        if not best:
+            log.info("화면에서 '%s' 못 찾음 (%d개 봄)", name, len(items))
+            if self.settings.get("computer_control", True) and self._screen_routes():
+                self._start_agent(f"화면에서 '{name}' 을(를) 찾아 눌러 주세요. 그 밖의 일은 하지 마세요.", text)
+            else:
+                self._say(f"화면에서 '{name}'{_iga(name)} 안 보여요.")
+            return
+        label = best.name[:24]
+        import pc_commands
+        if pc_commands.HANDS_OFF_CLICK.search(best.name):
+            self._say(f"'{label}' 버튼은 돈이나 계정이 걸려 있어서 지훈님이 직접 눌러 주세요.")
+            return
+        if (p.get("risky") or pc_commands.RISKY_CLICK.search(best.name)) and not p.get("confirmed"):
+            self.pending = {"type": "click_text", "p": p, "text": text}
+            self._say(f"'{label}' 누르면 되돌리기 어려울 수 있어요. 누를까요?")
+            return
+        if winctl.own_focus():
+            winctl.focus(fg)
+            time.sleep(0.15)
+        screen_control.click(best.x, best.y)
+        self._remember("click_text", text, name, "", {})
+        self._say(f"'{label}' 눌렀어요.")
+
     def _play_from_screen(self, query: str, hint: str, text: str) -> bool:
         """눈: '…틀어줘'면 새로 찾기 전에, 지금 떠 있는 유튜브 창에 비슷한 제목이 있는지 먼저 봄 (이 PC 안에서만).
         있으면 그 창을 앞으로 가져와 그 제목을 누름. 없으면 False (원래대로 찾아서 틂)."""
@@ -1431,7 +1476,8 @@ class Assistant:
                 self._say("메모가 아직 없어요." if not items else "최근 메모예요. " + ", ".join(items) + ".")
         elif k == "help":
             self._say("유튜브 틀고 멈추고 앞뒤로 넘기기, 볼륨과 창 정리, 앱과 사이트 열기, 파일 찾기, 알림과 타이머, "
-                      "카톡·메일 써서 보내기, 화면 보고 대답하기, 검색과 이미지 찾기를 할 수 있어요. "
+                      "카톡·메일 써서 보내기, 화면 보고 대답하기, 화면에 보이는 버튼 눌러 주기, 검색과 이미지 찾기, "
+                      "오늘 한 일 정리를 할 수 있어요. "
                       "'유튜브 켜고 아이유 노래 틀어줘'처럼 두 가지를 한 번에 말해도 돼요.")
         elif k == "calc":
             self._say(p["say"])
@@ -1806,6 +1852,8 @@ class Assistant:
         elif k == "recycle_empty":
             self.pending = {"type": "recycle_empty"}
             self._say("휴지통을 비우면 되돌릴 수 없어요. 비울까요?")
+        elif k == "click_text":
+            self._click_text(p, text)
 
     def _run_steps(self, steps: list, text: str, follow_up: bool) -> None:
         """여러 단계를 차례로. 중간 대답은 모아서 마지막에 한 번에 말함."""
@@ -1971,6 +2019,12 @@ class Assistant:
                     self._say("알겠어요. 녹음은 모으지 않고, 고친 말만 기억할게요.")
                 return True
             return False
+        if typ == "click_text":
+            if is_yes(text):
+                self._click_text(dict(pd["p"], risky=False, confirmed=True), pd["text"])
+            else:
+                self._say("안 눌렀어요.")
+            return True
         if typ == "recycle_empty":
             if is_yes(text):
                 import winctl

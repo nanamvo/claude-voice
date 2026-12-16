@@ -95,6 +95,9 @@ def parse_pc(t: str, raw: str):
     k = parse_keys(t)
     if k:
         return k
+    c = parse_click(t)
+    if c:
+        return c
     # 지금 보고 있는 것 닫기 ('이거 꺼 줘', '지금 보는 거 닫아')
     if re.fullmatch(r"(이거|이것|얘|지금\s*(보는|켜진|켜져\s*있는|열린|열려\s*있는|틀어\s*놓은)\s*(거|것|창|탭)|이\s*탭|앞에\s*있는\s*(거|창))"
                     r"\s*(좀\s*)?(닫아|꺼|종료\s*해|종료)\s*(버려)?" + _TAIL, t):
@@ -313,8 +316,41 @@ _KEYS = [
 ]
 
 
+_KEY_NAMES = {"엔터": "enter", "엔터키": "enter", "입력": "enter", "스페이스": "space", "스페이스바": "space",
+              "띄어쓰기": "space", "esc": "esc", "이에스씨": "esc", "이스케이프": "esc", "탭": "tab", "탭키": "tab",
+              "백스페이스": "backspace", "지우기": "backspace", "딜리트": "delete", "위": "up", "아래": "down",
+              "위쪽": "up", "아래쪽": "down", "왼쪽": "left", "오른쪽": "right", "f5": "f5", "f11": "f11"}
+
+# 손: 눌러도 되돌리기 쉬운 이름이 아닌 버튼은 말로 한 번 더 확인 (보내기·결제·삭제 등)
+RISKY_CLICK = re.compile(r"(보내|전송|삭제|지우|탈퇴|해지|확정|제출|예약하|등록하|설치)")
+# 돈·로그인·약관은 말로 확인해도 누르지 않고 지훈님께 남김 (결제는 직접)
+HANDS_OFF_CLICK = re.compile(r"(결제|구매|구입|주문|송금|이체|입금|충전|로그인|비밀번호|동의|약관|서명|가입)")
+
+
 def parse_keys(t: str):
     for pat, keys, say in _KEYS:
         if re.fullmatch(pat + _TAIL, t):
             return "hotkey", {"keys": keys, "say": say}
+    # 키 하나 누르기 ('엔터 눌러', '스페이스바 쳐', 'esc 눌러')
+    m = re.fullmatch(r"([가-힣a-z0-9]{1,6}?)\s*(키|키를|키\s*좀|를|을)?\s*(좀\s*)?(한\s*번\s*)?(눌러|쳐|입력해)" + _TAIL, t)
+    if m and m.group(1).replace(" ", "") in _KEY_NAMES:
+        key = _KEY_NAMES[m.group(1).replace(" ", "")]
+        return "hotkey", {"keys": [key], "say": "눌렀어요."}
     return None
+
+
+def parse_click(t: str):
+    """눈+손: '확인 버튼 눌러', '다음 클릭해', '구독 눌러 줘' -> 앞 창에 보이는 글자를 찾아 누름 (PC 안에서만 읽음)."""
+    m = re.fullmatch(r"(.{1,24}?)\s*(이라고\s*(써\s*있는|적힌|된)\s*|라고\s*(써\s*있는|적힌|된)\s*)?"
+                     r"(버튼|링크|탭|메뉴|항목|글자|아이콘)?\s*(을|를|이|가)?\s*(좀\s*)?(한\s*번\s*)?"
+                     r"(눌러|클릭해|클릭|선택해|골라)" + _TAIL, t)
+    if not m:
+        return None
+    name = m.group(1).strip()
+    name = re.sub(r"^(화면\s*에\s*있는|화면에서|여기\s*있는|여기서|저기\s*있는|거기\s*있는)\s*", "", name).strip()
+    if not name or re.fullmatch(r"(이거|저거|그거|이것|저것|그것|여기|저기|거기|아무거나|뭐|다시|한\s*번\s*더|또|더|그만)", name):
+        return None
+    if name.replace(" ", "") in _KEY_NAMES:
+        return None
+    return "click_text", {"name": name, "risky": bool(RISKY_CLICK.search(name)),
+                          "hands_off": bool(HANDS_OFF_CLICK.search(name))}

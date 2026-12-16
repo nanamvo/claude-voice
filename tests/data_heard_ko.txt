@@ -55,3 +55,7 @@
 10초 뒤로|yt_key
 처음부터 다시|yt_key
 자막 켜|yt_key
+확인 버튼 눌러 줘|click_text
+광고 건너뛰기 클릭해|click_text
+엔터 눌러|hotkey
+스페이스바 한 번 눌러|hotkey

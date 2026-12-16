@@ -648,3 +648,76 @@ def test_recipe_replay_reports_progress(monkeypatch):
                    {"type": "wait", "sec": 0, "label": "또 기다리기"}]}
     recipes.replay(r, lambda q: True, None, on_step=lambda n, t, l: seen.append((n, t, l)))
     assert seen[:2] == [(1, 2, "기다리기"), (2, 2, "또 기다리기")]
+
+
+def test_click_by_name_parse():
+    from app import commands
+    i = commands.parse("확인 버튼 눌러")
+    assert i.kind == "click_text" and i.params["name"] == "확인" and not i.params["risky"]
+    assert commands.parse("광고 건너뛰기 클릭해").params["name"] == "광고 건너뛰기"
+    assert commands.parse("삭제 눌러 줘").params["risky"]
+    assert commands.parse("결제 버튼 눌러줘").params["hands_off"]
+    assert commands.parse("엔터 눌러").kind == "hotkey"
+    assert commands.parse("esc 눌러").params["keys"] == ["esc"]
+    assert commands.parse("한 번 더 눌러").kind == "again"
+    assert commands.parse("이거 눌러").kind != "click_text"
+
+
+def test_button_match_prefers_exact_short():
+    from app import screen_find as sf
+    items = [sf.Item("다음 영상: 부거 나옴 조회수 3만회", 10, 10), sf.Item("다음", 50, 50), sf.Item("확인", 70, 70)]
+    assert sf.button_match("다음", items).x == 50
+    assert sf.button_match("화긴", items).name == "확인"
+    assert sf.button_match("구독", items) is None
+
+
+class _ClickUI:
+    def show(self, *a, **k):
+        pass
+
+
+def test_click_text_flow(monkeypatch):
+    import sys
+    import types
+    from app import assistant as A
+    from app import screen_find as sf
+    clicks, said = [], []
+    fake_ctl = types.SimpleNamespace(click=lambda x, y, *a, **k: clicks.append((x, y)))
+    fake_win = types.SimpleNamespace(foreground=lambda: types.SimpleNamespace(hwnd=1, title="앱"),
+                                     own_focus=lambda: False, focus=lambda w: True)
+    monkeypatch.setitem(sys.modules, "screen_control", fake_ctl)
+    monkeypatch.setitem(sys.modules, "winctl", fake_win)
+    monkeypatch.setattr(sf, "items_on_screen", lambda h, timeout=4.0: [sf.Item("확인", 5, 6), sf.Item("삭제", 7, 8),
+                                                                       sf.Item("결제하기", 9, 9)])
+    monkeypatch.setitem(sys.modules, "screen_find", sf)
+    a = A.Assistant.__new__(A.Assistant)
+    a.settings, a.pending, a.ui = {}, None, _ClickUI()
+    a._say = lambda m, **k: said.append(m)
+    a._remember = lambda *x, **k: None
+    a._screen_routes = lambda: []
+    a._click_text({"name": "확인"}, "확인 눌러")
+    assert clicks == [(5, 6)] and "눌렀어요" in said[-1]
+    a._click_text({"name": "삭제", "risky": True}, "삭제 눌러")
+    assert a.pending["type"] == "click_text" and len(clicks) == 1
+    a._click_text({"name": "결제하기"}, "결제하기 눌러")
+    assert len(clicks) == 1 and "직접" in said[-1]
+    a._click_text({"name": "구독"}, "구독 눌러")
+    assert "안 보여요" in said[-1]
+
+
+def test_sound_key_pronunciation_rules():
+    from app.text_utils import sound_key as k
+    same = [("국물", "궁물"), ("좋다", "조타"), ("축하", "추카"), ("신라", "실라"), ("합니다", "함니다"),
+            ("좋아", "조아"), ("싫어", "시러"), ("북어 나옴", "부거 나옴"), ("게임", "개임"), ("꼭", "곡"),
+            ("확인", "화긴"), ("협력", "혐녁"), ("않아", "아나")]
+    for a, b in same:
+        assert k(a) == k(b), (a, b)
+    for a, b in [("다음", "다른"), ("확인", "취소"), ("정지", "재생"), ("구독", "공유"), ("이전", "다음")]:
+        assert k(a) != k(b), (a, b)
+
+
+def test_screen_title_matches_spoken_variants():
+    from app import screen_find as sf
+    items = [sf.Item("국물 떡볶이 만들기 조회수 2만회", 1, 1), sf.Item("좋아요", 2, 2)]
+    assert sf.best_match("궁물 떡뽀끼", items).x == 1
+    assert sf.button_match("조아요", items).x == 2
