@@ -134,18 +134,26 @@ def _image_query(q: str) -> str:
 
 _LIVE = (r"(날씨|기온|온도|미세\s*먼지|비\s*(와|오|올|온대)|눈\s*(와|오|올)|우산|주가|주식|코스피|코스닥|나스닥|환율|달러|엔화|"
          r"비트\s*코인|코인|이더리움|시세|금값|유가|기름값|경기\s*(결과|어떻게)|스코어|몇\s*대\s*몇|이겼|졌어|골\s*넣|"
-         r"뉴스|속보|소식|발표|개봉|순위|랭킹|1위|실검|트렌드|출시|공개)")
+         r"뉴스|속보|소식|발표|개봉|순위|랭킹|1위|실검|트렌드|출시|공개|로또|당첨\s*번호)")
 _ASK = r"(어때|어떄|얼마|몇|뭐야|뭐|있어|했어|넣었|이겼|졌|나왔|됐|되나|될까|와\?|오나|올까|알려|궁금|맞아|인가|이야|야\??$|\?$)"
+
+
+_MY_GAME = re.compile(r"(판|게임|겜|랭겜|롤|트롤|팀원|나\s|내가|우리가|또\s*졌|오늘도)")
 
 
 def is_live_question(t: str) -> bool:
     """지금·오늘 기준으로 답이 바뀌는 질문인지 (AI 혼자서는 모르는 것)."""
-    if not re.search(_LIVE, t):
+    m = re.search(_LIVE, t)
+    if not m:
         return False
+    if re.fullmatch(r"이겼|졌어", m.group(0)) and not re.search(_LIVE, t[:m.start()] + t[m.end():]):
+        # '트롤 만나서 졌어', '나 또 졌어' 는 내 얘기. '토트넘 졌어?' 처럼 묻는 말만 찾아봄
+        if _MY_GAME.search(t):
+            return False
     if re.search(r"(켜|열어|틀어|재생|보여 ?줘|찾아 ?줘|검색)", t) and not re.search(r"(알려|어때|얼마)", t):
         return False
     return bool(re.search(_ASK, t)) or bool(re.search(r"(오늘|어제|내일|지금|요즘|최근|이번 ?주|올해)", t)) or \
-        bool(re.search(r"(주가|시세|환율|날씨|뉴스)$", t))
+        bool(re.search(r"(주가|시세|환율|날씨|뉴스|결과|당첨\s*번호|로또\s*번호|순위|스코어)$", t))
 
 
 
@@ -417,6 +425,11 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("history_forget")
     if re.fullmatch(r"(내\s*)?기억\s*(을\s*|를\s*)?(다\s*|전부\s*|모두\s*|싹\s*)?(지워|삭제|없애)(\s*줘|\s*줄래|\s*주세요)?", t):
         return Intent("recipe_forget", {"all": True})
+    if re.fullmatch(r"(내\s*)?메모\s*(를\s*|들\s*)?(다\s*|전부\s*|모두\s*|싹\s*)(지워|삭제|없애|비워)(\s*해)?(\s*줘|\s*줄래|\s*주세요)?", t):
+        return Intent("recipe_forget", {"all": True})     # 다 지우기 전에 한 번 되물음
+    m = re.fullmatch(r"(.+?)\s*메모\s*(는\s*|를\s*|도\s*)?(지워|삭제|없애)(\s*해)?(\s*줘|\s*줄래|\s*주세요)?", t)
+    if m and not re.search(r"(다|전부|모두|싹)$", m.group(1)):
+        return Intent("recipe_forget", {"phrase": m.group(1).strip()})
     import pc_commands as _pcu
     if _pcu.is_undo(t):
         return Intent("undo", {"ctrlz": "실행" in t})

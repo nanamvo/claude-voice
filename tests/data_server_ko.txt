@@ -35,3 +35,24 @@
 볼룸 키워|pc
 유튜브 꺼줘|pc
 엄마한테 카톡 보내줘|pc
+# 12/16 저녁 추가: 내 얘기와 물어보는 말 가르기, 옷차림=날씨, 메모 지우기
+겉옷 입어야 돼?|web_answer
+패딩 입어야 할까|web_answer
+패딩 샀어|chat
+트롤 만나서 졌어|chat
+나 또 졌어|chat
+오늘 롤 졌어|chat
+토트넘 졌어?|web_answer
+어제 경기 이겼어?|web_answer
+손흥민 경기 결과|web_answer
+로또 당첨 번호 알려줘|web_answer
+아 킹받네|chat
+롤 한판 할까|chat
+메모 다 지워줘|recipe_forget
+메모 전부 삭제해|recipe_forget
+우유 메모 지워|recipe_forget
+5분 있다가 알려줘|reminder
+삼십분 뒤에 라면 알려줘|reminder
+낼모레 치과 일정 있지?|schedule
+유튭 꺼|pc
+스샷 찍어|pc
