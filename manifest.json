@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.16.87",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.87.zip",
-  "notes": "휴대폰 PC 전원 화면(켜기 안내·끄기·재시작·절전), 원격 켜기 준비 버튼, 휴대폰에서 PC에 부탁하기",
-  "sha256": "2e1ce64c82154f0e0b312500774c8e49083ce8d7e48717fae9856f614e747e77",
-  "size": 1143852,
-  "sig": "EDt9IEquYb7u5rO5ca1O04F57VE77BOZflKYNLYZWQOVKFbMoUenLM3gD6yCV93llGd6YE8SsX0LWMJmbzPPCw=="
+  "version": "2026.12.16.89",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.89.zip",
+  "notes": "Oracle 무료 서버 준비: 설정의 '준비 글 복사'와 'Oracle 서버 연결' 버튼, 서명된 버전만 까는 서버 설치기",
+  "sha256": "88748347041f69876315101f21b82f9b0cc0904e52b036fd142e4966546a6f68",
+  "size": 1153800,
+  "sig": "242SGqPCTPZHhx3x8p9PLwOsWYjAg3L/BaOGptcLs/M+9poGgm2pr3/pHPsSc4UTXIMbiKVbdOwUTQvVbKm7AQ=="
 }
