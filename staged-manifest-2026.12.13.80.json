@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.13.80",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.80.zip",
+  "notes": "음소거 켜고 끄기 정확히, 알람 시각 바꾸기, 타이머 다시 시작·멈춤",
+  "sha256": "5b3cd433ff5c02569b5d90e10a555d92a00beb0fd244056e08489d0ecde10b45",
+  "size": 964674,
+  "sig": "f3KIGLfyBdVz0HNqpol8hv6Zd34JhzN8a/H2tQzdBsWjG6BDLe4VY5EPT1pM3WbZA6L6N2cqhKcPspqhbfJbBg=="
+}
