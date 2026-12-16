@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.67",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.67.zip",
+  "notes": "어디서든: 휴대폰·웹에서 시킨 PC 일을 이 PC가 받아서 처리 (설정 '어디서든' 탭, 서버 주소가 있을 때만)",
+  "sha256": "fd64aeab2362f117310fefd9a20c575809ed6e43cb7be137ec94e37c797902f9",
+  "size": 949163,
+  "sig": "p5pD55M+7A7WpageFO9FKWwc5VsBEBcSq8A6yXAw7jBg8e9DcjmRh8pXdhUcsuUo9er17uTG8qfPwrhCDHl2Cw=="
+}
