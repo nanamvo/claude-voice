@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.13.82",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.82.zip",
+  "notes": "말하는 도중 '잠깐만요·잠시만'으로도 멈춤, 맞장구는 무시",
+  "sha256": "05bc1d3c9fff8c2f80f249a8db2718abea29150a5985955dadc7e9020000ce08",
+  "size": 965135,
+  "sig": "+eQqJQqfaxUVSYqLsYWRG/sMwyf6xK6+/nXkR3EUKKR2YC7Qr7tpGhwlKPoi9xRCRX+5FbIYWnKxGlYmuvJJDg=="
+}
