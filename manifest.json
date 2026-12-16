@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.16.93",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.93.zip",
-  "notes": "빨리 말하거나 앞뒤에 군말이 붙어도 명령으로 알아들어요 ('클로드 영상 멈춰줘', '카톡 커주라 빨리', '음소거 해줄래').",
-  "sha256": "41660a858632412763b247e65c51254f6c20b5d21d08583e83c47eb7ad0c6e11",
-  "size": 1173479,
-  "sig": "ne17ImwygkH5ia8F3CHFcKl7PZORxJHgSIcRnTSb6/lAxyg+rdtVcH1FM4Tr+Js0OjQB048yNT5W3cbKYoB6Ag=="
+  "version": "2026.12.16.95",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.95.zip",
+  "notes": "휴대폰 연결: 휴대폰의 클로드 비서 페이지에서 'PC에 시키기'로 보낸 부탁(영상·소리·앱·창·알림·메모·전원)을 PC가 몇 분 안에 해요. PC는 지훈님 구글 문서 'PC 명령함'을 읽기만 해요(설정 > 어디서든에서 끌 수 있고 마지막으로 읽은 때가 보여요). 자리를 비웠을 때만 자주 읽어서 Claude 사용량을 아껴요. Tailscale 버튼(끈 상태)도 들어 있어요. 말귀: '유튜브 10초 앞으로', '영상 좀 멈춰', '노래 소리 줄여'처럼 앞에 유튜브·영상·노래를 붙여도 재생 조작으로, '뒤로 감기', '잠깐 조용히 해'도 알아들어요.",
+  "sha256": "66f92ddf58aedf243e68fa7eeaa8e3a50cce7d79cac0cf92b0a3e3344ad34194",
+  "size": 1184385,
+  "sig": "q4bOeAuAjJsuRbfylGm4AxMylS1TVZ0Ex5slGqfvEw8452vQAABwVJahhXKxbjN110W6CHfLea9AYxekQOYqBQ=="
 }
