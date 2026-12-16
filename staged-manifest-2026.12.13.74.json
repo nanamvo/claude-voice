@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.13.74",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.74.zip",
+  "notes": "말하는 방식 기억('천천히 말해 줘', '좀 더 짧게 말해', '대답이 너무 길어')",
+  "sha256": "af02f9ad8d90318e28dc050da04ee9000565844a041c4962a0a0149083701bc1",
+  "size": 958746,
+  "sig": "cbkIOz+abfUI7Dzom5P8lMK6xPCqAUNe+2YNVCqNgqTQDUn7iIn3yKZ9kx3Ta6/x2AtUEYyFfP8Kdh6j1YAfCQ=="
+}
