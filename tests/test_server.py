@@ -966,3 +966,41 @@ def _fast_sleep(orig):
     async def s(sec, *a, **k):
         return await orig(min(sec, 0.01), *a, **k)
     return s
+
+
+def test_next_sentence_voice_starts_without_waiting(hubmod):
+    """둘째 문장 목소리는 첫 문장 목소리가 끝나길 기다리지 않고 만들기 시작. 보내는 순서는 그대로."""
+    def stream(system, msgs):
+        yield "첫 문장이에요. "
+        yield "둘째 문장이에요."
+
+    async def go():
+        h, _ = make(hubmod)
+        h.brain.ask_stream = stream
+        second_started = asyncio.Event()
+        overlapped = []
+
+        async def tts(t):
+            if t.startswith("둘째"):
+                second_started.set()
+                return b"ID3two"
+            try:
+                await asyncio.wait_for(second_started.wait(), 2)
+                overlapped.append(True)
+            except asyncio.TimeoutError:
+                overlapped.append(False)
+            return b"ID3one"
+        h.tts = tts
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "아무 얘기나 해 줘"}))
+            got = await _until(ws, "idle")
+            voices = [m for m in got if m["t"] == "voice"]
+            assert overlapped == [True]
+            import base64
+            assert [base64.b64decode(v["mp3"]) for v in voices] == [b"ID3one", b"ID3two"]
+        finally:
+            await c.close()
+    run(go())

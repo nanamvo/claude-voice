@@ -118,23 +118,29 @@ class Hub:
     async def say_to(self, ws, text: str, voice: bool = True, group: str = "") -> None:
         """글은 바로, 목소리는 문장마다 만들어서 첫 문장부터 먼저 보냄 (긴 대답도 빨리 말하기 시작).
         group 이 같으면 웹 앱이 한 말풍선에 이어 붙임 (흘려 받은 대답)."""
+        await self._say_finish(ws, await self._say_start(ws, text, voice, group))
+
+    async def _say_start(self, ws, text: str, voice: bool = True, group: str = "") -> list:
+        """글을 보내고 목소리 만들기를 바로 시작 (기다리지 않음). 보낼 목소리 목록을 돌려줌."""
         rid = uuid.uuid4().hex[:8]
         msg = {"t": "reply", "id": rid, "text": text}
         if group:
             msg["group"] = group
         await self.send(ws, msg)
         if not (voice and text):
-            return
-        parts = split_sentences(text)
-        jobs = [asyncio.create_task(self.tts(p)) for p in parts]
-        for i, (part, job) in enumerate(zip(parts, jobs)):
+            return []
+        return [(f"{rid}.{i}", p, asyncio.create_task(self.tts(p))) for i, p in enumerate(split_sentences(text))]
+
+    async def _say_finish(self, ws, items: list) -> None:
+        """만든 목소리를 순서대로 보냄."""
+        for vid, part, job in items:
             try:
                 mp3 = await job
-                await self.send(ws, {"t": "voice", "id": f"{rid}.{i}", "mp3": base64.b64encode(mp3).decode()})
+                await self.send(ws, {"t": "voice", "id": vid, "mp3": base64.b64encode(mp3).decode()})
             except Exception as e:  # noqa: BLE001
                 log.warning("목소리 만들기 실패: %s", type(e).__name__)
                 # 기기 안 목소리로라도 읽게 (조용히 글만 뜨지 않게)
-                await self.send(ws, {"t": "voice_fail", "id": f"{rid}.{i}", "text": part})
+                await self.send(ws, {"t": "voice_fail", "id": vid, "text": part})
 
     async def status(self) -> None:
         await self.broadcast({"t": "status", "pc_online": self.pc is not None,
@@ -200,8 +206,19 @@ class Hub:
         group = uuid.uuid4().hex[:8]
 
         async def speak_parts():
-            while (s := await parts.get()) is not None:
-                await self.say_to(ws, s, voice=voice, group=group)
+            # 문장이 오는 대로 목소리를 바로 만들기 시작하고 (앞 문장 목소리를 기다리지 않음), 보내는 건 순서대로
+            order: asyncio.Queue = asyncio.Queue()
+
+            async def deliver():
+                while (items := await order.get()) is not None:
+                    await self._say_finish(ws, items)
+            sender = asyncio.create_task(deliver())
+            try:
+                while (s := await parts.get()) is not None:
+                    order.put_nowait(await self._say_start(ws, s, voice=voice, group=group))
+            finally:
+                order.put_nowait(None)
+                await sender
         speaker = asyncio.create_task(speak_parts())
         on_part = lambda s: loop.call_soon_threadsafe(parts.put_nowait, s)  # noqa: E731
         try:
