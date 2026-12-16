@@ -20,10 +20,11 @@ def connect(server_url: str, code: str, timeout: float = 10) -> tuple[bool, str]
     if url and "://" not in url:
         url = "https://" + url
     base = server_link.http_url(url)
-    code = re.sub(r"\D", "", code or "")
+    raw = (code or "").strip().lower()
+    code = raw if re.fullmatch(r"[a-z0-9]{20,64}", raw) else re.sub(r"\D", "", raw)
     if not base:
         return False, "서버 주소는 https:// 로 시작해야 해요."
-    if len(code) != 6:
+    if len(code) != 6 and len(code) < 20:
         return False, "연결 번호 6자리를 넣어 주세요."
     req = urllib.request.Request(base + "/api/pair", data=json.dumps({"code": code}).encode(), method="POST",
                                  headers={"Content-Type": "application/json"})

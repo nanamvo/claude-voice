@@ -1404,10 +1404,20 @@ class SettingsWindow:
         self.l_pair = ttk.Label(row, text="", style="Sub.TLabel")
         self.l_pair.pack(side="left", padx=10)
         self._pair_job = None
-        r = self._row(t, "서버 처음 올리기 (Fly.io)",
-                      "Fly.io 가입과 결제 수단 등록, Fly.io 프로그램(flyctl) 설치를 마친 뒤 누르세요. 창이 열려서 로그인 확인, "
-                      "서버 올리기, 이 PC 연결까지 차례로 하고 휴대폰에 넣을 번호를 보여 줘요.")
-        self._btn(r, "서버 올리기", self._deploy_server).pack(anchor="w", pady=(4, 0))
+        r = self._row(t, "서버 처음 올리기 (Oracle 무료)",
+                      "1) '준비 글 복사'를 누르고 Oracle 서버 만들기 화면의 cloud-init 칸에 붙여 넣어요. "
+                      "2) 서버가 만들어지면 공인 IP 를 아래에 넣고 'Oracle 서버 연결'을 눌러요. "
+                      "서버가 켜질 때까지(보통 10분) 기다렸다가 이 PC 를 붙이고 휴대폰 번호를 보여 줘요.")
+        self._btn(r, "준비 글 복사", self._oracle_copy).pack(anchor="w", pady=(4, 0))
+        row = ttk.Frame(r)
+        row.pack(fill="x", pady=(6, 0))
+        ttk.Label(row, text="공인 IP", style="Sub.TLabel").pack(side="left")
+        self.e_oip = self._entry(row, "", width=18)
+        self.e_oip.pack(side="left", padx=6)
+        self.b_oconn = ttk.Button(row, text="Oracle 서버 연결", command=self._oracle_connect)
+        self.b_oconn.pack(side="left")
+        self.l_oracle = ttk.Label(r, text="", style="Sub.TLabel", wraplength=520)
+        self.l_oracle.pack(anchor="w", pady=(4, 0))
         r = self._row(t, "휴대폰으로 PC 켜기 준비",
                       "꺼진 PC를 휴대폰으로 켜려면(원격 켜기) 랜카드 설정이 필요해요. 누르면 관리자 확인 창이 뜨고, "
                       "'예'를 누르시면 랜카드 깨우기를 켜고 빠른 시작을 꺼요. 바이오스와 공유기 설정은 창에 나오는 안내대로 해 주세요.")
@@ -1445,6 +1455,60 @@ class SettingsWindow:
                     self.e_srvcode.delete(0, "end")
                     self.e_srv.delete(0, "end")
                     self.e_srv.insert(0, server_link.http_url(url if "://" in url else "https://" + url))
+            try:
+                self.after(0, done)
+            except Exception:  # noqa: BLE001
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def _oracle_copy(self):
+        """Oracle cloud-init 글을 클립보드에 (한 번용 번호는 .env 에만, 글에는 해시만)."""
+        import oracle_setup
+        try:
+            text = oracle_setup.make_script()
+        except Exception as e:  # noqa: BLE001
+            self.l_oracle.configure(text=f"준비 글을 못 만들었어요 ({type(e).__name__}). 업데이트 뒤에 다시 눌러 주세요.")
+            return
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.update()
+        self.l_oracle.configure(text="복사했어요. Oracle 화면의 cloud-init 칸에 Ctrl+V 로 붙여 넣어 주세요. "
+                                     "다시 누르면 새 번호로 바뀌니, 붙여 넣은 뒤에는 누르지 마세요.")
+
+    def _oracle_connect(self):
+        """공인 IP 로 Oracle 서버가 켜질 때까지 기다렸다가 연결하고, 휴대폰 번호를 받아 보여 줌."""
+        import threading
+        import oracle_setup
+        ip = self.e_oip.get().strip()
+        if not oracle_setup.site_url(ip):
+            self.l_oracle.configure(text="공인 IP 를 다시 확인해 주세요 (예: 152.70.1.2).")
+            return
+        self.b_oconn.state(["disabled"])
+
+        def say(msg):
+            try:
+                self.after(0, lambda: self.l_oracle.configure(text=msg))
+            except Exception:  # noqa: BLE001
+                pass
+
+        def work():
+            ok, msg = oracle_setup.connect(ip, progress=say)
+            got = None
+            url = oracle_setup.site_url(ip)
+            if ok:
+                import fallback_ai
+                import server_link
+                got = server_link.pair_code(url, fallback_ai.api_key("CLAUDE_SERVER_TOKEN"))
+
+            def done():
+                self.b_oconn.state(["!disabled"])
+                if not ok:
+                    self.l_oracle.configure(text=msg)
+                    return
+                self.e_srv.delete(0, "end")
+                self.e_srv.insert(0, url)
+                self.l_oracle.configure(text=f"연결했어요. 휴대폰에서 {url} 에 들어가 아래 6자리를 넣어 주세요.")
+                self._show_pair(got)
             try:
                 self.after(0, done)
             except Exception:  # noqa: BLE001

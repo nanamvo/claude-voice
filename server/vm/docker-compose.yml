@@ -8,7 +8,7 @@ services:
       dockerfile: server/Dockerfile
     restart: unless-stopped
     volumes:
-      - claude-data:/data
+      - ${CLAUDE_DATA:-claude-data}:/data   # Oracle 설치는 /opt/claude/data (서버 밖에 남음)
     expose:
       - "8787"
   caddy:
@@ -18,7 +18,7 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      - SITE=${SITE:?SITE 에 주소를 넣어 주세요 (예: 1-2-3-4.sslip.io)}
+      - "SITE=${SITE:?SITE 에 주소를 넣어 주세요, 예 1-2-3-4.sslip.io}"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

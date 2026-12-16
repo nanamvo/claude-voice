@@ -1,0 +1,62 @@
+#!/bin/bash
+# 클로드 서버 처음 설치 (Oracle 무료 서버, Ubuntu). 지훈님 PC 설정 창 '준비 글 복사'가 만든 글이에요.
+# 비밀번호·API 키는 들어 있지 않아요. 한 번용 연결 번호도 해시(지문)만 들어 있어요.
+set -eu
+exec >>/var/log/claude-setup.log 2>&1
+echo "== claude setup $(date) =="
+mkdir -p /opt/claude/data
+
+# 1) 한 번용 PC 연결 번호 (해시만, 3일 동안)
+EXP=$(( $(date +%s) + 259200 ))
+echo "{\"__CODEHASH__\": $EXP}" > /opt/claude/data/pair_codes.json
+
+# 2) 서버 방화벽에서 웹(80·443)만 열기 (Oracle Ubuntu 기본은 막혀 있음). Docker 깔기 전에 저장.
+export DEBIAN_FRONTEND=noninteractive
+iptables -I INPUT -p tcp -m multiport --dports 80,443 -m state --state NEW -j ACCEPT
+netfilter-persistent save || true
+
+# 3) 메모리 1GB 서버를 위한 2GB 스왑
+if [ ! -f /swapfile ]; then
+  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
+# 4) Ubuntu 기본 꾸러미만 설치
+apt-get update -y
+apt-get install -y docker.io docker-compose-v2 python3-cryptography ca-certificates
+systemctl enable --now docker
+
+# 5) 서명 확인 설치 프로그램 (우리 저장소의 서명된 버전만 받음)
+cat > /opt/claude/oracle_install.py <<'PYEOF'
+__INSTALLER__
+PYEOF
+chmod 700 /opt/claude/oracle_install.py
+
+# 6) 하루 한 번 서명된 새 버전이 있으면 업데이트 (새벽 4시 반 한국 시간 무렵)
+cat > /etc/systemd/system/claude-update.service <<'EOF'
+[Unit]
+Description=Claude server signed update
+After=network-online.target docker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/claude/oracle_install.py
+StandardOutput=append:/var/log/claude-update.log
+StandardError=append:/var/log/claude-update.log
+EOF
+cat > /etc/systemd/system/claude-update.timer <<'EOF'
+[Unit]
+Description=Daily Claude server update
+[Timer]
+OnCalendar=*-*-* 19:30:00 UTC
+RandomizedDelaySec=1800
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable claude-update.timer
+
+# 7) 처음 설치 (실패하면 5분 뒤 한 번 더)
+python3 /opt/claude/oracle_install.py --force || { sleep 300; python3 /opt/claude/oracle_install.py --force; }
+systemctl start claude-update.timer
+echo "== claude setup done $(date) =="

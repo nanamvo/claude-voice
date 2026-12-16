@@ -559,7 +559,8 @@ class Hub:
             self._pair.pop(code, None)          # 한 번 쓰면 끝
             log.info("다른 기기가 연결 번호로 연결됐어요.")
             return web.json_response({"token": self.token})
-        if re.fullmatch(r"\d{6}", code) and self._use_file_code(code, now):
+        if re.fullmatch(r"\d{6}|[a-z0-9]{20,64}", code) and self._use_file_code(code, now):
+            # 긴 번호는 Oracle 서버를 처음 만들 때 PC 가 만든 한 번용 번호 (서버엔 해시만 있음)
             log.info("서버에서 만든 연결 번호로 기기가 연결됐어요.")
             return web.json_response({"token": self.token})
         self._pair_fails.append(now)
