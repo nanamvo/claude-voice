@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.70",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.70.zip",
+  "notes": "휴대폰 연결 번호 버튼, 잘 안 들린 말은 되묻기, '3시' 는 오후 3시",
+  "sha256": "f80b278d5d7cafe5294e248cdccf85ce5aacee55e9a9171fc7144aff13f2d605",
+  "size": 952477,
+  "sig": "OiTkoqYCeb0DoMf5L+j/FTKgYes3lMuufPDkauVDRZLcRsgVTNhJZ2BQ0W2NurhhUkjA0lspOfzq8DDJhTQIDA=="
+}
