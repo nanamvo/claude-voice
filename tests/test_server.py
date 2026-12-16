@@ -839,3 +839,53 @@ def test_pc_ask_returns_none_when_offline():
     link = server_link.Link(object(), "https://x.example")
     assert link.ask("메모 뭐 있어") is None
     assert "memo_add" in server_link.SHARED_KINDS and "youtube" not in server_link.SHARED_KINDS
+
+
+def test_turns_shared_between_pc_and_phone(hubmod, monkeypatch):
+    """PC 에서 나눈 말은 서버 기록으로, 휴대폰에서 나눈 말은 PC 기억으로."""
+    import server_link
+    import convo_memory
+    monkeypatch.setenv("CLAUDE_SERVER_TOKEN", TOKEN)
+
+    class FakeBot:
+        _remote = None
+        settings = {}
+        _turns = []
+
+        def _stt_terms(self):
+            return []
+    took = []
+    monkeypatch.setattr(convo_memory, "add", lambda who, text, settings=None, _orig=convo_memory.add:
+                        (took.append((who, text)), _orig(who, text, settings))[1])
+
+    async def go():
+        h, _ = make(hubmod)
+        c = await _client(h, hubmod)
+        bot = FakeBot()
+        link = server_link.Link(bot, f"http://127.0.0.1:{c.port}")
+        try:
+            assert link.start()
+            for _ in range(100):
+                if link.online:
+                    break
+                await asyncio.sleep(0.05)
+            link.share_turn("user", "롤 켜 줘")
+            link.share_turn("me", "롤 켰어요.")
+            for _ in range(50):
+                if ("assistant", "롤 켰어요.") in took:
+                    break
+                await asyncio.sleep(0.05)
+            assert ("user", "롤 켜 줘") in took and ("assistant", "롤 켰어요.") in took
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "고마워"}))
+            await _until(ws, "idle")
+            for _ in range(50):
+                if ("user", "고마워") in bot._turns:
+                    break
+                await asyncio.sleep(0.05)
+            assert ("user", "고마워") in bot._turns and bot._turns[-1][0] == "me"
+        finally:
+            link.stop()
+            await c.close()
+    run(go())

@@ -781,6 +781,8 @@ class Assistant:
             self._after_reply()
             return
         link = getattr(self, "link", None)
+        if link is not None and link.server_pending and getattr(self, "_remote", None) is None:
+            self._note_turn("user", text)
         if link is not None and link.server_pending and getattr(self, "_remote", None) is None and self._ask_server(text):
             self._after_reply()     # 서버가 되물은 것(예: '언제 알려 드릴까요?')에 대한 대답
             return
@@ -802,6 +804,10 @@ class Assistant:
         turns.append((who, said))
         del turns[:-8]
         convo_memory.add("user" if who == "user" else "me", said, self.settings)
+        link = getattr(self, "link", None)
+        if link is not None and getattr(self, "_remote", None) is None and not getattr(self, "_via_server", False) \
+                and self.settings.get("remember_history", True):
+            link.share_turn(who, said)      # 휴대폰에서도 이어서 대화하게 서버 기록에
 
     def _dispatch(self, text: str, intent: Intent, follow_up: bool) -> None:
         """짧고 딱 맞는 말은 규칙대로 바로, 나머지는 AI 가 앞 대화·열린 창을 보고 판단."""
@@ -1278,8 +1284,12 @@ class Assistant:
         said = self.link.ask(text)
         if said is None:
             return False
-        for s in said:
-            self._say(s)
+        self._via_server = True     # 서버가 이미 기록함 → 다시 보내지 않음
+        try:
+            for s in said:
+                self._say(s)
+        finally:
+            self._via_server = False
         return True
 
     def run_intent(self, intent: Intent, text: str, follow_up: bool) -> None:

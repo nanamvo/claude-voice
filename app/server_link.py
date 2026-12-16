@@ -91,6 +91,33 @@ class Link:
         self.server_pending = bool(m.get("pending"))
         return [str(x) for x in (m.get("say") or [])][:6]
 
+    def share_turn(self, who: str, text: str) -> None:
+        """PC 에서 나눈 한 마디를 서버 대화 기록에 (기다리지 않음)."""
+        loop, ws = self._loop, self._ws
+        if not self.online or loop is None or ws is None or loop.is_closed() or not text:
+            return
+        msg = json.dumps({"t": "turn", "who": "user" if who == "user" else "me", "text": text[:200]},
+                         ensure_ascii=False)
+        try:
+            asyncio.run_coroutine_threadsafe(ws.send_str(msg), loop)
+        except RuntimeError:
+            pass
+
+    def _took_turns(self, items: list) -> None:
+        """휴대폰에서 나눈 말을 PC 기억에도 (다시 서버로 보내지 않음)."""
+        import convo_memory
+        settings = getattr(self.bot, "settings", None)
+        turns = getattr(self.bot, "_turns", None)
+        for it in items[:4]:
+            who = "user" if it.get("who") == "user" else "me"
+            text = str(it.get("text", "")).strip()[:200]
+            if not text:
+                continue
+            convo_memory.add(who, text, settings)
+            if turns is not None:
+                turns.append((who, text))
+                del turns[:-8]
+
     def start(self) -> bool:
         if not self.url or not token():
             log.info("서버 연결 안 함 (주소나 열쇠 없음)")
@@ -133,6 +160,8 @@ class Link:
                                 await self._send_terms(ws)
                             elif m.get("t") == "run":
                                 asyncio.create_task(self._run(ws, m))
+                            elif m.get("t") == "turns":
+                                self._took_turns(m.get("items") or [])
                             elif m.get("t") == "answer":
                                 fut = self._asks.get(str(m.get("id")))
                                 if fut and not fut.done():

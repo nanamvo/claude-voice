@@ -32,6 +32,7 @@ except AttributeError:
 sys.path.insert(0, str(HERE))
 
 import server_brain as brain_mod  # noqa: E402
+import convo_memory  # noqa: E402
 import services  # noqa: E402
 import weather as weather_mod  # noqa: E402
 import webpush  # noqa: E402
@@ -213,9 +214,15 @@ class Hub:
                 res.say.append("집 PC가 대답하지 않아요. 잠시 뒤 다시 말씀해 주세요.")
             else:
                 res.say.extend(said or ["했어요."])
+            convo_memory.add("user", text)               # PC 가 한 일도 서버 대화 기록에
+            convo_memory.add("assistant", " ".join(res.say))
         for line in res.say:
             await self.say_to(ws, line, voice=voice)
         await self.send(ws, {"t": "idle", "listen_again": bool(res.pending)})
+        if self.pc is not None and not res.to_pc:     # 휴대폰에서 나눈 말을 집 PC 도 알게 (이어서 대화)
+            await self.send(self.pc, {"t": "turns", "items": [
+                {"who": "user", "text": text[:200]},
+                {"who": "me", "text": " ".join(res.streamed + res.say)[:200]}]})
 
     async def ask_pc(self, text: str) -> list[str] | None:
         if not self.pc:
@@ -304,6 +311,12 @@ class Hub:
             fut = self.waiting.get(str(m.get("id")))
             if fut and not fut.done():
                 fut.set_result([str(s) for s in (m.get("said") or [])][:6])
+        elif t == "turn" and info.get("role") == "pc":
+            # 집 PC 에서 나눈 말: 휴대폰에서 '아까 PC에서 뭐라 했지'가 되게 서버 기록에
+            who = "user" if m.get("who") == "user" else "assistant"
+            said = str(m.get("text", "")).strip()[:200]
+            if said:
+                convo_memory.add(who, said)
         elif t == "ask" and info.get("role") == "pc":
             asyncio.create_task(self._pc_ask(ws, m))
         elif t == "terms" and info.get("role") == "pc":
@@ -323,8 +336,10 @@ class Hub:
             loop = asyncio.get_running_loop()
             async with self.lock:
                 try:
-                    res = await loop.run_in_executor(None, self.brain.handle, text)
+                    res = await loop.run_in_executor(None, lambda: self.brain.handle(text, None, False))
                     say = list(res.streamed) + list(res.say)
+                    if say:     # 들은 말은 PC 가 'turn'으로 보내고, 대답은 여기서 기록
+                        convo_memory.add("assistant", " ".join(say))
                 except Exception as e:  # noqa: BLE001
                     log.warning("PC 부탁 처리 실패: %s", type(e).__name__)
         await self.send(ws, {"t": "answer", "id": m.get("id"), "say": say[:6], "pending": bool(self.brain.pending)})

@@ -15,7 +15,10 @@ from tests_helpers_flow import make  # noqa: E402
 
 class FakeLink:
     def __init__(self, answer):
-        self.answer, self.asked, self.server_pending = answer, [], False
+        self.answer, self.asked, self.server_pending, self.shared = answer, [], False, []
+
+    def share_turn(self, who, text):
+        self.shared.append((who, text))
 
     def ask(self, text):
         self.asked.append(text)
@@ -60,3 +63,18 @@ def test_pc_commands_stay_on_pc_and_offline_falls_back():
 def test_schedule_question_is_not_history_recall():
     assert parse("오늘 일정 뭐야").kind != "recall"
     assert parse("어제 회의에서 본 거 다시 틀어줘").kind == "recall"
+
+
+def test_pc_turns_shared_once():
+    a = make()
+    a.link = FakeLink(["우유 사기, 기억해 둘게요."])
+    a.handle_text("볼륨 키워", False)
+    assert ("user", "볼륨 키워") in a.link.shared
+    a.link.shared.clear()
+    a.handle_text("메모해 우유 사기", False)
+    # 들은 말은 PC 가 보내고, 대답은 서버가 이미 기록 → 대답은 다시 안 보냄
+    assert a.link.shared == [("user", "메모해 우유 사기")]
+    a.settings["remember_history"] = False
+    a.link.shared.clear()
+    a.handle_text("볼륨 줄여", False)
+    assert a.link.shared == []

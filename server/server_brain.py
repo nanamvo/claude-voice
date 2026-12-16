@@ -77,13 +77,14 @@ class Brain:
         self.pending: dict | None = None
 
     # -------------------------------------------------------------- 진입점
-    def handle(self, heard: str, on_part=None) -> Result:
-        """on_part(문장): 대답 AI 를 흘려 받을 때 문장이 끝나는 대로 부름 (그 문장은 r.say 에 안 넣고 r.streamed 에)."""
-        self._on_part = on_part
+    def handle(self, heard: str, on_part=None, remember: bool = True) -> Result:
+        """on_part(문장): 대답 AI 를 흘려 받을 때 문장이 끝나는 대로 부름 (그 문장은 r.say 에 안 넣고 r.streamed 에).
+        remember=False: 대화 기록은 부른 쪽이 따로 남김 (집 PC 는 자기가 한 말을 'turn'으로 알려 줌)."""
+        self._on_part, self._keep = on_part, remember
         try:
             return self._handle(heard)
         finally:
-            self._on_part = None
+            self._on_part, self._keep = None, True
 
     def _handle(self, heard: str) -> Result:
         text = local_fix(heard or "", self.names).strip()
@@ -113,7 +114,7 @@ class Brain:
         return r
 
     def _remember(self, text: str, r: Result) -> None:
-        if r.say or r.streamed:
+        if (r.say or r.streamed) and getattr(self, "_keep", True):
             self.last_reply = " ".join(r.streamed + r.say)
             convo_memory.add("user", text)
             convo_memory.add("assistant", self.last_reply)
