@@ -410,7 +410,42 @@ MULTI_OK = {"open_app", "open_site", "close_app", "volume", "media", "youtube", 
             "window", "switch_window", "yt_key", "yt_speed", "time", "weather", "reminder", "find_file", "open_folder"}
 
 
+_LEAD = re.compile(r"^(?:(?:헤이\s*)?(?:클로드|클라우드|크로드)(?:야|아)?|어+|아+|음+|응|야|저기요?|혹시|그+|저)[\s,.~]+")
+_TAIL = re.compile(r"[\s,]+(?:빨리|좀|지금|얼른|제발|부탁해(?:요)?|부탁할게(?:요)?|당장|어서|ㅋ+)[\s?!.~]*$")
+_STEMS = r"(해|켜|커|꺼|거|열어|닫아|틀어|줄여|줄려|올려|낮춰|높여|멈춰|알려|알랴|넘겨|돌려|띄워|보여|찾아|읽어|적어|기억해)"
+_ENDS = re.compile(_STEMS + r"\s*(?:줘요|주라|줄래요?|주세요|주실래요?|주시겠어요|줄\s*수\s*있어(?:요)?|주면\s*돼|죠|좀|봐요?|볼래|봐줘)\s*[?!.~]*$")
+_SPELL = [(re.compile(r"(?<=\S)\s+커(줘|봐)"), r" 켜\1"), (re.compile(r"(?<=\S)\s+거(줘|봐)"), r" 꺼\1"),
+          (re.compile(r"줄려"), "줄여"), (re.compile(r"보륨|볼룸"), "볼륨"), (re.compile(r"알랴"), "알려")]
+
+
+def tidy_request(text: str) -> str:
+    """빨리·뭉개 말할 때 붙는 군말과 끝맺음을 걷어 냄: '어 클로드 카톡 커주라 빨리' → '카톡 켜줘'.
+    명령으로 못 알아들었을 때만 다시 보는 용도 (원래 말로 알아들으면 그대로 씀)."""
+    t = (text or "").strip()
+    for _ in range(3):
+        n = _LEAD.sub("", t)
+        n = _TAIL.sub("", n).strip()
+        if n == t:
+            break
+        t = n
+    for pat, rep in _SPELL:
+        t = pat.sub(rep, t)
+    t = _ENDS.sub(lambda m: {"커": "켜", "거": "꺼", "줄려": "줄여", "알랴": "알려"}.get(m.group(1), m.group(1)) + "줘", t)
+    return t.strip()
+
+
 def parse(text: str, learned: list[dict] | None = None) -> Intent:
+    one = _parse_two(text, learned)
+    if one.kind == "chat":
+        tidy = tidy_request(text)
+        if tidy and tidy != text.strip():
+            two = _parse_two(tidy, learned)
+            if two.kind not in ("chat", "empty"):
+                return two
+    return one
+
+
+def _parse_two(text: str, learned: list[dict] | None = None) -> Intent:
     one = _parse_one(text, learned)
     t = normalize(text)
     if one.kind in MULTI_OK and not re.search(r"(고|서|그리고)\s", t):
