@@ -414,3 +414,77 @@ def test_streamed_answer_speaks_first_sentence_early(hubmod):
         finally:
             await c.close()
     run(go())
+
+
+def test_weather_answer_from_server(hubmod):
+    sys.path.insert(0, str(SERVER))
+    import weather
+
+    def fake_get(url):
+        if "geocoding" in url:
+            return {"results": [{"latitude": 35.1, "longitude": 129.0, "name": "부산"}]}
+        return {"current": {"temperature_2m": 3.4, "weather_code": 0},
+                "daily": {"weather_code": [0, 61, 3], "temperature_2m_max": [7.2, 5, 6],
+                          "temperature_2m_min": [-1.6, 1, 0], "precipitation_probability_max": [10, 80, 20]}}
+    assert weather.answer("부산 날씨 어때", get=fake_get) == "부산은 지금 3도이고 맑아요. 오늘은 최고 7도, 최저 -2도예요."
+    assert "우산을 챙기세요" in weather.answer("내일 비 와?", get=fake_get)
+    assert "내일은 비가 와요" in weather.answer("내일 비 와?", get=fake_get)
+
+    async def go():
+        h, calls = make(hubmod)
+        h.brain.weather = lambda t: weather.answer(t, get=fake_get)
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "오늘 날씨 어때"}))
+            got = await _until(ws, "idle")
+            assert "맑아요" in replies(got)[0] and not calls["ai"]
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_web_question_goes_to_pc_when_no_search(hubmod):
+    async def go():
+        h, calls = make(hubmod)
+        c = await _client(h, hubmod)
+        try:
+            pc = await _join(c, role="pc")
+            await _until(pc, "welcome")
+            web_ = await _join(c)
+            await _until(web_, "welcome")
+
+            async def pc_side():
+                while True:
+                    m = json.loads((await pc.receive()).data)
+                    if m["t"] == "run":
+                        await pc.send_str(json.dumps({"t": "done", "id": m["id"], "said": ["삼성전자는 지금 10만 원이에요."]}))
+                        return
+            task = asyncio.create_task(pc_side())
+            await web_.send_str(json.dumps({"t": "say", "text": "삼성전자 주가 얼마야"}))
+            got = await _until(web_, "idle")
+            await task
+            assert "10만 원" in replies(got)[0]
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_web_question_without_pc_is_honest(hubmod):
+    seen = {}
+
+    async def go():
+        h, _ = make(hubmod)
+        orig = h.brain.ask_ai
+        h.brain.ask_ai = lambda s, m: (seen.setdefault("s", s), orig(s, m))[1]
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "뉴스 알려줘"}))
+            await _until(ws, "idle")
+            assert "웹 검색을 못 해" in seen["s"]
+        finally:
+            await c.close()
+    run(go())

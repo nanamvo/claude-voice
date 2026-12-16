@@ -33,6 +33,7 @@ sys.path.insert(0, str(HERE))
 
 import server_brain as brain_mod  # noqa: E402
 import services  # noqa: E402
+import weather as weather_mod  # noqa: E402
 
 log = logging.getLogger("hub")
 PC_WAIT = 25.0
@@ -72,7 +73,7 @@ def split_sentences(text: str, least: int = 14) -> list[str]:
 
 
 class Hub:
-    def __init__(self, token: str, ai=None, stt=None, tts=None, stream=None):
+    def __init__(self, token: str, ai=None, stt=None, tts=None, stream=None, weather_fn=None):
         self.token = token
         self.clients: dict[web.WebSocketResponse, dict] = {}
         self.pc: web.WebSocketResponse | None = None
@@ -83,7 +84,9 @@ class Hub:
         import reminders as rem_mod
         self.reminders = rem_mod.Reminders(self._due_from_thread)
         self.brain = brain_mod.Brain(ai or services.ask_ai, self.reminders, lambda: self.pc is not None,
-                                     ask_stream=stream if stream is not None else (None if ai else services.ask_ai_stream))
+                                     ask_stream=stream if stream is not None else (None if ai else services.ask_ai_stream),
+                                     weather=weather_fn or (None if ai else weather_mod.answer),
+                                     web=lambda: (services.ask_web if services.web_ready() else None) if not ai else None)
         self.loop: asyncio.AbstractEventLoop | None = None
         self.http = None
         from config import load_json

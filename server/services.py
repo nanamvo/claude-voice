@@ -153,6 +153,30 @@ def ask_ai_stream(system: str, messages: list[dict]):
                         yield piece
 
 
+def web_ready() -> bool:
+    return bool(key("ANTHROPIC_API_KEY"))
+
+
+def ask_web(system: str, messages: list[dict]) -> str:
+    """실시간 정보가 필요한 질문: Claude 의 웹 검색 도구로 찾아서 짧게 대답 (Claude 키가 있을 때만)."""
+    import anthropic
+    client = anthropic.Anthropic(api_key=key("ANTHROPIC_API_KEY"), timeout=45.0)
+    msgs = _alternate(messages)
+    tools = [{"type": "web_search_20260318", "name": "web_search", "max_uses": 3,
+              "user_location": {"type": "approximate", "country": "KR", "timezone": "Asia/Seoul"}}]
+    for _ in range(3):
+        resp = client.messages.create(model=os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"), max_tokens=900,
+                                      system=system + "\n웹에서 찾은 내용으로 짧게 말하듯 대답하고, 출처 이름은 한 번만 말한다.",
+                                      messages=msgs, tools=tools, output_config={"effort": "low"})
+        if resp.stop_reason == "pause_turn":
+            msgs = msgs + [{"role": "assistant", "content": resp.content}]
+            continue
+        if resp.stop_reason == "refusal":
+            return "그건 제가 찾아 드리기 어려워요."
+        return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
+    return ""
+
+
 def _ask_claude(system: str, messages: list[dict]) -> str:
     import anthropic
     client = anthropic.Anthropic(api_key=key("ANTHROPIC_API_KEY"), timeout=25.0)

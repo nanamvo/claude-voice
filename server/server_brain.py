@@ -30,7 +30,7 @@ convo_memory._DROP_SEC = 14 * 86400
 log = logging.getLogger("brain")
 
 # 서버에서 바로 하는 일 (PC 가 없어도 됨)
-SERVER_KINDS = {"memo_add", "memo_read", "recipe_forget", "time", "date", "calc", "reminder", "reminder_ask",
+SERVER_KINDS = {"search", "memo_add", "memo_read", "recipe_forget", "time", "date", "calc", "reminder", "reminder_ask",
                 "reminder_list", "reminder_cancel", "chat", "web_answer", "help", "thanks", "hush", "empty",
                 "wake_only", "version", "repeat", "recall"}
 
@@ -58,12 +58,15 @@ class Result:
 
 
 class Brain:
-    def __init__(self, ask_ai, reminders=None, pc_online=lambda: False, ask_stream=None):
+    def __init__(self, ask_ai, reminders=None, pc_online=lambda: False, ask_stream=None,
+                 weather=None, web=None):
         """ask_ai(system, messages) -> str. ask_stream(system, messages) -> 글 조각들 (있으면 문장마다 바로 말함).
         reminders: app/reminders.Reminders."""
         self.ask_ai = ask_ai
         self.ask_stream = ask_stream
         self._on_part = None
+        self.weather = weather      # weather(text) -> 말 (Open-Meteo)
+        self.web = web              # web(system, messages) -> 말 (웹 검색, Claude 키가 있을 때만), 없으면 None
         self.names: list[str] = []   # 집 PC 가 알려 준 자주 부르는 이름 (받아쓰기 힌트·고쳐 듣기)
         self.reminders = reminders
         self.pc_online = pc_online
@@ -222,16 +225,43 @@ class Brain:
         self._chat(p, text, r, extra=extra)
 
     def _web_answer(self, p, text, r):
-        self._chat(p, text, r)
+        """실시간 정보: 날씨는 서버가 바로, 나머지는 웹 검색 → 없으면 집 PC → 그것도 없으면 아는 만큼 솔직히."""
+        import weather as weather_mod
+        if self.weather and weather_mod.is_weather(text):
+            try:
+                r.say.append(self.weather(text))
+                return
+            except Exception as e:  # noqa: BLE001
+                log.warning("날씨 실패: %s", type(e).__name__)
+        if self.web and self.web() is not None:
+            try:
+                ans = self.web()(self._system(), self._history() + [{"role": "user", "content": text}])
+                if ans:
+                    r.say.append(ans)
+                    return
+            except Exception as e:  # noqa: BLE001
+                log.warning("웹 검색 실패: %s", type(e).__name__)
+        if self.pc_online():
+            r.to_pc = text      # 집 PC 의 Claude 가 검색해서 대답
+            return
+        self._chat(p, text, r, extra="\n\n지금은 웹 검색을 못 해. 최신 정보가 필요한 질문이면 확실한 것만 말하고, "
+                                     "모르면 지금은 실시간으로 찾아볼 수 없다고 짧게 말해.")
+
+    _search = _web_answer
+
+    def _history(self):
+        return [{"role": "user" if who == "user" else "assistant", "content": t}
+                for who, t in convo_memory.recent(3 * 3600, 16)]
+
+    def _system(self, extra: str = "") -> str:
+        memo = convo_memory.memo_note({})
+        return SYSTEM + (f"\n\n{USER}님이 기억해 달라고 한 것:\n{memo}" if memo else "") + \
+            f"\n\n지금은 {datetime.now():%Y-%m-%d %H:%M} (한국 시간)." + extra
 
     def _chat(self, p, text, r, extra: str = ""):
         # 서버는 집 PC 보다 길게 기억: 최근 3시간 안의 대화 16마디까지 이어서
-        msgs = [{"role": "user" if who == "user" else "assistant", "content": t}
-                for who, t in convo_memory.recent(3 * 3600, 16)]
-        msgs.append({"role": "user", "content": text})
-        memo = convo_memory.memo_note({})
-        system = SYSTEM + (f"\n\n{USER}님이 기억해 달라고 한 것:\n{memo}" if memo else "") + \
-            f"\n\n지금은 {datetime.now():%Y-%m-%d %H:%M} (한국 시간)." + extra
+        msgs = self._history() + [{"role": "user", "content": text}]
+        system = self._system(extra)
         failed = False
         if self.ask_stream and self._on_part:
             try:
