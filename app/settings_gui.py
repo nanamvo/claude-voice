@@ -887,7 +887,7 @@ class SettingsWindow:
         self._check(r, "알림 오면 읽어 주기", self.v_notify).pack(anchor="w")
         self.v_notify_speak = tk.BooleanVar(value=bool(self.s.get("notify_speak", True)))
         self._check(r, "소리 내서 읽기 (끄면 노치에만 띄움)", self.v_notify_speak).pack(anchor="w")
-        ttk.Label(r, text="읽을 앱 (쉼표로 구분, 비우면 전부. 예: 카카오톡, 디스코드)").pack(anchor="w", pady=(6, 0))
+        ttk.Label(r, text="읽을 앱 (기본: 카카오톡만. 쉼표로 더하기, 예: 카카오톡, 디스코드. 비우면 전부)").pack(anchor="w", pady=(6, 0))
         self.v_notify_apps = tk.StringVar(value=str(self.s.get("notify_apps", "")))
         self._entry(r, textvariable=self.v_notify_apps).pack(fill="x")
         self.v_game_quiet = tk.BooleanVar(value=bool(self.s.get("game_quiet", True)))
@@ -1539,6 +1539,8 @@ class SettingsWindow:
         s["notify_enabled"] = bool(self.v_notify.get())
         s["notify_speak"] = bool(self.v_notify_speak.get())
         s["notify_apps"] = self.v_notify_apps.get().strip()
+        if s["notify_apps"] != str(self.s.get("notify_apps", "")):
+            s["notify_apps_chosen"] = True   # 직접 고친 값은 앞으로 기본값이 바뀌어도 그대로
         s["game_quiet"] = bool(self.v_game_quiet.get())
         new_order = ORDERS[max(0, self.cb_order.current())][0]
         if new_order[:3] != [fb.ALIASES.get(x, x) for x in (self.s.get("ai_order") or fb.DEFAULT_ORDER)][:3]:

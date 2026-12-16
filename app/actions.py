@@ -38,20 +38,118 @@ def open_url(url: str) -> None:
         webbrowser.open(url)
 
 
-def first_youtube_video(query: str, timeout: float = 1.2) -> str | None:
-    """유튜브 검색 결과의 첫 영상 주소. 페이지 글자만 읽고 아무것도 실행하지 않음. 실패하면 None."""
-    if os.environ.get("CLAUDE_VOICE_DRYRUN") == "1":
-        return None
+def _yt_fetch(query: str, timeout: float) -> str:
     import urllib.request
     url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote(query)
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "ko-KR,ko;q=0.9"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            html = r.read(1_500_000).decode("utf-8", "ignore")
-    except Exception:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(1_500_000).decode("utf-8", "ignore")
+
+
+def parse_youtube_results(html: str, limit: int = 8) -> list[tuple[str, str]]:
+    """검색 결과 페이지 글자에서 (영상 id, 제목) 목록. 아무것도 실행하지 않음."""
+    import json as _json
+    out: list[tuple[str, str]] = []
+    for m in re.finditer(r'"videoRenderer":\{"videoId":"([\w-]{11})"', html):
+        vid = m.group(1)
+        if any(v == vid for v, _ in out):
+            continue
+        chunk = html[m.end(): m.end() + 4000]
+        t = re.search(r'"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"', chunk) or \
+            re.search(r'"title":\{"simpleText":"((?:[^"\\]|\\.)*)"', chunk)
+        title = ""
+        if t:
+            try:
+                title = _json.loads('"' + t.group(1) + '"')
+            except ValueError:
+                title = t.group(1)
+        out.append((vid, title))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def title_score(query: str, title: str) -> float:
+    """말한 제목이 영상 제목과 얼마나 비슷한지 (받아쓰기가 조금 틀려도: 제목 안 비슷한 부분을 찾음)."""
+    from text_utils import sound_key
+    q = sound_key(query)
+    t = sound_key(title)
+    if not q or not t:
+        return 0.0
+    if q in t:
+        return 1.0
+    n = len(q)
+    best = similarity(q, t)
+    for i in range(0, max(1, len(t) - n + 1)):
+        for w in (n - 1, n, n + 1):
+            if w > 0 and i + w <= len(t):
+                best = max(best, similarity(q, t[i:i + w]))
+    return best
+
+
+def pick_youtube_video(query: str, results: list[tuple[str, str]], hints: list[str] | None = None) -> str | None:
+    """검색 결과에서 말한 제목(과 화면에 보이던 제목)에 가장 맞는 영상 id. 첫 번째를 무조건 고르지 않음."""
+    if not results:
         return None
-    m = re.search(r'"videoRenderer":\{"videoId":"([\w-]{11})"', html) or re.search(r'"videoId":"([\w-]{11})"', html)
-    return "https://www.youtube.com/watch?v=" + m.group(1) if m else None
+    wants = [query] + [h for h in (hints or []) if h]
+    scored = []
+    for rank, (vid, title) in enumerate(results):
+        sc = max(title_score(w, title) for w in wants) - 0.02 * rank   # 비슷하면 위쪽 결과
+        scored.append((sc, rank, vid, title))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    sc, rank, vid, title = scored[0]
+    if rank:
+        log.info("유튜브: 첫 결과 대신 %d번째를 고름 (%.2f) %r", rank + 1, sc, title)
+    return vid
+
+
+def search_variants(query: str) -> list[str]:
+    """찾을 말 목록: 원래 말 + (다르면) 소리 나는 대로 바꾼 말을 낱말 사이 띄어 쓴 것."""
+    from text_utils import liaison
+    out = [query]
+    words = []
+    for w in query.split():
+        words.append(liaison(w))
+    v = " ".join(words)
+    if v != query:
+        out.append(v)
+    # 낱말 경계를 넘는 경우도 ('북어 나옴' 처럼 띄어 받아쓴 것)
+    v2 = liaison(query)
+    if all(v2 != o.replace(" ", "") for o in out):
+        out.append(v2)
+    return out[:3]
+
+
+def first_youtube_video(query: str, timeout: float = 1.5, hints: list[str] | None = None) -> str | None:
+    """유튜브 검색 결과 중 말한 제목에 가장 맞는 영상 주소. 페이지 글자만 읽음. 실패하면 None."""
+    if os.environ.get("CLAUDE_VOICE_DRYRUN") == "1":
+        return None
+    # 받아쓰기가 같은 소리의 다른 글자로 적었을 수 있어서('북어나옴' = '부거나옴') 소리 나는 대로 바꾼 말로도 같이 찾음
+    queries = search_variants(query)
+    pages: dict[str, str] = {}
+
+    def _get(q: str) -> None:
+        try:
+            pages[q] = _yt_fetch(q, timeout)
+        except Exception:  # noqa: BLE001
+            pass
+    import threading as _th
+    ths = [_th.Thread(target=_get, args=(q,), daemon=True) for q in queries]
+    for th in ths:
+        th.start()
+    for th in ths:
+        th.join(timeout + 0.3)
+    results: list[tuple[str, str]] = []
+    for q in queries:   # 원래 말 결과가 앞
+        for r in parse_youtube_results(pages.get(q, "")):
+            if all(r[0] != v for v, _ in results):
+                results.append(r)
+    vid = pick_youtube_video(query, results, hints)
+    html = pages.get(query, "")
+    if not vid:
+        m = re.search(r'"videoId":"([\w-]{11})"', html)
+        vid = m.group(1) if m else None
+    return "https://www.youtube.com/watch?v=" + vid if vid else None
 
 
 last_video = ""   # 마지막으로 바로 튼 영상 주소 (최근 기록용)
@@ -94,8 +192,8 @@ def youtube_app_cmd(refresh_sec: float = 600) -> list | None:
     try:
         import app_finder
         for e in app_finder.scan_shortcuts():
-            if e.name.replace(" ", "").lower() in ("youtube", "유튜브") and e.path.lower().endswith(".lnk"):
-                cmd = parse_app_shortcut(*_read_lnk(e.path))
+            if e.name.replace(" ", "").lower() in ("youtube", "유튜브") and e.target.lower().endswith(".lnk"):
+                cmd = parse_app_shortcut(*_read_lnk(e.target))
                 if cmd:
                     found = cmd
                     break
@@ -119,11 +217,34 @@ def open_youtube(url: str) -> None:
     open_url(url)
 
 
-def youtube(query: str | None = None, play: bool = False) -> bool:
-    """play=True 면 첫 영상을 바로 틈. 바로 틀었으면 True."""
+_YT_DROP = {"클로드", "유튜브", "유투브", "youtube", "앱", "창", "화면", "보고", "거", "것", "그", "저", "저거", "그거",
+            "영상", "동영상", "좀", "틀어", "틀어줘", "틀어줄래", "틀어달라고", "줘", "재생", "재생해줘", "해줘",
+            "켜", "켜줘", "주세요", "달라고", "제목", "이거", "에서", "앱에서", "유튜브에서", "유튜브앱에서"}
+_YT_TAIL = ("에서", "으로", "를", "을", "로")
+
+
+def spoken_title(text: str) -> str:
+    """사람이 실제로 한 말에서 영상 제목 부분만 (AI 가 검색어를 바꿔 버려도 원래 말과도 비교하려고)."""
+    out = []
+    for w in normalize(text or "").split():
+        if w in _YT_DROP:
+            continue
+        if w.startswith(("유튜브", "유투브")) or w.startswith("틀어"):
+            continue
+        out.append(w)
+    if out:
+        for tail in _YT_TAIL:      # 마지막 말 '…영상을' 같은 조사만 떼기
+            if out[-1].endswith(tail) and len(out[-1]) > len(tail) + 1:
+                out[-1] = out[-1][: -len(tail)]
+                break
+    return " ".join(out).strip()
+
+
+def youtube(query: str | None = None, play: bool = False, hints: list[str] | None = None) -> bool:
+    """play=True 면 말한 제목과 가장 맞는 영상을 바로 틈. 바로 틀었으면 True."""
     global last_video
     if query and play:
-        video = first_youtube_video(query)
+        video = first_youtube_video(query, hints=hints)
         if video:
             last_video = video
             open_youtube(video)

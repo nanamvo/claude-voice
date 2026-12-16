@@ -184,6 +184,8 @@ class Speaker:
             got = self._synth_supertonic(text, alt)
             if got:
                 self._note_used(alt, "인터넷 목소리 서버가 응답하지 않아서")
+                log.info("고른 목소리 대신 PC 목소리로 말함 (%s -> %s): %r", voice, alt, text[:30])
+                self._refill_later(text)
                 return got
         self._why_local = "인터넷 목소리 서버가 응답하지 않아서"
         return None
@@ -487,6 +489,31 @@ class Speaker:
         """말로 멈춤: 지금 말을 끊고, 같은 대답의 남은 말도 잠깐 하지 않음."""
         self.hush_until = time.time() + hush
         self._stop.set()
+
+    def _refill_later(self, text: str) -> None:
+        """이번엔 다른 목소리로 말했지만, 다음에 같은 말은 고른 목소리로 나오게 뒤에서 다시 만들어 둠 (짧은 말만)."""
+        if len(text) > 40 or getattr(self, "_refilling", None) == text:
+            return
+        self._refilling = text
+
+        def run():
+            time.sleep(3)
+            old = self.synth_timeout
+            try:
+                self.synth_timeout = max(old, 15.0)
+                path = self._cache_file(text, self.voice)
+                if not (path.exists() and path.stat().st_size > 0):
+                    import edge_tts
+                    asyncio.run(asyncio.wait_for(
+                        edge_tts.Communicate(text, self.voice, rate=self.rate, pitch=self.pitch).save(str(path)),
+                        timeout=self.synth_timeout))
+            except Exception as e:  # noqa: BLE001
+                log.info("고른 목소리로 다시 만들기 실패: %s", e or type(e).__name__)
+            finally:
+                self.synth_timeout = old
+                self._refilling = None
+        if not supertonic_tts.is_voice(self.voice) and self.voice != "local":
+            threading.Thread(target=run, daemon=True, name="tts-refill").start()
 
     def warm(self, phrases: list[str]) -> None:
         """자주 쓰는 짧은 대답을 미리 만들어 두면 반응이 빨라집니다."""

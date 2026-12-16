@@ -86,6 +86,9 @@ def load_settings() -> dict:
                 # 2026-12-13 지훈이 Claude 를 먼저 쓰기로 정함: 설정 창에서 직접 고른 표시가 없는 예전 순서는 새 기본값으로
                 if "ai_order" in user and not user.get("ai_order_chosen"):
                     user.pop("ai_order")
+                # 2026-12-15 지훈: "알림은 카톡만 나머지는 읽지 마" — 설정 창에서 직접 고친 표시가 없는 예전 값은 카톡만
+                if "notify_apps" in user and not user.get("notify_apps_chosen"):
+                    user.pop("notify_apps")
                 settings.update(user)
             except (OSError, json.JSONDecodeError):
                 pass

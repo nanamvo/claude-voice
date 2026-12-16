@@ -135,7 +135,11 @@ SYSTEM = """너는 한국어 음성비서의 '할 일 고르기' 담당이야. �
 - '창 말고 유튜브 앱' (방금: 사용자가 유튜브 창을 올려 달라고 함) -> switch_window(유튜브)
 - '지금 재생 중인 유튜브 말이야' -> switch_window(유튜브)
 - '유희왕 유튜브 창 아래로 내려가 있는 거' (받아쓰기 오류, 열린 창에 유튜브) -> switch_window(유튜브)
-- '디스코드 좀 앞으로' -> switch_window(디스코드)"""
+- '디스코드 좀 앞으로' -> switch_window(디스코드)
+- '유튜브 앱에서 님도 하셈 부거 나옴 틀어 줘' -> youtube(님도 하셈 부거 나옴, play=true)  (제목이 있으면 틀기. 유튜브 앱 창에서 저절로 열림)
+- '나는 유튜브 앱에서 틀어 달라고 했는데 왜 크롬에서 틀어' (최근: youtube 님도 하셈 부거 나옴) -> youtube(님도 하셈 부거 나옴, play=true)
+- '아니, 크롬 창은 닫고 유튜브 앱에서 틀어달라고' (최근: youtube 님도 하셈 부거 나옴) -> close_app(크롬), youtube(님도 하셈 부거 나옴, play=true)
+- '저거 크롬은 꺼 줘' -> close_app(크롬)  (아니·저거·지금 같은 군말은 이름에서 빼)"""
 
 
 def _recent_text(recent: list[dict]) -> str:
@@ -480,9 +484,13 @@ def to_intents(calls: list[tuple[str, dict]], text: str):
             url = site_url(nm)
             out.append(("open_site", {"name": nm, "url": url}) if url else ("search", {"query": nm, "engine": "google"}))
         elif name == "close_app" and _s(a.get("name")):
-            out.append(("close_app", {"name": _s(a["name"], 60)}))
+            from pc_commands import _clean_name
+            nm = re.sub(r"\s*\(.*?\)\s*", " ", _s(a["name"], 60)).strip()
+            out.append(("close_app", {"name": _clean_name(nm) or nm or _s(a["name"], 60)}))
         elif name == "switch_window" and _s(a.get("name")):
-            out.append(("switch_window", {"name": _s(a["name"], 60)}))
+            # '유튜브 (chrome 웹앱 창)' 처럼 목록 설명까지 붙여 오면 이름만
+            nm = re.sub(r"\s*\(.*?\)\s*", " ", _s(a["name"], 60)).strip() or _s(a["name"], 60)
+            out.append(("switch_window", {"name": nm}))
         elif name == "window" and a.get("op") in ("min", "max", "close", "desktop", "fullscreen"):
             out.append(("window", {"op": a["op"]}))
         elif name == "youtube" and _s(a.get("query")):

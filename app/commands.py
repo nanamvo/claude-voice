@@ -643,6 +643,11 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         vague = bool(re.search(r"\s(해 ?줘|해 ?줄래|해 ?봐|해)$", q))
         q = re.sub(r"\s(해 ?줘|해 ?줄래|해 ?봐|해)$", "", q)
         q = re.sub(r"\s*(을|를|좀)$", "", _strip_filler(q)).strip()
+        # '유튜브 앱에서 님도 하셈 부거 나옴 틀어 줘' — 제목이 있고 틀라는 말이면 (앱 창에서) 바로 틀기
+        titled = bool(q) and play and not re.search(
+            r"(^|\s)(창|앱|어플|거|것|그거|저거|이거)(\s|$)|(재생\s*중|틀어\s*놓은|켜\s*놓은|말이야|말고|달라고|라니까|했는데|위로|아래로|앞으로)", q + " " + t)
+        if titled:
+            return Intent("youtube", {"query": q, "play": True})   # 유튜브 앱이 깔려 있으면 앱 창에서 열림
         # '창 말고 유튜브 앱', '지금 재생 중인 유튜브 말이야', '유튜브 앱 창 위로' — 검색이 아니라 떠 있는 유튜브 창 얘기
         if not re.search(r"(검색|찾아)", t) and (
                 re.search(r"(유튜브|유투브|youtube)\s*(앱|어플)", t)

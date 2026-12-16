@@ -35,7 +35,7 @@ from reminders import Reminders
 from stt import WhisperSTT
 from stt_deepgram import DeepgramSTT
 from commands import _has as _has_word  # noqa: E402
-from text_utils import find_wake, has_end_phrase, is_no, is_yes, normalize, similarity, strip_ai_tags
+from text_utils import correction_rest, find_wake, has_end_phrase, is_no, is_yes, normalize, similarity, strip_ai_tags
 from tts import Speaker
 
 log = logging.getLogger("assistant")
@@ -173,7 +173,8 @@ class Assistant:
         threading.Thread(target=actions.youtube_app_cmd, daemon=True, name="yt-app").start()   # 유튜브 앱 미리 찾기
         threading.Thread(target=self.speaker.warm,
                          args=([self.settings.get("wake_reply", "네"), "저장했어요", "네, 들어갈게요",
-                                "정말 컴퓨터를 끌까요?", "취소했어요",
+                                "정말 컴퓨터를 끌까요?", "취소했어요", "알겠어요.", "네", "그대로 둘게요.", "멈출게요.",
+                                "멈췄어요.", "유튜브 앞으로 가져왔어요.", "유튜브 열었어요.",
                                 self.settings.get("filler_phrase") or "잠시만요"],), daemon=True).start()
         if self.start_audio:
             model = models_dir() / "vosk-model-small-ko-0.22"
@@ -854,7 +855,8 @@ class Assistant:
                 self._say(f"유튜브에서 '{q}' 찾아 볼까요?")
                 return
             if q and p.get("play"):
-                played = actions.youtube(q, play=True)
+                hint = actions.spoken_title(text)
+                played = actions.youtube(q, play=True, hints=[hint] if hint and hint != q else None)
                 self._remember("youtube", text, q, getattr(actions, "last_video", "") if played else "",
                                {"play": bool(played)})
                 self._say(f"{q} 틀어 드릴게요." if played else f"유튜브에서 {q} 찾았어요.")
@@ -1242,7 +1244,8 @@ class Assistant:
                                                                          name_ + " 켜줘", False), "close")
             self._remember("close_app", text, p["name"])
             self._say(f"{p['name']} 닫았어요.")
-        elif k == "switch_window" and p["name"].replace(" ", "").lower() in ("유튜브", "유투브", "youtube"):
+        elif k == "switch_window" and re.sub(r"\(.*?\)|\s", "", p["name"]).lower() in ("유튜브", "유투브", "youtube",
+                                                                                         "유튜브앱", "youtube앱"):
             if not self._youtube_front():
                 actions.youtube(None)
                 self._say("유튜브 열었어요.")
@@ -1550,6 +1553,10 @@ class Assistant:
         pd = self.pending
         self.pending = None
         typ = pd["type"]
+        # '아니, 크롬은 닫고 유튜브 앱에서 틀어달라고' — 거절이 아니라 고쳐 말한 새 명령: 앞 대화를 보고 다시 판단
+        if typ in ("rule_confirm", "clarify") and correction_rest(text):
+            log.info("되물음에 고쳐 말함 -> 새 명령으로 다시 판단")
+            return False
         if typ == "voice_samples_ok":
             held, self._held_sample = self._held_sample, None
             if is_yes(text) or is_no(text):
@@ -2350,7 +2357,7 @@ class Assistant:
         lab = history.label(d)
         if k == "youtube":
             if target:
-                actions.open_url(target)
+                actions.open_youtube(target) if "youtube.com/" in target else actions.open_url(target)
                 self._say(f"{lab} 다시 틀었어요.")
             elif d.get("play"):
                 played = actions.youtube(title, play=True)

@@ -162,7 +162,7 @@
   "voice_samples": null,
   "notify_enabled": true,
   "notify_speak": true,
-  "notify_apps": "",
+  "notify_apps": "카카오톡",
   "notify_voice": "auto",
   "notify_mode": "chosen",
   "game_quiet": true,

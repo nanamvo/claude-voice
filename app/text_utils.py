@@ -132,6 +132,19 @@ def is_no(text: str) -> bool:
     return any(w in n for w in NO_WORDS)
 
 
+_NO_LEAD = re.compile(r"^(아니\s*그게\s*아니라|그게\s*아니라|아니라|아니고|아니야|아니요|아니|아냐|아뇨|노|no)\s*[,.!~ ]*\s*")
+
+
+def correction_rest(text: str) -> str:
+    """'아니, 크롬은 닫고 유튜브 앱에서 틀어' 처럼 '아니' 뒤에 고쳐 말한 명령이 붙어 있으면 그 부분. 없으면 ''."""
+    t = (text or "").strip()
+    m = _NO_LEAD.match(t)
+    if not m:
+        return ""
+    rest = t[m.end():].strip(" ,.!?~")
+    return rest if len(normalize(rest).split()) >= 2 else ""
+
+
 def is_yes(text: str) -> bool:
     n = normalize(text)
     if not n or is_no(n):
@@ -171,3 +184,46 @@ def strip_ai_tags(text: str) -> str:
 def lead_junk_len(text: str) -> int:
     m = _LEAD_JUNK.match(text or "")
     return m.end() if m else 0
+
+
+# ---- 소리 나는 대로 (받아쓰기는 '부거 나옴'을 '북어나옴'처럼 같은 소리의 다른 글자로 적기도 함)
+_CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+_JONG = ["", "ㄱ", "ㄲ", "ㄳ", "ㄴ", "ㄵ", "ㄶ", "ㄷ", "ㄹ", "ㄺ", "ㄻ", "ㄼ", "ㄽ", "ㄾ", "ㄿ", "ㅀ", "ㅁ", "ㅂ", "ㅄ",
+         "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ"]
+# 받침이 다음 글자 'ㅇ' 자리로 넘어갈 때: (남는 받침, 넘어가는 소리)
+_MOVE = {"ㄱ": ("", "ㄱ"), "ㄲ": ("", "ㄲ"), "ㄳ": ("ㄱ", "ㅆ"), "ㄴ": ("", "ㄴ"), "ㄵ": ("ㄴ", "ㅈ"), "ㄷ": ("", "ㄷ"),
+         "ㄹ": ("", "ㄹ"), "ㄺ": ("ㄹ", "ㄱ"), "ㄻ": ("ㄹ", "ㅁ"), "ㄼ": ("ㄹ", "ㅂ"), "ㄽ": ("ㄹ", "ㅆ"), "ㄾ": ("ㄹ", "ㅌ"),
+         "ㄿ": ("ㄹ", "ㅍ"), "ㅁ": ("", "ㅁ"), "ㅂ": ("", "ㅂ"), "ㅄ": ("ㅂ", "ㅆ"), "ㅅ": ("", "ㅅ"), "ㅆ": ("", "ㅆ"),
+         "ㅈ": ("", "ㅈ"), "ㅊ": ("", "ㅊ"), "ㅋ": ("", "ㅋ"), "ㅌ": ("", "ㅌ"), "ㅍ": ("", "ㅍ")}
+
+
+def _syl(c: str):
+    o = ord(c) - 0xAC00
+    return (o // 588, (o % 588) // 28, o % 28) if 0 <= o < 11172 else None
+
+
+def _mk(cho: int, jung: int, jong: int) -> str:
+    return chr(0xAC00 + cho * 588 + jung * 28 + jong)
+
+
+def liaison(text: str) -> str:
+    """받침 뒤에 'ㅇ'으로 시작하는 글자가 오면 받침을 넘겨 소리 나는 대로 ('북어' -> '부거', '닭이' -> '달기').
+    띄어쓰기를 넘어서도 넘김 (받아쓰기 띄어쓰기는 믿을 수 없어서)."""
+    chars = [c for c in (text or "") if not c.isspace()]
+    out = list(chars)
+    for i in range(len(out) - 1):
+        a, b = _syl(out[i]), _syl(out[i + 1])
+        if not a or not b or b[0] != _CHO.index("ㅇ"):
+            continue
+        jong = _JONG[a[2]]
+        if jong not in _MOVE:
+            continue
+        keep, moved = _MOVE[jong]
+        out[i] = _mk(a[0], a[1], _JONG.index(keep))
+        out[i + 1] = _mk(_CHO.index(moved), b[1], b[2])
+    return "".join(out)
+
+
+def sound_key(text: str) -> str:
+    """비교용: 정리 + 띄어쓰기 없앰 + 소리 나는 대로."""
+    return liaison(normalize(text).replace(" ", ""))
