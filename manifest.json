@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.16.60",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.60.zip",
-  "notes": "유튜브 앱 창에서 틀기 오류 고침, 말한 제목과 소리로 비교해 영상 고르기, '저거 크롬 꺼 줘'·'유튜브 앱에서 ~ 틀어 줘'·'아니, ~하라고' 알아듣기, 알림은 카카오톡만, 짧은 대답 목소리 맞춤",
-  "sha256": "8d6ed1083b705011ca4a54cf98e561f7fd9566fa4dc4d84410aae9ef0e7e4b1d",
-  "size": 912137,
-  "sig": "hkbRKHzVXI0SQTBTiliiEPthDf2Tc3O/SEeXacp1onUj8UAQv6gpm7J0/vDKNbjS7inhsoPwuwQIXh02SnecAw=="
+  "version": "2026.12.13.59",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.59.zip",
+  "notes": "설정 '저장하고 적용' 고침(v.55부터 저장 중 오류), AI가 조금 늦어도 답을 버리지 않고 Claude·Gemini 같이 물어봄, 못 고르면 되묻지 않고 대화 AI로, 마이크 자동 음량 맞춤+민감도 설정, 유튜브 앱 창에서 영상 틀기, 목소리 파일 새로 만들기",
+  "sha256": "abb4a5619d1e5553dc1396b326e43a05f858d3a4dd38e5c69d3ccacb5ada6f33",
+  "size": 908099,
+  "sig": "jkrEhWWHmb9bkKYUY3qJjIB71SPbA4LYjJOOTIxHNcfRjgmeefpk/0wOZzGGeViF4AICSyY6oIAbfa/EbW+dBw=="
 }
