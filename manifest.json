@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.16.85",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.85.zip",
-  "notes": "휴대폰에서 PC 명령('PC에서 유튜브 켜 줘'), 6자리 번호로 서버 연결, 설정 창 '서버 올리기', 업데이트 뒤 스스로 점검·실패 시 되돌리기",
-  "sha256": "6fdb48fd9c331a2c9257d68d172b301170ce6c1f2eee1e83e3c6eb7a441404ff",
-  "size": 1115323,
-  "sig": "c2SlZpe9Lg+05MTN8Gwaf+3e95yejdJsm25WDMLbG3qMrFuDP/d83suulSdHkWtrBNGaogub9SFmXQWTCVX2AA=="
+  "version": "2026.12.16.87",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.87.zip",
+  "notes": "휴대폰 PC 전원 화면(켜기 안내·끄기·재시작·절전), 원격 켜기 준비 버튼, 휴대폰에서 PC에 부탁하기",
+  "sha256": "2e1ce64c82154f0e0b312500774c8e49083ce8d7e48717fae9856f614e747e77",
+  "size": 1143852,
+  "sig": "EDt9IEquYb7u5rO5ca1O04F57VE77BOZflKYNLYZWQOVKFbMoUenLM3gD6yCV93llGd6YE8SsX0LWMJmbzPPCw=="
 }
