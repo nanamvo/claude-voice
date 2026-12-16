@@ -59,3 +59,18 @@
 광고 건너뛰기 클릭해|click_text
 엔터 눌러|hotkey
 스페이스바 한 번 눌러|hotkey
+# 말끝·받침이 뭉개져 적힌 말 (12/16)
+유트브 멈쳐|media
+유투브 멈처 줘|media
+볼륨 주려 줘|volume
+소리 주려|volume
+크럼 켜줘|open_app
+크롬 켜조|open_app
+카톡 보네 줘|kakao
+민수한테 카톡 보네줘|kakao
+메모해조 우유 사기|memo_add
+알람 마쳐 줘 일곱 시|reminder
+일곱시에 깨워조|reminder
+노래 꺼조|media
+날씨 어떼|web_answer
+유튜브 꺼저|close_app

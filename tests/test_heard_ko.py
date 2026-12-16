@@ -40,3 +40,11 @@ def test_numbers_survive_fixing():
 def test_seek_direction_first():
     assert parse("앞으로 10초").params["keys"] == ["l"]
     assert parse("뒤로 30초만").params["times"] == 3
+
+
+def test_mumbled_endings_fix_only_requests():
+    """'켜조'·'꺼저'는 부탁으로 고치지만 '해저 터널'·'김민조' 같은 낱말은 그대로."""
+    assert local_fix("크롬 켜조") == "크롬 켜줘"
+    assert local_fix("유튜브 꺼저") == "유튜브 꺼줘"
+    for keep in ("해저 터널", "김민조", "해조류 먹고 싶어", "엄마 조"):
+        assert local_fix(keep) == keep
