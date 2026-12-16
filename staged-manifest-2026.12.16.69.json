@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.69",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.69.zip",
+  "notes": "말 알아듣기: 게임에서 졌다는 말을 경기 검색으로 착각하지 않게, 옷차림 질문은 날씨로, '메모 다 지워'는 한 번 되물음, 줄임말을 낱말 앞에서만 알아봄",
+  "sha256": "f78e53dc042fd70fe374269ab43bbdd335861815dec8c0d8d242e0707293dc21",
+  "size": 951330,
+  "sig": "rwLCRqbnzhkZdiF4G/ErN9Mnc9xabXhEG4vj3t3Yz27zI2UjQC+YXKo90S9BfPAErgaP5jJ3OUZgMXldQRSqDg=="
+}
