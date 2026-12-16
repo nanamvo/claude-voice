@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.68",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.68.zip",
+  "notes": "PC와 휴대폰이 메모·알림·대화를 같이 기억 (서버 연결 시), 일정 질문을 예전 기록으로 착각하지 않게",
+  "sha256": "3c6b6585d50b4785d32c26e64116e9cfa12e4fc7ed2a8bd7c90df278012ba5b4",
+  "size": 950789,
+  "sig": "8426i6OP5ZzaOhJWohi9+ir4+scnYWKIDVUCzZeBoN5KnztUfU47Oz7F4jeqFqAew0LOxvagtp5Vgg/q2o8cDg=="
+}
