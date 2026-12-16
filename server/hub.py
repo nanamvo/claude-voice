@@ -497,6 +497,16 @@ class Hub:
         return web.json_response(services.keys_status())
 
     # ------------------------------------------------------------ 다른 기기 연결 (6자리 번호)
+    async def check(self, request):
+        """연결 점검: 받아쓰기·대답 AI 키가 맞는지(돈 안 드는 요청), 목소리, 집 PC, 서버 시계. 키 값은 안 돌려줌."""
+        await self._need_auth(request)
+        items = await services.check_all(self.http, self.tts) if self.http else []
+        items.append({"name": "집 PC", "ok": self.pc is not None,
+                      "note": "연결돼 있어요" if self.pc is not None else "꺼져 있어요 (대화·메모·알림은 돼요)"})
+        kst = time.localtime().tm_gmtoff == 9 * 3600
+        items.append({"name": "서버 시계", "ok": kst, "note": "한국 시간" if kst else "한국 시간이 아니에요"})
+        return web.json_response({"items": items})
+
     PAIR_SEC = 300
 
     async def pair_new(self, request):
@@ -598,6 +608,7 @@ def make_app(hub: Hub) -> web.Application:
     app.router.add_post("/api/push/sub", hub.push_sub)
     app.router.add_post("/api/pair/new", hub.pair_new)
     app.router.add_post("/api/pair", hub.pair_use)
+    app.router.add_post("/api/check", hub.check)
     app.router.add_static("/static/", HERE / "static", show_index=False)
 
     @web.middleware

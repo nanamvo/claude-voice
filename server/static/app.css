@@ -64,3 +64,6 @@ dialog input[type=password],dialog select{width:100%;font:inherit;color:var(--fg
 .pairCode{font-variant-numeric:tabular-nums;font-size:1.3rem;letter-spacing:.08em;margin-left:.6rem}
 
 .msg .shaky { text-decoration: underline dotted; text-underline-offset: 3px; opacity: .8; }
+.checkList { list-style: none; padding: 0; margin: 6px 0 0; font-size: 14px; line-height: 1.7; }
+.checkList .ok { color: var(--accent); }
+.checkList .bad { color: var(--amber); }

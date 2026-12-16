@@ -362,3 +362,57 @@ def _ask_gemini(system: str, messages: list[dict]) -> str:
     with fallback_ai._post(p, body, 20.0, key("GEMINI_API_KEY")) as resp:
         obj = json.loads(resp.read().decode("utf-8", "ignore"))
     return (obj.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+
+
+# ------------------------------------------------------------------ 점검
+CHECK_URLS = {
+    "DEEPGRAM_API_KEY": ("https://api.deepgram.com/v1/projects", lambda k: {"Authorization": f"Token {k}"}),
+    "ANTHROPIC_API_KEY": ("https://api.anthropic.com/v1/models?limit=1",
+                          lambda k: {"x-api-key": k, "anthropic-version": "2023-06-01"}),
+    "GEMINI_API_KEY": ("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
+                       lambda k: {"x-goog-api-key": k}),
+}
+CHECK_NAMES = {"DEEPGRAM_API_KEY": "받아쓰기 (Deepgram)", "ANTHROPIC_API_KEY": "대답 AI (Claude)",
+               "GEMINI_API_KEY": "대답 AI 예비 (Gemini)"}
+
+
+async def _check_key(name: str, session: aiohttp.ClientSession) -> dict:
+    """키가 맞는지 목록 보기 같은 돈 안 드는 요청으로만 확인. 키 값은 돌려주지도 적지도 않음."""
+    item = {"name": CHECK_NAMES[name], "ok": False, "note": ""}
+    k = key(name)
+    if not k:
+        item["note"] = "키가 아직 없어요"
+        return item
+    url, headers = CHECK_URLS[name]
+    try:
+        async with session.get(url, headers=headers(k), timeout=aiohttp.ClientTimeout(total=8)) as resp:
+            if resp.status == 200:
+                item.update(ok=True, note="연결돼요")
+            elif resp.status in (401, 403):
+                item["note"] = "키가 맞지 않아요. 다시 붙여 넣어 주세요"
+            elif resp.status == 429:
+                item.update(ok=True, note="연결은 되는데 지금 요청이 많아요")
+            else:
+                item["note"] = f"응답 오류 {resp.status}"
+    except Exception as e:  # noqa: BLE001
+        item["note"] = f"연결 안 됨 ({type(e).__name__})"
+    return item
+
+
+async def _check_voice(tts) -> dict:
+    item = {"name": "목소리 (프라이데이)", "ok": False, "note": ""}
+    try:
+        mp3 = await asyncio.wait_for(tts("점검이에요."), 10)
+        if mp3:
+            item.update(ok=True, note="돼요")
+        else:
+            item["note"] = "소리가 비어 있어요"
+    except Exception as e:  # noqa: BLE001
+        item["note"] = f"안 돼요 ({type(e).__name__})"
+    return item
+
+
+async def check_all(session: aiohttp.ClientSession, tts=None) -> list[dict]:
+    jobs = [_check_key(n, session) for n in ("DEEPGRAM_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY")]
+    jobs.append(_check_voice(tts or speak))
+    return list(await asyncio.gather(*jobs))

@@ -334,6 +334,23 @@
       pairTimer = setInterval(() => { left -= 1; show(); if (left <= 0) clearInterval(pairTimer); }, 1000);
     } catch { $("pairCode").textContent = "번호를 못 받았어요"; }
   });
+  $("checkBtn").addEventListener("click", async () => {
+    const list = $("checkList");
+    list.textContent = "";
+    const wait = document.createElement("li"); wait.textContent = "점검하는 중…"; list.appendChild(wait);
+    try {
+      const r = await fetch("/api/check", { method: "POST", headers: { Authorization: "Bearer " + store.token } });
+      if (!r.ok) throw new Error();
+      const { items } = await r.json();
+      list.textContent = "";
+      for (const it of items) {
+        const li = document.createElement("li");
+        li.className = it.ok ? "ok" : "bad";
+        li.textContent = `${it.ok ? "✓" : "✕"} ${it.name}: ${it.note}`;
+        list.appendChild(li);
+      }
+    } catch { list.textContent = ""; const li = document.createElement("li"); li.className = "bad"; li.textContent = "점검을 못 했어요. 서버 연결을 확인해 주세요."; list.appendChild(li); }
+  });
   $("menuBtn").addEventListener("click", () => {
     $("voiceOn").checked = store.flag("voice", true);
     $("autoListen").checked = store.flag("autoListen", true);

@@ -1254,3 +1254,58 @@ def test_new_speech_cuts_old_answer(hubmod):
         finally:
             await c.close()
     run(go())
+
+
+def test_check_endpoint_reports_without_keys(hubmod, monkeypatch):
+    """연결 점검: 토큰이 있어야 되고, 키 값은 절대 돌려주지 않고, 잘됨/안됨만."""
+    import services
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "dg-secret-value")
+
+    async def fake_key_check(name, session):
+        return {"name": services.CHECK_NAMES[name], "ok": name == "DEEPGRAM_API_KEY",
+                "note": "연결돼요" if services.key(name) else "키가 아직 없어요"}
+    monkeypatch.setattr(services, "_check_key", fake_key_check)
+
+    async def go():
+        h, _ = make(hubmod)
+        c = await _client(h, hubmod)
+        try:
+            r = await c.post("/api/check")
+            assert r.status == 401
+            r = await c.post("/api/check", headers={"Authorization": "Bearer " + TOKEN})
+            body = await r.text()
+            assert "dg-secret-value" not in body
+            items = {i["name"]: i for i in json.loads(body)["items"]}
+            assert items["받아쓰기 (Deepgram)"]["ok"] and items["대답 AI (Claude)"]["note"] == "키가 아직 없어요"
+            assert items["목소리 (프라이데이)"]["ok"] and not items["집 PC"]["ok"]
+            assert "서버 시계" in items
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_check_key_reads_status_only(hubmod, monkeypatch):
+    """키 점검은 돈 안 드는 목록 요청으로, 401 이면 '키가 맞지 않아요'."""
+    import services
+    from aiohttp import web as aweb
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "k1")
+    seen = []
+
+    async def projects(request):
+        seen.append(request.headers.get("Authorization"))
+        return aweb.json_response({}, status=401)
+
+    async def go():
+        app = aweb.Application()
+        app.router.add_get("/v1/projects", projects)
+        srv = TestServer(app)
+        await srv.start_server()
+        monkeypatch.setitem(services.CHECK_URLS, "DEEPGRAM_API_KEY",
+                            (str(srv.make_url("/v1/projects")), lambda k: {"Authorization": f"Token {k}"}))
+        import aiohttp
+        async with aiohttp.ClientSession() as s:
+            item = await services._check_key("DEEPGRAM_API_KEY", s)
+        await srv.close()
+        assert seen == ["Token k1"] and not item["ok"] and "맞지 않아요" in item["note"]
+        assert "k1" not in json.dumps(item)
+    run(go())
