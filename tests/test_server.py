@@ -889,3 +889,28 @@ def test_turns_shared_between_pc_and_phone(hubmod, monkeypatch):
             link.stop()
             await c.close()
     run(go())
+
+
+def test_slang_meaning_reaches_server_chat_only_at_word_start(hubmod):
+    """'트롤'의 '롤'·'갱신'의 '갱'은 은어로 안 봄. 진짜 은어면 뜻을 AI 에게 알려 줌 (따라 쓰지는 않게)."""
+    import server_brain
+    from colloquial import glossary_hint
+    assert glossary_hint("이번 판 트롤 때문에 졌어") == "트롤=일부러 망치는 사람"
+    assert glossary_hint("갱신 해 줘") == "" and glossary_hint("힐링 음악 틀어") == ""
+    assert "롤=" in glossary_hint("롤을 하자")
+    seen = []
+    b = server_brain.Brain(lambda system, msgs: (seen.append(system), "그러게요, 답답하셨겠어요.")[1])
+    b.handle("아 오늘 진짜 킹받네")
+    assert seen and "킹받네=약 오름" in seen[-1] and "따라 쓰지 말 것" in seen[-1]
+    b.handle("점심 뭐 먹지")
+    assert "줄임말·은어 뜻" not in seen[-1]
+
+
+def test_server_clock_is_korean_time():
+    """서버 이미지는 시간대 파일이 없어도 한국 시간이 되게 TZ=KST-9 로 둠."""
+    import subprocess
+    out = subprocess.run([sys.executable, "-c", "import time;print(time.localtime().tm_gmtoff)"],
+                         env={**os.environ, "TZ": "KST-9"}, capture_output=True, text=True).stdout.strip()
+    assert out == "32400"
+    for f in ("Dockerfile", "fly.toml"):
+        assert "KST-9" in (SERVER / f).read_text(encoding="utf-8")

@@ -57,11 +57,20 @@ def normalize_colloquial(text: str) -> str:
 
 
 def glossary_hint(text: str, limit: int = 6) -> str:
-    """받아쓴 말에 들어 있는 줄임말·은어의 뜻 (AI 에게 알려 줄 한 줄). 없으면 ""."""
+    """받아쓴 말에 들어 있는 줄임말·은어의 뜻 (AI 에게 알려 줄 한 줄). 없으면 "".
+    낱말 앞쪽이 맞아야 함: '트롤' 안의 '롤', '갱신'의 '갱', '힐링'의 '힐'은 아님."""
+    t = text or ""
     found = []
-    for k, v in GLOSSARY.items():
-        if k and k in (text or "") and k not in [f[0] for f in found]:
-            found.append((k, v))
+    for k in sorted(GLOSSARY, key=len, reverse=True):
+        if not k or any(k in f for f, _ in found):
+            continue
+        if len(k) == 1:
+            rx = r"(?<![가-힣A-Za-z])" + re.escape(k) + r"(?![가-힣A-Za-z])|(?<![가-힣A-Za-z])" + re.escape(k) + \
+                 r"(?=(?:을|를|이|가|은|는|도|에|에서|으로|로|만|좀|이나|하|해|했|할|함|충|러|판)(?![가-힣]))"
+        else:
+            rx = r"(?<![가-힣A-Za-z])" + re.escape(k)
+        if re.search(rx, t):
+            found.append((k, GLOSSARY[k]))
         if len(found) >= limit:
             break
     return ", ".join(f"{k}={v}" for k, v in found)

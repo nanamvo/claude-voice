@@ -525,6 +525,11 @@ def make_app(hub: Hub) -> web.Application:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    if time.localtime().tm_gmtoff != 9 * 3600:
+        # 알림·"오후 3시" 같은 시간이 어긋나지 않게: 서버 시계는 한국 시간이어야 함
+        os.environ["TZ"] = "KST-9"
+        time.tzset()
+        log.warning("서버 시간대가 한국이 아니라서 한국 시간으로 맞췄어요.")
     hub = Hub(load_token())
     web.run_app(make_app(hub), host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("PORT", "8787")))
 

@@ -6,7 +6,7 @@ primary_region = "nrt"              # 도쿄 (서울은 목록에 없음)
   dockerfile = "Dockerfile"
 
 [env]
-  TZ = "Asia/Seoul"
+  TZ = "KST-9"               # 한국 시간 (시간대 파일 없이도 되는 표기, 서머타임 없음)
   CLAUDE_VOICE_DATA = "/data"
 
 [[mounts]]

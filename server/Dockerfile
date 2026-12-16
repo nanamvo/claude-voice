@@ -1,6 +1,6 @@
 # 클로드 서버. 빌드는 저장소 맨 위에서:  docker build -f server/Dockerfile -t claude-server .
 FROM python:3.12-slim
-ENV TZ=Asia/Seoul PYTHONUNBUFFERED=1 CLAUDE_VOICE_DATA=/data PORT=8787
+ENV TZ=KST-9 PYTHONUNBUFFERED=1 CLAUDE_VOICE_DATA=/data PORT=8787
 WORKDIR /srv
 COPY server/requirements.txt server/requirements.txt
 RUN pip install --no-cache-dir -r server/requirements.txt

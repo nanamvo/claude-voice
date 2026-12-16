@@ -20,6 +20,7 @@ if str(APP) not in sys.path:
 import commands  # noqa: E402
 import convo_memory  # noqa: E402
 from correct import local_fix  # noqa: E402
+from colloquial import glossary_hint  # noqa: E402
 from korean_time import parse_reminder, say_duration, say_time  # noqa: E402
 from text_utils import is_no, is_yes  # noqa: E402
 
@@ -288,7 +289,8 @@ class Brain:
     def _chat(self, p, text, r, extra: str = ""):
         # 서버는 집 PC 보다 길게 기억: 최근 3시간 안의 대화 16마디까지 이어서
         msgs = self._history() + [{"role": "user", "content": text}]
-        system = self._system(extra)
+        g = glossary_hint(text)
+        system = self._system(extra + (f"\n\n이 말에 나온 줄임말·은어 뜻 (알아듣기만, 따라 쓰지 말 것): {g}" if g else ""))
         failed = False
         if self.ask_stream and self._on_part:
             try:
