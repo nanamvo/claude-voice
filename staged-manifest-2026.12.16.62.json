@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.62",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.62.zip",
+  "notes": "말 알아듣기 개선(빠르거나 뭉갠 말, 말 끝 늦게 자르기), 확실한 멈추기(그만·노치 누르기·Ctrl+Alt+Q·트레이), 말하는 동안 노치 유지, 화면에 보이는 유튜브 제목 먼저 틀기, 줄임말·게임 용어 알아듣기, 짧은 반응에도 대답, 받아쓰기 비교에 빠르게 읽기 추가",
+  "sha256": "f82037ab6ebbe275da82205c0b527924dd4e9ac213f58f934d5e1fba5f4c865e",
+  "size": 934256,
+  "sig": "1yiDBFcJ5hALzTjClim/mjJVwbtcwjhZi+U39WFO/uX6WrjG4u13xwwhj4xWAUSwOlP4ujKrhZbkM0QL2bKJBg=="
+}
