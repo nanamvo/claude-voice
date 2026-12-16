@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.61",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.61.zip",
+  "notes": "대화가 끝나도 10분 안에 나눈 말을 이어서 알아들어요. '기억해 둬' 한 것을 대답할 때 참고해요. 유튜브를 틀고 나서 맞는 영상인지 확인하고, 아니면 다음 후보를 물어봐요.",
+  "sha256": "d9d83d525960f950beb1732bdb25998fad3ebb2f8b1013d14b2b72b1c4da654d",
+  "size": 916577,
+  "sig": "uEXF/h1kotzIVKj3h3I0b7sJrTSJXJrZbGrWOTdOVyiQyclAi78V1h1tzqU59jfaGvnk1jEqgUd0kFIoVB5tAg=="
+}
