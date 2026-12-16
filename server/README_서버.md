@@ -61,7 +61,10 @@
 
 1. 설정 '어디서든' 탭 → '서버 처음 올리기 (Oracle 무료)' → **준비 글 복사**.
    글 안에는 비밀번호·API 키가 없고, 한 번용 PC 연결 번호의 해시만 있어요 (번호는 PC 의 .env 에만).
-2. Oracle 에서 서버 만들기: Ubuntu 24.04, 'Always Free' 표시가 있는 모양(Ampere A1 1 OCPU·6GB 또는 E2.1.Micro),
+2. Oracle 에서 서버 만들기: 홈 지역은 Japan East (Tokyo, ap-tokyo-1) — 가입 목록에 서울·춘천이 없어서
+   (2026-12-16 지훈님 화면). Ubuntu 24.04, 'Always Free' 표시가 있는 모양 중 Ampere A1 (1 OCPU·6GB) 먼저.
+   "Out of capacity / 용량 부족"이 나오면 기다리지 말고 AMD VM.Standard.E2.1.Micro (1GB) 로 바꿔 만들기
+   (준비 글이 2GB 스왑을 켜서 1GB 서버에서도 돌아감; 서버 이미지는 ARM·AMD 둘 다 됨).
    고급 옵션의 cloud-init 칸에 붙여 넣기. 서버의 공인 IP 를 적어 두기.
 3. 서버가 속한 VCN 보안 목록에 TCP 80·443 들어오는 길 열기.
 4. 설정 창에 공인 IP 를 넣고 **Oracle 서버 연결** → 켜질 때까지 기다렸다 PC 를 붙이고 휴대폰 6자리 번호를 보여 줌.
