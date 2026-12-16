@@ -49,6 +49,12 @@ SYSTEM = f"""너는 '클로드'라는 이름의 음성 비서야. {USER}님이 �
 - 모르는 것은 모른다고 말한다. 지어내지 않는다."""
 
 
+def _now_rounded() -> str:
+    """10분 단위 시각: 대화 지시문이 1분마다 바뀌면 AI 쪽 재사용(캐시)이 안 돼서. 정확한 시각은 '몇 시야'가 따로 답함."""
+    n = datetime.now()
+    return f"{n:%Y-%m-%d %H}:{n.minute // 10 * 10:02d}"
+
+
 _SENT_END = re.compile(r"[.!?。…]+(?=\s)|\n+")
 
 
@@ -519,7 +525,7 @@ class Brain:
         import talk_style
         return SYSTEM + talk_style.prompt_note().replace("사용자가", f"{USER}님이") + \
             (f"\n\n{USER}님이 기억해 달라고 한 것:\n{memo}" if memo else "") + \
-            f"\n\n지금은 {datetime.now():%Y-%m-%d %H:%M} (한국 시간)." + extra
+            f"\n\n지금은 {_now_rounded()} 무렵 (한국 시간)." + extra
 
     def _chat(self, p, text, r, extra: str = ""):
         # 서버는 집 PC 보다 길게 기억: 최근 3시간 안의 대화 16마디까지 이어서

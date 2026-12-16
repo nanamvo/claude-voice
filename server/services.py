@@ -244,6 +244,8 @@ def _claude_args(system: str, msgs: list, web: bool) -> dict:
     """정책상 거절되면 서버가 알아서 다른 모델로 다시 해 보게 함 (fallbacks 'default')."""
     a = {"model": MODEL, "max_tokens": 900 if web else 600, "system": system + (WEB_NOTE if web else ""),
          "messages": msgs, "output_config": {"effort": "low"},
+         # 앞 대화가 같으면 다시 읽지 않게 (빨라지고 싸짐). 대화 끝에 자동으로 표시
+         "cache_control": {"type": "ephemeral"},
          "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
     if web:
         a["tools"] = [WEB_TOOL]
