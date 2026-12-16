@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.93",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.93.zip",
+  "notes": "빨리 말하거나 앞뒤에 군말이 붙어도 명령으로 알아들어요 ('클로드 영상 멈춰줘', '카톡 커주라 빨리', '음소거 해줄래').",
+  "sha256": "41660a858632412763b247e65c51254f6c20b5d21d08583e83c47eb7ad0c6e11",
+  "size": 1173479,
+  "sig": "ne17ImwygkH5ia8F3CHFcKl7PZORxJHgSIcRnTSb6/lAxyg+rdtVcH1FM4Tr+Js0OjQB048yNT5W3cbKYoB6Ag=="
+}
