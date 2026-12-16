@@ -328,3 +328,81 @@ def test_no_ai_key_message(hubmod):
         finally:
             await c.close()
     run(go())
+
+
+def test_long_answer_voiced_per_sentence(hubmod):
+    said = []
+
+    async def go():
+        h, _ = make(hubmod, ai=lambda m: "오늘은 우유 메모를 하셨어요. 그리고 3시에 치과 알림이 있어요! 더 필요하신 거 있으세요?")
+
+        async def tts(t):
+            said.append(t)
+            return b"ID3"
+        h.tts = tts
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "오늘 어땠어"}))
+            got = await _until(ws, "idle")
+            assert len([m for m in got if m["t"] == "voice"]) == 3
+            assert said[0] == "오늘은 우유 메모를 하셨어요."
+            assert len(replies(got)) == 1
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_missed_reminder_delivered_on_reconnect(hubmod):
+    async def go():
+        h, _ = make(hubmod)
+        c = await _client(h, hubmod)
+        try:
+            await h._due({"label": "약속", "kind": "reminder"})   # 아무도 안 붙어 있음
+            ws = await _join(c)
+            got = await _until(ws, "voice")
+            assert any(m["t"] == "notify" and "약속" in m["text"] for m in got)
+            assert any("놓친 알림" in r for r in replies(got))
+            ws2 = await _join(c)
+            got2 = await _until(ws2, "status")
+            assert not any(m["t"] == "notify" for m in got2)
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_streamed_answer_speaks_first_sentence_early(hubmod):
+    import threading
+    gate = threading.Event()
+
+    def stream(system, msgs):
+        yield "네, 오늘 "
+        yield "날씨가 맑아요. "
+        gate.wait(5)          # 첫 문장을 말하기 전엔 둘째 문장이 오지 않음
+        yield "우산은 필요 없어요."
+
+    async def go():
+        h, _ = make(hubmod)
+        h.brain.ask_stream = stream
+        spoken = []
+
+        async def tts(t):
+            spoken.append(t)
+            gate.set()
+            return b"ID3"
+        h.tts = tts
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "오늘 날씨 어때"}))
+            got = await _until(ws, "idle")
+            reps = [m for m in got if m["t"] == "reply"]
+            assert [r["text"] for r in reps] == ["네, 오늘 날씨가 맑아요.", "우산은 필요 없어요."]
+            assert reps[0]["group"] == reps[1]["group"]
+            assert spoken[0] == "네, 오늘 날씨가 맑아요."
+            assert h.brain.last_reply == "네, 오늘 날씨가 맑아요. 우산은 필요 없어요."
+        finally:
+            await c.close()
+    run(go())

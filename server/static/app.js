@@ -78,6 +78,7 @@
   // ---------------------------------------------------------------- 연결
   function connect() {
     if (!store.token) { $("login").showModal(); return; }
+    if (ws && ws.readyState <= 1) return;   // 이미 붙어 있거나 붙는 중
     const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
     ws = new WebSocket(url);
     ws.onopen = () => ws.send(JSON.stringify({ t: "hello", token: store.token, role: "web", name: navigator.platform || "web" }));
@@ -108,7 +109,12 @@
         if (m.text) { add("me", m.text); setState("thinking"); }
         else { add("note", "아무 말도 안 들렸어요."); setState("idle"); }
         break;
-      case "reply": add("ai", m.text); break;
+      case "reply": {
+        const prev = m.group && $("log").querySelector(`[data-group="${m.group}"]`);
+        if (prev) { prev.textContent += " " + m.text; prev.scrollIntoView({ block: "end" }); }
+        else { add("ai", m.text); if (m.group) $("log").lastElementChild.dataset.group = m.group; }
+        break;
+      }
       case "voice": queue.push(m.mp3); playNext(); break;
       case "voice_fail": queue.push({ say: m.text }); playNext(); break;
       case "notify": add("alert", m.text); if (navigator.vibrate) navigator.vibrate([120, 60, 120]); break;
@@ -254,6 +260,11 @@
     } catch (e) { $("keyMsg").textContent = "저장이 안 됐어요. 다시 해 주세요."; }
   });
   $("logout").addEventListener("click", () => { store.token = ""; if (ws) ws.close(); $("settings").close(); $("login").showModal(); });
+
+  // 휴대폰 화면을 다시 켜면 바로 다시 붙기 (놓친 알림도 이때 받음)
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && store.token && (!ws || ws.readyState > 1)) { retry = 0; connect(); }
+  });
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   setState("offline");

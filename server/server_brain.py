@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -45,24 +46,39 @@ SYSTEM = f"""너는 '클로드'라는 이름의 음성 비서야. {USER}님이 �
 - 모르는 것은 모른다고 말한다. 지어내지 않는다."""
 
 
+_SENT_END = re.compile(r"[.!?。…]+(?=\s)|\n+")
+
+
 @dataclass
 class Result:
     say: list[str] = field(default_factory=list)
     to_pc: str = ""          # PC 손님에게 넘길 말 (원래 말 그대로)
+    streamed: list = field(default_factory=list)   # 이미 문장마다 말한 것
     pending: dict | None = None
 
 
 class Brain:
-    def __init__(self, ask_ai, reminders=None, pc_online=lambda: False):
-        """ask_ai(system, messages) -> str. reminders: app/reminders.Reminders."""
+    def __init__(self, ask_ai, reminders=None, pc_online=lambda: False, ask_stream=None):
+        """ask_ai(system, messages) -> str. ask_stream(system, messages) -> 글 조각들 (있으면 문장마다 바로 말함).
+        reminders: app/reminders.Reminders."""
         self.ask_ai = ask_ai
+        self.ask_stream = ask_stream
+        self._on_part = None
         self.reminders = reminders
         self.pc_online = pc_online
         self.last_reply = ""
         self.pending: dict | None = None
 
     # -------------------------------------------------------------- 진입점
-    def handle(self, heard: str) -> Result:
+    def handle(self, heard: str, on_part=None) -> Result:
+        """on_part(문장): 대답 AI 를 흘려 받을 때 문장이 끝나는 대로 부름 (그 문장은 r.say 에 안 넣고 r.streamed 에)."""
+        self._on_part = on_part
+        try:
+            return self._handle(heard)
+        finally:
+            self._on_part = None
+
+    def _handle(self, heard: str) -> Result:
         text = local_fix(heard or "").strip()
         r = Result()
         if not text:
@@ -88,8 +104,8 @@ class Brain:
         return r
 
     def _remember(self, text: str, r: Result) -> None:
-        if r.say:
-            self.last_reply = " ".join(r.say)
+        if r.say or r.streamed:
+            self.last_reply = " ".join(r.streamed + r.say)
             convo_memory.add("user", text)
             convo_memory.add("assistant", self.last_reply)
 
@@ -216,6 +232,14 @@ class Brain:
         system = SYSTEM + (f"\n\n{USER}님이 기억해 달라고 한 것:\n{memo}" if memo else "") + \
             f"\n\n지금은 {datetime.now():%Y-%m-%d %H:%M} (한국 시간)." + extra
         failed = False
+        if self.ask_stream and self._on_part:
+            try:
+                if self._stream_answer(system, msgs, r):
+                    return
+            except Exception as e:  # noqa: BLE001
+                log.warning("AI 흘려 받기 실패: %s", type(e).__name__)
+                if r.streamed:
+                    return
         try:
             ans = (self.ask_ai(system, msgs) or "").strip()
         except Exception as e:  # noqa: BLE001
@@ -224,3 +248,22 @@ class Brain:
         if not ans and not failed:
             ans = "대답 AI 키가 아직 서버에 없어요. 오른쪽 위 설정에서 키를 넣어 주시면 바로 대화할 수 있어요."
         r.say.append(ans or "지금은 대답 AI에 연결이 안 돼요. 잠시 뒤에 다시 말씀해 주세요.")
+
+    def _stream_answer(self, system, msgs, r: Result) -> bool:
+        """조각을 모아 문장이 끝날 때마다 on_part. 받은 게 있으면 True."""
+        buf = ""
+        for piece in self.ask_stream(system, msgs):
+            buf += piece
+            while True:
+                m = _SENT_END.search(buf)
+                if not m or m.end() < 8:
+                    break
+                sent, buf = buf[:m.end()].strip(), buf[m.end():]
+                if sent:
+                    r.streamed.append(sent)
+                    self._on_part(sent)
+        if buf.strip():
+            r.streamed.append(buf.strip())
+            self._on_part(buf.strip())
+        return bool(r.streamed)
+

@@ -13,6 +13,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import sys
 import time
@@ -55,8 +56,23 @@ def load_token() -> str:
     return t
 
 
+_END = re.compile(r"(?<=[.!?。…])\s+")
+
+
+def split_sentences(text: str, least: int = 14) -> list[str]:
+    """한국어 대답을 문장으로 나눔. 너무 짧은 조각은 앞뒤와 붙임."""
+    bits = [b.strip() for b in _END.split(text.strip()) if b and b.strip()]
+    out: list[str] = []
+    for b in bits:
+        if out and (len(out[-1]) < least or len(b) < 6):
+            out[-1] = out[-1] + " " + b
+        else:
+            out.append(b)
+    return out or [text]
+
+
 class Hub:
-    def __init__(self, token: str, ai=None, stt=None, tts=None):
+    def __init__(self, token: str, ai=None, stt=None, tts=None, stream=None):
         self.token = token
         self.clients: dict[web.WebSocketResponse, dict] = {}
         self.pc: web.WebSocketResponse | None = None
@@ -66,7 +82,8 @@ class Hub:
         self.tts = tts or services.speak
         import reminders as rem_mod
         self.reminders = rem_mod.Reminders(self._due_from_thread)
-        self.brain = brain_mod.Brain(ai or services.ask_ai, self.reminders, lambda: self.pc is not None)
+        self.brain = brain_mod.Brain(ai or services.ask_ai, self.reminders, lambda: self.pc is not None,
+                                     ask_stream=stream if stream is not None else (None if ai else services.ask_ai_stream))
         self.loop: asyncio.AbstractEventLoop | None = None
         self.http = None
 
@@ -86,17 +103,26 @@ class Hub:
             if role is None or info["role"] == role:
                 await self.send(ws, obj)
 
-    async def say_to(self, ws, text: str, voice: bool = True) -> None:
+    async def say_to(self, ws, text: str, voice: bool = True, group: str = "") -> None:
+        """글은 바로, 목소리는 문장마다 만들어서 첫 문장부터 먼저 보냄 (긴 대답도 빨리 말하기 시작).
+        group 이 같으면 웹 앱이 한 말풍선에 이어 붙임 (흘려 받은 대답)."""
         rid = uuid.uuid4().hex[:8]
-        await self.send(ws, {"t": "reply", "id": rid, "text": text})
-        if voice and text:
+        msg = {"t": "reply", "id": rid, "text": text}
+        if group:
+            msg["group"] = group
+        await self.send(ws, msg)
+        if not (voice and text):
+            return
+        parts = split_sentences(text)
+        jobs = [asyncio.create_task(self.tts(p)) for p in parts]
+        for i, (part, job) in enumerate(zip(parts, jobs)):
             try:
-                mp3 = await self.tts(text)
-                await self.send(ws, {"t": "voice", "id": rid, "mp3": base64.b64encode(mp3).decode()})
+                mp3 = await job
+                await self.send(ws, {"t": "voice", "id": f"{rid}.{i}", "mp3": base64.b64encode(mp3).decode()})
             except Exception as e:  # noqa: BLE001
                 log.warning("목소리 만들기 실패: %s", type(e).__name__)
                 # 기기 안 목소리로라도 읽게 (조용히 글만 뜨지 않게)
-                await self.send(ws, {"t": "voice_fail", "id": rid, "text": text})
+                await self.send(ws, {"t": "voice_fail", "id": f"{rid}.{i}", "text": part})
 
     async def status(self) -> None:
         await self.broadcast({"t": "status", "pc_online": self.pc is not None,
@@ -110,16 +136,62 @@ class Hub:
     async def _due(self, item: dict) -> None:
         label = item.get("label") or "알림"
         text = "타이머가 끝났어요." if item.get("kind") == "timer" else f"알림이에요. {label}."
+        webs = [ws for ws, info in self.clients.items() if info["role"] == "web"]
+        if not webs:
+            # 휴대폰 화면이 꺼져 연결이 끊겨 있으면 버리지 않고 모아 뒀다가 다시 붙을 때 알려 줌
+            self._missed_add(text)
+            return
         await self.broadcast({"t": "notify", "text": text})
-        for ws, info in list(self.clients.items()):
-            if info["role"] == "web":
-                await self.say_to(ws, text)
+        for ws in webs:
+            await self.say_to(ws, text)
+
+    # 놓친 알림 (서버 파일, 하루 지나면 버림)
+    def _missed_path(self):
+        from config import data_dir
+        return data_dir() / "missed.json"
+
+    def _missed_add(self, text: str) -> None:
+        items = self._missed_load()
+        items.append({"at": time.time(), "text": text})
+        self._missed_path().write_text(json.dumps(items[-20:], ensure_ascii=False), encoding="utf-8")
+
+    def _missed_load(self) -> list[dict]:
+        try:
+            items = json.loads(self._missed_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [d for d in items if time.time() - float(d.get("at", 0)) < 86400]
+
+    async def _missed_flush(self, ws) -> None:
+        items = self._missed_load()
+        if not items:
+            return
+        self._missed_path().unlink(missing_ok=True)
+        for d in items:
+            await self.send(ws, {"t": "notify", "text": d["text"], "at": d["at"]})
+        n = len(items)
+        await self.say_to(ws, items[0]["text"].replace("알림이에요.", "놓친 알림이 있어요.")
+                          if n == 1 else f"연결이 끊긴 동안 알림이 {n}개 있었어요.")
 
     # ------------------------------------------------------------ 들은 말 처리
     async def handle_text(self, ws, text: str) -> None:
         await self.send(ws, {"t": "heard", "text": text})
-        async with self.lock:
-            res = await asyncio.get_running_loop().run_in_executor(None, self.brain.handle, text)
+        loop = asyncio.get_running_loop()
+        voice = self.clients.get(ws, {}).get("voice", True)
+        parts: asyncio.Queue = asyncio.Queue()
+        group = uuid.uuid4().hex[:8]
+
+        async def speak_parts():
+            while (s := await parts.get()) is not None:
+                await self.say_to(ws, s, voice=voice, group=group)
+        speaker = asyncio.create_task(speak_parts())
+        on_part = lambda s: loop.call_soon_threadsafe(parts.put_nowait, s)  # noqa: E731
+        try:
+            async with self.lock:
+                res = await loop.run_in_executor(None, lambda: self.brain.handle(text, on_part))
+        finally:
+            parts.put_nowait(None)
+            await speaker
         if res.to_pc:
             said = await self.ask_pc(res.to_pc)
             if said is None:
@@ -127,7 +199,7 @@ class Hub:
             else:
                 res.say.extend(said or ["했어요."])
         for line in res.say:
-            await self.say_to(ws, line, voice=self.clients.get(ws, {}).get("voice", True))
+            await self.say_to(ws, line, voice=voice)
         await self.send(ws, {"t": "idle", "listen_again": bool(res.pending)})
 
     async def ask_pc(self, text: str) -> list[str] | None:
@@ -171,6 +243,8 @@ class Hub:
         log.info("%s 연결 (%s)", role, self.clients[ws]["name"])
         await self.send(ws, {"t": "welcome", "pc_online": self.pc is not None, "keys": services.keys_status()})
         await self.status()
+        if role == "web":
+            await self._missed_flush(ws)
         try:
             async for msg in ws:
                 if msg.type == WSMsgType.TEXT:

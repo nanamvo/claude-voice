@@ -112,6 +112,47 @@ def ask_ai(system: str, messages: list[dict]) -> str:
     return ""
 
 
+def ask_ai_stream(system: str, messages: list[dict]):
+    """대답 AI 를 조각으로 받음 (첫 문장을 빨리 말하려고). Claude 먼저, 안 되면 Gemini. 키가 없으면 아무것도 안 줌."""
+    if key("ANTHROPIC_API_KEY"):
+        got = False
+        try:
+            import anthropic
+            client = anthropic.Anthropic(api_key=key("ANTHROPIC_API_KEY"), timeout=25.0)
+            with client.messages.stream(model=os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"), max_tokens=600,
+                                        system=system, messages=_alternate(messages),
+                                        output_config={"effort": "low"}) as st:
+                for piece in st.text_stream:
+                    got = True
+                    yield piece
+            return
+        except Exception as e:  # noqa: BLE001
+            if got:
+                return
+            log.warning("Claude 흘려 받기 실패, Gemini 로: %s", type(e).__name__)
+    if key("GEMINI_API_KEY"):
+        import fallback_ai
+        p = fallback_ai.PROVIDERS["gemini"]
+        body = {"model": p.model, "stream": True, "max_tokens": 500,
+                "messages": [{"role": "system", "content": system}] + messages}
+        with fallback_ai._post(p, body, 8.0, key("GEMINI_API_KEY")) as resp:
+            for raw in resp:
+                line = raw.decode("utf-8", "ignore").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    obj = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                for ch in obj.get("choices") or []:
+                    piece = (ch.get("delta") or {}).get("content")
+                    if piece:
+                        yield piece
+
+
 def _ask_claude(system: str, messages: list[dict]) -> str:
     import anthropic
     client = anthropic.Anthropic(api_key=key("ANTHROPIC_API_KEY"), timeout=25.0)
