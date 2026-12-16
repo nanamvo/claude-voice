@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.13.81",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.81.zip",
+  "notes": "시각이 애매한 알림은 되묻기, '1분만 기다렸다 알려 줘'",
+  "sha256": "e1826964e96f164d412e9f38aed4ee1cc664cd29010711de4ec8bb2f450867d3",
+  "size": 965116,
+  "sig": "f714w2yGTwCXGWpgKnmQF4AnbhbphcKurU4W1APWCO/kOLxKXhpB3UW92FtPCiRoyjwkwuV4PcNQpe17PDsTDA=="
+}
