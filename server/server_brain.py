@@ -61,6 +61,10 @@ _SENT_END = re.compile(r"[.!?。…]+(?=\s)|\n+")
 SCHEDULE = re.compile(r"(일정|약속|스케줄|캘린더|회의|미팅)")
 
 
+_WAKE_PC = re.compile(r"^\s*(?:우리\s*)?(?:집\s*)?(?:pc|피씨|피시|컴퓨터|컴|데스크탑|데스크톱)\s*(?:전원\s*)?(?:좀\s*)?"
+                      r"(?:켜(?!져)|깨워|부팅)", re.IGNORECASE)
+
+
 @dataclass
 class Result:
     say: list[str] = field(default_factory=list)
@@ -216,6 +220,15 @@ class Brain:
             else:
                 r.say.append(said)
         self.last_heard = text
+        if _WAKE_PC.search(text):
+            # 꺼진 PC 는 비서가 없으니 PC 로 보낼 수 없음: 켜졌으면 그렇다고, 꺼졌으면 켜는 화면으로
+            if self.pc_online():
+                r.say.append("집 PC는 이미 켜져 있어요.")
+            else:
+                r.link = {"label": "PC 전원 열기", "url": "/power"}
+                r.say.append("집 PC가 꺼져 있어요. 'PC 전원' 화면에서 켜기를 누르시면 공유기로 켜는 방법이 나와요.")
+            self._remember(text, r)
+            return r
         it = commands.parse(text)
         kind, p = it.kind, it.params
         if kind == "chat":

@@ -140,10 +140,12 @@
       }
       case "link": {
         // 집 PC 가 꺼졌을 때 이 기기에서 누를 링크. https 주소만, 글자는 textContent 로만
-        if (typeof m.url === "string" && /^https:\/\/[a-z0-9.-]+(\/|$)/i.test(m.url)) {
+        const inside = m.url === "/power";      // 이 서버의 'PC 전원' 화면
+        if (typeof m.url === "string" && (inside || /^https:\/\/[a-z0-9.-]+(\/|$)/i.test(m.url))) {
           const a = document.createElement("a");
           a.className = "msg link";
-          a.href = m.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+          a.href = m.url;
+          if (!inside) { a.target = "_blank"; a.rel = "noopener noreferrer"; }
           a.textContent = m.label || "열기";
           $("log").appendChild(a);
           a.scrollIntoView({ block: "end", behavior: "smooth" });

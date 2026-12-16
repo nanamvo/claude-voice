@@ -70,3 +70,5 @@ dialog input[type=password],dialog select{width:100%;font:inherit;color:var(--fg
 
 .msg.link { display: inline-block; text-decoration: none; color: var(--accent);
   border: 1px solid var(--accent); border-radius: 999px; padding: 8px 14px; align-self: flex-start; }
+
+.btnLink{display:inline-block;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:8px 16px;text-decoration:none}

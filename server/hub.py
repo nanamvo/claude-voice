@@ -86,6 +86,7 @@ class Hub:
         self.clients: dict[web.WebSocketResponse, dict] = {}
         self.pc: web.WebSocketResponse | None = None
         self.waiting: dict[str, asyncio.Future] = {}
+        self.power_waits: dict[str, asyncio.Future] = {}
         self.lock = asyncio.Lock()
         self.stt = stt or services.transcribe
         self.tts = tts or services.speak
@@ -389,6 +390,10 @@ class Hub:
             self.pc_health = clean_health(m.get("h"))
             from config import save_json
             save_json("pc_health.json", self.pc_health)
+        elif t == "power_done" and info.get("role") == "pc":
+            fut = self.power_waits.get(str(m.get("id")))
+            if fut and not fut.done():
+                fut.set_result({"ok": bool(m.get("ok")), "say": str(m.get("say", ""))[:200]})
         elif t == "ping":
             await self.send(ws, {"t": "pong"})
 
@@ -577,6 +582,68 @@ class Hub:
             pass                                # 못 지워도 위에서 '쓴 번호'로 막음
         return True
 
+    # ------------------------------------------------------------ 휴대폰 'PC 전원' 화면 (/power, 토큰 필요)
+    POWER_ACTIONS = ("shutdown", "restart", "sleep", "lock", "cancel")
+    POWER_CONFIRM = ("shutdown", "restart", "sleep")    # 휴대폰에서 한 번 더 확인해야 하는 것
+    POWER_WAIT = 8.0
+
+    async def power_status(self, request):
+        await self._need_auth(request)
+        ph = self.pc_health or {}
+        return web.json_response({"pc_online": self.pc is not None, "version": str(ph.get("version", "")),
+                                  "wake": wake_info()})
+
+    async def power_cmd(self, request):
+        """끄기·재시작·절전·잠금·취소: 집 PC 비서가 실행. 끄기·재시작·절전은 confirm:true 가 있어야 함."""
+        await self._need_auth(request)
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            body = {}
+        act = str(body.get("action", ""))
+        if act not in self.POWER_ACTIONS:
+            raise web.HTTPBadRequest()
+        if act in self.POWER_CONFIRM and body.get("confirm") is not True:
+            return web.json_response({"ok": False, "why": "confirm", "say": "한 번 더 확인해 주세요."}, status=400)
+        if self.pc is None:
+            return web.json_response({"ok": False, "why": "pc_off", "say": "집 PC가 꺼져 있거나 연결이 안 돼 있어요."})
+        rid = uuid.uuid4().hex[:8]
+        fut = asyncio.get_running_loop().create_future()
+        self.power_waits[rid] = fut
+        log.info("휴대폰에서 전원 명령: %s", act)
+        try:
+            await self.send(self.pc, {"t": "power", "id": rid, "action": act})
+            res = await asyncio.wait_for(fut, self.POWER_WAIT)
+        except asyncio.TimeoutError:
+            res = {"ok": False, "say": "PC가 대답하지 않았어요. 잠시 뒤에 상태를 다시 봐 주세요."}
+        finally:
+            self.power_waits.pop(rid, None)
+        return web.json_response(res)
+
+    async def power_wake(self, request):
+        """켜기: 꺼진 PC 는 비서가 없으니 서버가 직접 못 켬. 집 공유기의 원격 켜기(WOL)를 쓰는 방법을 알려 줌."""
+        await self._need_auth(request)
+        if self.pc is not None:
+            return web.json_response({"ok": True, "already": True, "say": "이미 켜져 있어요."})
+        w = wake_info()
+        return web.json_response({"ok": False, "why": "need_router", "wake": w, "say": w["how"]})
+
+    async def pc_run(self, request):
+        """전원 화면의 '부탁하기' 칸·빠른 버튼: 집 PC 비서에게 글로 시킴 (프로그램 켜기·소리·창 등)."""
+        await self._need_auth(request)
+        try:
+            text = str((await request.json()).get("text", "")).strip()[:300]
+        except Exception:  # noqa: BLE001
+            text = ""
+        if not text:
+            raise web.HTTPBadRequest()
+        if self.pc is None:
+            return web.json_response({"ok": False, "why": "pc_off", "say": ["집 PC가 꺼져 있어요."]})
+        said = await self.ask_pc(text)
+        if said is None:
+            return web.json_response({"ok": False, "say": ["PC가 대답하지 않았어요."]})
+        return web.json_response({"ok": True, "say": said or ["했어요."]})
+
     # ------------------------------------------------------------ 앱이 닫혀 있어도 알림 (웹 푸시, 토큰 필요)
     @property
     def pusher(self) -> webpush.Pusher:
@@ -633,6 +700,13 @@ def make_app(hub: Hub) -> web.Application:
         return web.FileResponse(HERE / "static" / "manifest.webmanifest",
                                 headers={"Content-Type": "application/manifest+json"})
 
+    async def power_page(request):
+        return web.FileResponse(HERE / "static" / "power.html", headers={"Cache-Control": "no-cache"})
+
+    async def power_manifest(request):
+        return web.FileResponse(HERE / "static" / "power.webmanifest",
+                                headers={"Content-Type": "application/manifest+json"})
+
     async def health(request):
         return web.json_response({"ok": True, "pc_online": hub.pc is not None})
 
@@ -650,6 +724,12 @@ def make_app(hub: Hub) -> web.Application:
     app.router.add_post("/api/pair/new", hub.pair_new)
     app.router.add_post("/api/pair", hub.pair_use)
     app.router.add_post("/api/check", hub.check)
+    app.router.add_get("/power", power_page)
+    app.router.add_get("/power.webmanifest", power_manifest)
+    app.router.add_get("/api/power", hub.power_status)
+    app.router.add_post("/api/power", hub.power_cmd)
+    app.router.add_post("/api/power/wake", hub.power_wake)
+    app.router.add_post("/api/pc/run", hub.pc_run)
     app.router.add_static("/static/", HERE / "static", show_index=False)
 
     @web.middleware
@@ -663,6 +743,23 @@ def make_app(hub: Hub) -> web.Application:
 
 
 FILE_CODE_SEC = 900
+
+WAKE_HOW = {
+    "iptime_app": "집 공유기(ipTIME) 앱 'ipTIME WOL'에서 PC를 눌러 켜 주세요. 켜지면 이 화면에 '켜짐'으로 바뀌어요.",
+    "none": "꺼진 PC는 아직 원격으로 켤 수 없어요. 공유기 원격 켜기 설정을 마치면 쓸 수 있어요.",
+}
+
+
+def wake_info() -> dict:
+    """원격 켜기 방법. data/wake.json 의 mode (iptime_app·none, 없으면 iptime_app). 공유기 비밀번호는 서버에 두지 않음."""
+    from config import data_dir
+    try:
+        mode = str(json.loads((data_dir() / "wake.json").read_text(encoding="utf-8")).get("mode", "iptime_app"))
+    except (OSError, ValueError, AttributeError):
+        mode = "iptime_app"     # 지훈 님 집 공유기는 ipTIME
+    if mode not in WAKE_HOW:
+        mode = "none"
+    return {"mode": mode, "how": WAKE_HOW[mode]}
 
 
 def clean_health(h) -> dict:

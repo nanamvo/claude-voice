@@ -95,6 +95,45 @@ def run_remote(bot, text: str, lock: threading.Lock) -> list[str]:
     return said[:6]
 
 
+POWER_SAY = {
+    "shutdown": ("30초 뒤에 컴퓨터를 꺼요. 멈추려면 '끄기 취소'를 눌러 주세요.",
+                 "휴대폰에서 끄라고 하셔서 30초 뒤에 컴퓨터를 꺼요. '종료 취소'라고 하시면 멈춰요."),
+    "restart": ("30초 뒤에 다시 시작해요. 멈추려면 '끄기 취소'를 눌러 주세요.",
+                "휴대폰에서 재시작하라고 하셔서 30초 뒤에 다시 시작해요. '종료 취소'라고 하시면 멈춰요."),
+    "sleep": ("5초 뒤에 절전 모드로 들어가요.", "휴대폰에서 절전하라고 하셔서 곧 절전 모드로 들어가요."),
+    "lock": ("화면을 잠갔어요.", ""),
+    "cancel": ("끄기를 취소했어요.", "휴대폰에서 끄기를 취소했어요."),
+}
+POWER_DELAY = {"shutdown": 30, "restart": 30, "sleep": 5}
+
+
+def do_power(bot, action: str, lock: threading.Lock | None = None) -> tuple[bool, str]:
+    """휴대폰 '전원' 화면에서 온 명령 (서버가 휴대폰에서 한 번 더 확인받은 뒤에 보냄).
+    끄기·재시작은 30초 여유를 두고 PC 에서도 소리로 알려서, 앞에 있는 사람이 멈출 수 있게."""
+    import actions
+    if action not in POWER_SAY:
+        return False, "모르는 명령이에요."
+    try:
+        actions.power(action, POWER_DELAY.get(action, 0))
+    except Exception:  # noqa: BLE001
+        log.exception("전원 명령 실패")
+        return False, "PC에서 실행하지 못했어요."
+    phone, local = POWER_SAY[action]
+    if local and bot is not None:
+        def speak():                      # PC 에서도 소리로 (휴대폰 대답은 기다리지 않게 따로)
+            got = lock.acquire(timeout=5) if lock is not None else True
+            try:
+                bot._say(local)
+            except Exception:  # noqa: BLE001
+                log.info("전원 알림 말하기 실패")
+            finally:
+                if lock is not None and got:
+                    lock.release()
+        threading.Thread(target=speak, daemon=True, name="power-say").start()
+    log.info("휴대폰 전원 명령 실행: %s", action)
+    return True, phone
+
+
 class Link:
     def __init__(self, bot, server_url: str):
         self.bot = bot
@@ -215,6 +254,8 @@ class Link:
                                     await ws.send_str(json.dumps({"t": "health", "h": self._health}, ensure_ascii=False))
                             elif m.get("t") == "run":
                                 asyncio.create_task(self._run(ws, m))
+                            elif m.get("t") == "power":
+                                asyncio.create_task(self._power(ws, m))
                             elif m.get("t") == "turns":
                                 self._took_turns(m.get("items") or [])
                             elif m.get("t") == "answer":
@@ -243,6 +284,12 @@ class Link:
         except Exception:  # noqa: BLE001
             return
         await ws.send_str(json.dumps({"t": "terms", "words": words}, ensure_ascii=False))
+
+    async def _power(self, ws, m: dict) -> None:
+        act = str(m.get("action", ""))
+        loop = asyncio.get_running_loop()
+        ok, say = await loop.run_in_executor(None, do_power, self.bot, act, self.lock)
+        await ws.send_str(json.dumps({"t": "power_done", "id": m.get("id"), "ok": ok, "say": say}, ensure_ascii=False))
 
     async def _run(self, ws, m: dict) -> None:
         text = str(m.get("text", ""))[:500]

@@ -1408,6 +1408,23 @@ class SettingsWindow:
                       "Fly.io 가입과 결제 수단 등록, Fly.io 프로그램(flyctl) 설치를 마친 뒤 누르세요. 창이 열려서 로그인 확인, "
                       "서버 올리기, 이 PC 연결까지 차례로 하고 휴대폰에 넣을 번호를 보여 줘요.")
         self._btn(r, "서버 올리기", self._deploy_server).pack(anchor="w", pady=(4, 0))
+        r = self._row(t, "휴대폰으로 PC 켜기 준비",
+                      "꺼진 PC를 휴대폰으로 켜려면(원격 켜기) 랜카드 설정이 필요해요. 누르면 관리자 확인 창이 뜨고, "
+                      "'예'를 누르시면 랜카드 깨우기를 켜고 빠른 시작을 꺼요. 바이오스와 공유기 설정은 창에 나오는 안내대로 해 주세요.")
+        self._btn(r, "원격 켜기 준비", self._wol_setup).pack(anchor="w", pady=(4, 0))
+
+    def _wol_setup(self):
+        """installer\\wol_setup.ps1 을 관리자 권한으로 (윈도우가 '예/아니요'를 물음). 지훈님이 누른 때만."""
+        from pathlib import Path
+        ps1 = Path(__file__).resolve().parent.parent / "installer" / "wol_setup.ps1"
+        if not ps1.exists() or sys.platform != "win32":
+            messagebox.showinfo("원격 켜기 준비", "준비 파일을 찾지 못했어요. 업데이트 뒤에 다시 눌러 주세요.")
+            return
+        import ctypes
+        args = f'-NoProfile -ExecutionPolicy Bypass -File "{ps1}"'
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", "powershell.exe", args, str(ps1.parent), 1)
+        if rc <= 32:
+            messagebox.showinfo("원격 켜기 준비", "관리자 확인에서 '아니요'를 누르셨거나 창을 열지 못했어요.")
 
     def _join_server(self):
         """서버 주소 + 6자리 번호로 연결 (열쇠는 .env 에만 저장, 화면에 안 보임)."""

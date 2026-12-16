@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="PC 전원">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>PC 전원</title>
+<link rel="manifest" href="/power.webmanifest">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="stylesheet" href="/static/power.css">
+</head>
+<body>
+<main id="wrap">
+  <header>
+    <img src="/static/icon-192.png" alt="" width="36" height="36">
+    <h1>집 PC</h1>
+  </header>
+
+  <section id="state" class="unknown" aria-live="polite">
+    <span class="dot" aria-hidden="true"></span>
+    <span id="stateText">확인하는 중</span>
+    <span id="stateSub"></span>
+  </section>
+
+  <section id="big">
+    <button class="big" id="bWake"><span class="ico" aria-hidden="true">⏻</span><span>켜기</span></button>
+    <button class="big" id="bOff"><span class="ico" aria-hidden="true">⏼</span><span>끄기</span></button>
+    <button class="big" id="bRestart"><span class="ico" aria-hidden="true">↻</span><span>재시작</span></button>
+  </section>
+
+  <section id="small">
+    <button id="bSleep">절전</button>
+    <button id="bLock">화면 잠금</button>
+    <button id="bCancel">끄기 취소</button>
+  </section>
+
+  <section id="ask">
+    <form id="askForm" autocomplete="off">
+      <input id="askBox" maxlength="300" placeholder="PC에 부탁하기 (예: 디스코드 켜 줘)">
+      <button class="primary">보내기</button>
+    </form>
+    <div id="quick">
+      <button data-say="음소거해 줘">음소거</button>
+      <button data-say="소리 줄여 줘">소리 줄이기</button>
+      <button data-say="유튜브 일시정지">유튜브 멈춤</button>
+      <button data-say="화면 꺼 줘">모니터 끄기</button>
+    </div>
+  </section>
+
+  <p id="msg" aria-live="polite"></p>
+  <p class="foot"><a href="/">클로드 대화로 가기</a></p>
+</main>
+
+<dialog id="confirm">
+  <form method="dialog">
+    <h2 id="cTitle">정말 끌까요?</h2>
+    <p id="cBody"></p>
+    <div class="row">
+      <button value="no">아니요</button>
+      <button value="yes" class="primary" id="cYes">끄기</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="wakeHelp">
+  <form method="dialog">
+    <h2>꺼진 PC 켜기</h2>
+    <p id="wakeHow"></p>
+    <details>
+      <summary>처음 한 번 해 둘 설정</summary>
+      <ol>
+        <li>PC 설정 창 '어디서든' 탭에서 <b>원격 켜기 준비</b>를 누르기 (랜카드 깨우기 켜기·빠른 시작 끄기)</li>
+        <li>PC를 다시 켤 때 F2나 Del로 바이오스에 들어가 APM 설정에서 <b>ErP 끄기</b>, <b>PCI-E로 켜기 켜기</b></li>
+        <li>공유기 관리 페이지(192.168.0.1) 고급 설정 → 특수기능 → WOL에 PC 등록</li>
+        <li>휴대폰에 ipTIME 공식 'ipTIME WOL' 앱을 깔고 공유기 등록</li>
+      </ol>
+      <p class="sub">PC는 랜선으로 연결돼 있어야 해요. 밖에서 켜려면 공유기 원격 관리를 켜야 해서, 비밀번호를 길게 바꾸고 기본 포트 대신 다른 번호를 써 주세요.</p>
+    </details>
+    <div class="row"><button value="ok" class="primary">알겠어요</button></div>
+  </form>
+</dialog>
+
+<dialog id="pair">
+  <form id="pairForm">
+    <h2>이 휴대폰 연결</h2>
+    <p class="sub">클로드 앱 설정의 '다른 기기 연결'이나 PC에서 받은 6자리 번호를 넣어 주세요.</p>
+    <input id="codeBox" inputmode="numeric" pattern="\d{6}" maxlength="6" placeholder="6자리 번호" autocomplete="one-time-code">
+    <p id="pairMsg" class="sub"></p>
+    <div class="row"><button class="primary">연결</button></div>
+  </form>
+</dialog>
+
+<script src="/static/power.js"></script>
+</body>
+</html>
