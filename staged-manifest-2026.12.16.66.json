@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.66",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.66.zip",
+  "notes": "• 화면에 보이는 버튼 이름을 말하면 눌러요 ('확인 버튼 눌러', '광고 건너뛰기 클릭해')\n• 보내기·삭제 같은 버튼은 한 번 더 묻고, 결제·로그인·동의 버튼은 지훈님이 직접 누르시게 남겨요\n• '엔터 눌러', '스페이스바 쳐', 'esc 눌러' 같은 키 누르기\n• 말 알아듣기: 표준 발음 규칙을 넣어 '국물/궁물', '좋아/조아', '게임/개임'처럼 소리가 같은 말을 같은 말로 봐요",
+  "sha256": "465865f85306ed7f12b639bf6cdbc717ffa470d089815beffc7fed978b29897b",
+  "size": 946217,
+  "sig": "QYTfka1n27CGnn5FUgP9CHQzcrgNA/rc06EfgFR3+wIOq3qSYfLexvvH0HNQ0ujqY43yxhCFPtjokbL2h+kLCg=="
+}
