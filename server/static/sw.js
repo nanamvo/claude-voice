@@ -1,5 +1,5 @@
 // 앱 껍데기만 저장해 둡니다 (대화·메모는 저장하지 않음).
-const CACHE = "claude-shell-v11";
+const CACHE = "claude-shell-v12";
 const SHELL = ["/", "/static/app.css", "/static/app.js", "/static/icon-192.png", "/manifest.webmanifest"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
@@ -10,8 +10,11 @@ self.addEventListener("fetch", (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== "GET" || u.pathname.startsWith("/api/") || u.pathname === "/ws") return;
   // 새 버전 먼저, 안 되면 저장본
+  if (u.origin !== self.location.origin) return;
   e.respondWith(fetch(e.request).then((r) => {
-    const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); return r;
+    // 제대로 받은 것만 저장 (서버가 잠깐 오류를 내도 저장본이 망가지지 않게)
+    if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
+    return r;
   }).catch(() => caches.match(e.request)));
 });
 
