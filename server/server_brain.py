@@ -22,7 +22,7 @@ import convo_memory  # noqa: E402
 from correct import local_fix  # noqa: E402
 from colloquial import glossary_hint  # noqa: E402
 from korean_time import parse_reminder, say_duration, say_time  # noqa: E402
-from text_utils import is_no, is_yes  # noqa: E402
+from text_utils import is_no, is_yes, similarity  # noqa: E402
 
 # 서버가 두뇌라서 대화를 더 오래 간직 (집 PC 판은 30마디·하루)
 convo_memory.KEEP = 600
@@ -91,6 +91,42 @@ def _here_link(kind: str, p: dict, text: str) -> dict | None:
     return None
 
 
+# '아니 부거 말고 버거', '부거가 아니라 버거라고', '버거 아니고 부거'
+_FIX_PAIR = re.compile(r"(?:아니\s*,?\s*|아니야\s*,?\s*|아뇨\s*,?\s*)?(.+?)\s*(?:말고|(?:가|이)?\s*아니라|(?:가|이)?\s*아니고)\s*"
+                       r"(.+?)(?:\s*(?:이)?라고(?:요|했잖아|했어)?|\s*(?:이)?요)?")
+# '아니 버거라고', '아니 부거라니까' (앞 말에서 소리가 비슷한 낱말을 찾아 바꿈)
+_FIX_SAID = re.compile(r"(?:아니\s*,?\s*|아니야\s*,?\s*|아뇨\s*,?\s*)(.+?)\s*(?:이)?(?:라고(?:요|했잖아|했어)?|라니까(?:요)?)")
+
+
+def _heard_file() -> Path:
+    from config import data_dir
+    return data_dir() / "heard_terms.json"
+
+
+def _load_heard_terms() -> list[str]:
+    import json
+    try:
+        v = json.loads(_heard_file().read_text(encoding="utf-8"))
+        return [x for x in v if isinstance(x, str)][:30]
+    except (OSError, ValueError):
+        return []
+
+
+def _add_heard_term(terms: list[str], word: str) -> None:
+    import json
+    word = " ".join(word.split())[:30]
+    if not word:
+        return
+    if word in terms:
+        terms.remove(word)
+    terms.insert(0, word)
+    del terms[30:]
+    try:
+        _heard_file().write_text(json.dumps(terms, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        log.warning("고쳐 들은 낱말 저장 실패")
+
+
 def _bare(text: str) -> str:
     return re.sub(r"^(클로드|클로드야)\s*", "", re.sub(r"[\s.!?~,]+$", "", (text or "").strip()))
 
@@ -109,7 +145,9 @@ class Brain:
         self.reminders = reminders
         self.pc_online = pc_online
         self.last_reply = ""
+        self.last_heard = ""         # 바로 앞에 지훈님이 한 말 (고쳐 말하기에 씀)
         self.pending: dict | None = None
+        self.heard_terms: list[str] = _load_heard_terms()   # 고쳐 말해서 배운 낱말 (받아쓰기 힌트로만)
 
     # -------------------------------------------------------------- 받아쓰기 힌트
     _JOSA = re.compile(r"(에서|으로|이랑|한테|하고|까지|부터|처럼|이나|을|를|이|가|은|는|도|에|로|만|랑|의|께)$")
@@ -134,7 +172,7 @@ class Brain:
                     words.append(w)
             if len(words) >= limit:
                 break
-        return list(dict.fromkeys(words[:limit] + self.names))
+        return list(dict.fromkeys(self.heard_terms[:10] + words[:limit] + self.names))
 
     # -------------------------------------------------------------- 진입점
     def handle(self, heard: str, on_part=None, remember: bool = True, unsure: list[str] | None = None,
@@ -163,6 +201,15 @@ class Brain:
                 return r
         if self._short_turn(text, r):
             return r
+        fixed = self._heard_fix(text)
+        if fixed:
+            text, said = fixed
+            if self._on_part:
+                self._on_part(said)
+                r.streamed.append(said)
+            else:
+                r.say.append(said)
+        self.last_heard = text
         it = commands.parse(text)
         kind, p = it.kind, it.params
         if kind == "chat":
@@ -170,7 +217,7 @@ class Brain:
         log.info("들은 말 %r -> %s%s", text, kind, f" (흔들린 낱말 {len(self._unsure)}개)" if self._unsure else "")
         if kind not in SERVER_KINDS:
             if self.pc_online():
-                r.to_pc = heard
+                r.to_pc = text if fixed else heard   # 고쳐 들었으면 고친 말을 PC 로
             elif _here_link(kind, p, text):
                 r.link = _here_link(kind, p, text)
                 r.say.append("집 PC가 꺼져 있어서, 여기서 바로 볼 수 있게 링크를 띄웠어요.")
@@ -182,6 +229,45 @@ class Brain:
             self.pending = r.pending
         self._remember(text, r)
         return r
+
+    def _heard_fix(self, text: str) -> tuple[str, str] | None:
+        """'아니 부거 말고 버거' / '아니 버거라고' — 앞 말을 잘못 받아쓴 걸 고쳐 준 말이면 (고친 앞 말, 짧은 대답).
+        고친 낱말은 다음부터 받아쓰기 힌트로 보냄 (다른 말을 억지로 바꾸지는 않음)."""
+        prev = self.last_heard
+        if not prev:
+            return None
+        b = _bare(text)
+        m = _FIX_PAIR.fullmatch(b)
+        if m:
+            wrong, right = m.group(1).strip(), m.group(2).strip()
+            if wrong not in prev or len(wrong.split()) > 3 or len(right.split()) > 3 or wrong == right \
+                    or similarity(wrong, right) < 0.6:
+                return None
+        else:
+            m = _FIX_SAID.fullmatch(b)
+            if not m:
+                return None
+            right = m.group(1).strip()
+            if len(right.split()) > 3:
+                return None
+            wrong, best = "", 0.0
+            toks = prev.split()
+            n = len(right.split())
+            for i in range(len(toks) - n + 1):
+                win = " ".join(toks[i:i + n])
+                core = self._JOSA.sub("", win) if len(win) > 2 else win
+                sc = similarity(core, right)
+                if sc > best and core != right:
+                    wrong, best = core, sc
+            if not wrong or best < 0.6:
+                return None
+        last = right.split()[-1]
+        if self._NOT_TERM.search(last) or re.search(r"(달|하|틀|켜|열|꺼)$", last):
+            return None          # '노래 틀어 달라고'처럼 낱말이 아니라 부탁을 다시 한 말
+        new = prev.replace(wrong, right, 1)
+        _add_heard_term(self.heard_terms, right)
+        log.info("고쳐 들음: 앞 말의 낱말 하나를 바꿔 다시 처리")
+        return new, f"아, {right} 말씀이셨군요."
 
     def _short_turn(self, text: str, r: Result) -> bool:
         """"잠깐만", "됐어", "ㅇㅋ" 같은 짧은 말. 처리했으면 True."""

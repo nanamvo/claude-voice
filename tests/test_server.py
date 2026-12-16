@@ -1351,3 +1351,33 @@ def test_vm_deploy_files_point_at_server_port():
     for f in ("docker-compose.yml", "Caddyfile"):
         low = (SERVER / "vm" / f).read_text(encoding="utf-8").lower()
         assert "api_key" not in low and "token=" not in low
+
+
+def test_said_fix_redoes_last_request_and_learns_word(hubmod):
+    """'아니 부거 말고 버거' / '아니 버거라고' — 앞 말을 고쳐서 다시 하고, 고친 낱말은 받아쓰기 힌트로만 기억."""
+    import server_brain
+    calls = []
+    b = server_brain.Brain(lambda s, m: (calls.append(m[-1]["content"]), "근처에 몇 군데 있어요.")[1])
+    b.handle("부거 맛집 어디가 좋아")
+    r = b.handle("아니 부거 말고 버거")
+    assert calls[-1].startswith("버거 맛집 어디가 좋아"), calls
+    assert r.say[0] == "아, 버거 말씀이셨군요."
+    assert "버거" in b.stt_terms()
+    # 다시 만든 Brain 도 기억함 (서버를 껐다 켜도)
+    assert "버거" in server_brain.Brain(lambda s, m: "").heard_terms
+    b.handle("아이유 노래 추천해 줘")
+    b.handle("아니 아이브라고")
+    assert calls[-1].startswith("아이브 노래 추천해 줘"), calls
+
+
+def test_change_of_mind_is_not_a_fix(hubmod):
+    """소리가 다른 말로 바꾸는 건 받아쓰기 고침이 아님 ('짜장 말고 짬뽕', '노래 틀어 달라고')."""
+    import server_brain
+    calls = []
+    b = server_brain.Brain(lambda s, m: (calls.append(m[-1]["content"]), "네.")[1])
+    b.handle("짜장 맛있는 데 알려 줘")
+    b.handle("아니 짜장 말고 짬뽕")
+    assert calls[-1].startswith("아니 짜장 말고 짬뽕")
+    b.handle("노래 틀어 줘")
+    r = b.handle("아니 노래 틀어 달라고")
+    assert not any("말씀이셨군요" in x for x in r.say + r.streamed)
