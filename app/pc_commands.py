@@ -54,6 +54,8 @@ def parse_pc(t: str, raw: str):
     if is_undo(t):
         return "undo", {"ctrlz": "실행" in t}
     # 방금 한 걸 한 번 더 ('한 번 더', '또', '더')
+    if re.fullmatch(r"(같은\s*(거|걸|것)|그거|똑같이|방금\s*(거|것)|아까\s*(거|것))\s*(로\s*)?(을\s*|를\s*)?(한\s*번\s*더|다시|또)\s*(해|틀어|눌러)?" + _TAIL, t):
+        return "again", {}
     if re.fullmatch(r"(한\s*번\s*더|다시\s*한\s*번|한\s*번\s*만\s*더|또|더|조금\s*더|좀\s*더|다시\s*해|또\s*해|한\s*번\s*더\s*해)\s*(해|눌러)?" + _TAIL, t):
         return "again", {}
     # '조금만 더 크게', '더 줄여' — 방금 다룬 것(볼륨·화면 크기·밝기·영상 속도)에 맞춰서

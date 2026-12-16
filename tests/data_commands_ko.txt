@@ -119,3 +119,9 @@
 몇 시임|time
 오늘 날씨 어떰|web_answer
 내일 비 와|web_answer
+같은 거 한 번 더|again
+똑같이 다시 해|again
+방금 메모 지워|recipe_forget
+메모 한 거 읽어 줘|memo_read
+방금 뭐라고 했어|repeat
+지금 몇 도야|web_answer
