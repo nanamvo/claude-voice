@@ -105,7 +105,8 @@ def test_memo_reaches_answer_ai_without_secrets(monkeypatch):
     f = data_dir() / "memo.txt"
     f.write_text("12-16 10:00\t내 차는 아반떼야\n12-16 10:01\t은행 비밀번호 1234\n12-16 10:02\t계좌 110-123-456789\n",
                  encoding="utf-8")
-    assert convo_memory.memo_note({}) == ""                 # 기본은 PC 에만 (켜야 보냄)
+    assert "아반떼" in convo_memory.memo_note({})            # 기본은 AI 에도 보냄 (사용자가 고름)
+    assert convo_memory.memo_note(None) == ""
     note = convo_memory.memo_note({"memo_to_ai": True})
     assert "아반떼" in note and "비밀번호" not in note and "110-123" not in note
     assert convo_memory.memo_note({"memo_to_ai": False}) == ""

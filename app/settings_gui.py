@@ -879,7 +879,7 @@ class SettingsWindow:
         self._check(r, "\"이거 뭐야\" 하면 화면 보고 답하기", self.v_screen_ask).pack(anchor="w")
         self.v_history = tk.BooleanVar(value=bool(self.s.get("remember_history", True)))
         self._check(r, "최근에 한 일 기억하기 (\"아까 보던 영상 다시\")", self.v_history).pack(anchor="w")
-        self.v_memo_ai = tk.BooleanVar(value=bool(self.s.get("memo_to_ai", False)))
+        self.v_memo_ai = tk.BooleanVar(value=bool(self.s.get("memo_to_ai", True)))
         self._check(r, "\"기억해 둬\" 한 것을 대답할 때 참고하기", self.v_memo_ai).pack(anchor="w")
 
         r = self._row(t, "알림 읽어 주기·게임 중 방해 금지",

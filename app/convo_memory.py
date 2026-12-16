@@ -130,9 +130,9 @@ def memo_lines(limit: int = 8) -> list[str]:
 
 
 def memo_note(settings: dict | None) -> str:
-    """대답 AI 에 붙일 '기억해 달라고 한 것'. 기본은 꺼짐(메모는 이 PC 에만).
-    설정 memo_to_ai 를 사용자가 직접 켰을 때만 붙임."""
-    if settings is None or not settings.get("memo_to_ai", False):
+    """대답 AI 에 붙일 '기억해 달라고 한 것'. 기본은 켜짐(2026-12-16 사용자가 'AI에도 보내기'를 고름).
+    설정 memo_to_ai 를 끄면 메모는 이 PC 에만 둠. 비밀번호·계좌 같은 줄은 언제나 빼고 보냄."""
+    if settings is None or not settings.get("memo_to_ai", True):
         return ""
     lines = memo_lines()
     if not lines:
