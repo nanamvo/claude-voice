@@ -138,6 +138,18 @@
         else { add("note", "아무 말도 안 들렸어요."); setState("idle"); }
         break;
       }
+      case "link": {
+        // 집 PC 가 꺼졌을 때 이 기기에서 누를 링크. https 주소만, 글자는 textContent 로만
+        if (typeof m.url === "string" && /^https:\/\/[a-z0-9.-]+(\/|$)/i.test(m.url)) {
+          const a = document.createElement("a");
+          a.className = "msg link";
+          a.href = m.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+          a.textContent = m.label || "열기";
+          $("log").appendChild(a);
+          a.scrollIntoView({ block: "end", behavior: "smooth" });
+        }
+        break;
+      }
       case "reply": {
         const prev = m.group && $("log").querySelector(`[data-group="${m.group}"]`);
         if (prev) { prev.textContent += " " + m.text; prev.scrollIntoView({ block: "end" }); }

@@ -265,6 +265,8 @@ class Hub:
         if stop.is_set():
             log.info("대답 중간에 끊음")
             return              # 끊긴 대답은 남은 말도, 끝 신호도 안 보냄 (앱은 이미 다음 말을 듣는 중)
+        if res.link:
+            await self.send(ws, {"t": "link", "label": res.link["label"], "url": res.link["url"]})
         for line in res.say:
             await self._say_finish(ws, await self._say_start(ws, line, voice), stop)
         if not stop.is_set():

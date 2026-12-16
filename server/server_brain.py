@@ -63,6 +63,7 @@ class Result:
     pending: dict | None = None
     end: bool = False        # 대화를 끝내는 말 ("됐어", "ㅇㅋ") -> 웹 앱이 다시 듣지 않음
     wait: bool = False       # "잠깐만" -> 말없이 조금 더 길게 들음
+    link: dict | None = None  # 집 PC 가 꺼져 있을 때 이 기기에서 누를 링크 {"label", "url"}
 
 
 # 대화를 마무리하거나 맞장구만 치는 짧은 말 (AI 를 부르지 않고 바로 처리: 빠르고, 비서가 쓸데없이 말을 잇지 않게)
@@ -71,6 +72,23 @@ _ENDERS = re.compile(r"(아니\s*|이제\s*)?(됐어|됐어요|됐다|괜찮아|
 _ACKS = re.compile(r"(응|웅|네|넵|예|ㅇㅇ|ㅇㅋ|오케이|오키|알겠어|알았어|알겠어요|알았어요|알겠습니다|좋아|좋아요|그래|그래요)"
                    r"(\s*(알겠어|알았어|고마워|좋아))?")
 _WAIT = re.compile(r"(잠깐|잠시)\s*(만)?\s*(요|기다려\s*(봐|줘)?)?|기다려\s*(봐|줘)?")
+
+
+def _here_link(kind: str, p: dict, text: str) -> dict | None:
+    """PC 가 꺼졌을 때 휴대폰·웹에서 대신 누를 수 있는 링크 (자동으로 열지 않고, 누르면 열림).
+    주소는 서버가 직접 만든 유튜브 검색 주소이거나, 말한 사이트의 https 주소만."""
+    from urllib.parse import quote
+    q = ""
+    if kind == "youtube" and p.get("query"):
+        q = p["query"]
+    elif kind == "open_app" and commands.play_ask(text) and p.get("name"):
+        q = p["name"]
+    if q:
+        return {"label": f"유튜브에서 '{q[:40]}' 보기", "url": "https://www.youtube.com/results?search_query=" + quote(q)}
+    url = p.get("url") or ""
+    if kind == "open_site" and re.fullmatch(r"https://[a-z0-9.-]+(/[^\s]*)?", url):
+        return {"label": f"{p.get('name') or url} 열기", "url": url}
+    return None
 
 
 def _bare(text: str) -> str:
@@ -153,6 +171,9 @@ class Brain:
         if kind not in SERVER_KINDS:
             if self.pc_online():
                 r.to_pc = heard
+            elif _here_link(kind, p, text):
+                r.link = _here_link(kind, p, text)
+                r.say.append("집 PC가 꺼져 있어서, 여기서 바로 볼 수 있게 링크를 띄웠어요.")
             else:
                 r.say.append("그건 집 PC에서 하는 일인데, 지금 PC가 꺼져 있어요. 대화나 메모, 알림은 여기서 바로 돼요.")
             return r

@@ -111,6 +111,34 @@ def test_say_chat_and_voice(hubmod):
     run(go())
 
 
+def test_play_when_pc_off_gives_link_here(hubmod):
+    """실제 문장 '님도 하셈 부거 나옴 틀어줘'를 PC 가 꺼졌을 때 휴대폰에서 말하면: 누를 수 있는 유튜브 링크를 줌."""
+    async def go():
+        h, _ = make(hubmod)
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "님도 하셈 부거 나옴 틀어줘"}))
+            got = await _until(ws, "idle")
+            links = [m for m in got if m["t"] == "link"]
+            assert len(links) == 1, got
+            assert links[0]["url"].startswith("https://www.youtube.com/results?search_query=")
+            assert "%EB%B6%80%EA%B1%B0" in links[0]["url"]          # '부거'가 주소에 들어감
+            assert any("링크" in r for r in replies(got)), replies(got)
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_here_link_only_for_safe_things():
+    from server_brain import _here_link
+    assert _here_link("open_app", {"name": "마크"}, "마크 켜줘") is None       # 게임 켜기는 링크 없음
+    assert _here_link("open_site", {"name": "x", "url": "javascript:alert(1)"}, "x 열어") is None
+    assert _here_link("open_site", {"name": "naver.com", "url": "https://naver.com"}, "naver com 열어")["url"] == "https://naver.com"
+    assert _here_link("youtube", {"query": "아이유 노래", "play": True}, "아이유 노래 틀어줘")["url"].endswith("%EB%85%B8%EB%9E%98")
+
+
 def test_pc_command_when_pc_off(hubmod):
     async def go():
         h, _ = make(hubmod)
