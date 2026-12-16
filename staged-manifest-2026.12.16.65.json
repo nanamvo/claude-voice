@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.65",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.65.zip",
+  "notes": "• \"금요일 회식 기억한 거 지워\"처럼 말하면 메모에서도 지워요\n• \"오늘 뭐 했어\" 하면 오늘 한 일을 짧게 정리해 드려요\n• Windows에서 애니메이션을 꺼 두면 노치와 로고가 차분하게 바뀌어요\n• 오래 걸리는 화면 작업은 노치에 '2/5 · 검색창 누르기'처럼 진행을 보여 줘요\n• 설정 창 스위치 테두리를 더 잘 보이게 했어요\n• 말 알아듣기: '오늘 한 일 알려줘', '어제 하루 정리' 같은 말 추가",
+  "sha256": "a420387cd910f42f456bcaa971e2bf82a2fbd56c82aa7d36c7b6e099a0dad119",
+  "size": 943172,
+  "sig": "oc7/EEU+1ryQOY0IekohK2VKfOo5L/NTg38R7WcCosLB+SM3pfa+XWXNtBrqRXqnHpn14fCgSbet/wQAbhThAw=="
+}
