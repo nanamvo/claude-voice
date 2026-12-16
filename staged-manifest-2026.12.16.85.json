@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.85",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.85.zip",
+  "notes": "휴대폰에서 PC 명령('PC에서 유튜브 켜 줘'), 6자리 번호로 서버 연결, 설정 창 '서버 올리기', 업데이트 뒤 스스로 점검·실패 시 되돌리기",
+  "sha256": "6fdb48fd9c331a2c9257d68d172b301170ce6c1f2eee1e83e3c6eb7a441404ff",
+  "size": 1115323,
+  "sig": "c2SlZpe9Lg+05MTN8Gwaf+3e95yejdJsm25WDMLbG3qMrFuDP/d83suulSdHkWtrBNGaogub9SFmXQWTCVX2AA=="
+}
