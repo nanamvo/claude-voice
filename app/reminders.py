@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import re
 import uuid
 from datetime import datetime, timedelta
 
@@ -244,3 +245,13 @@ def again_reply(item: dict | None, now: datetime | None = None) -> str:
         return "다시 맞출 타이머가 없어요."
     now = now or datetime.now()
     return f"{say_duration(datetime.fromisoformat(item['due']) - now)} 타이머 다시 시작했어요."
+
+
+_EVENT = re.compile(r"(먹고|끝나고|끝나면|할\s*때|갈\s*때|올\s*때|나갈\s*때|퇴근|출근|자기\s*전|하기\s*전|도착하면)")
+
+
+def ask_reply(request: str) -> str:
+    """시각 없이 '알려 줘'라고 했을 때 되묻는 말. '점심 먹고'처럼 일이 기준이면 그게 몇 시쯤인지 물음."""
+    if _EVENT.search(request or ""):
+        return "그게 몇 시쯤일지 제가 몰라서요. 몇 시에, 또는 몇 분 뒤에 알려 드릴까요?"
+    return "몇 시에, 또는 몇 분 뒤에 알려 드릴까요?"

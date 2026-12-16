@@ -427,8 +427,9 @@ class Brain:
             r.say.append(f"{say_time(due, now)}에 알려 드릴게요. 휴대폰이나 PC 어디서든 울려요.")
 
     def _reminder_ask(self, p, text, r):
+        from reminders import ask_reply
         r.pending = {"type": "reminder_ask", "request": p["request"]}
-        r.say.append("몇 시에, 또는 몇 분 뒤에 알려 드릴까요?")
+        r.say.append(ask_reply(p["request"]))
 
     def _reminder_list(self, p, text, r):
         from reminders import list_reply

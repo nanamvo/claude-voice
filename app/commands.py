@@ -676,7 +676,10 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
                 params["repeat"] = pr.repeat
             return Intent("reminder", params)
         if _has(t, "알림", "알람", "타이머", "깨워", "리마인드") or \
-                re.search(r"(이따가?|나중에|있다가|이따 ?가|잊지 않게|까먹지 않게).*알려", t):
+                re.search(r"(이따가?|나중에|있다가|이따 ?가|잊지 않게|까먹지 않게).*알려", t) or \
+                (re.search(r"(먹고|끝나고|끝나면|할\s*때|갈\s*때|올\s*때|나갈\s*때|퇴근|출근|자기\s*전|하기\s*전|도착하면)"
+                           r"\S*\s*(?:\S+\s*){0,2}?(?:좀\s*)?(?:다시\s*)?알려\s*(줘|줄래|주세요|줘요)\??$", t)
+                 and not re.search(r"(는지|은지|인지|시간|뭐|언제|어디|어떻게|얼마|몇|날씨|뉴스|맛집|미세먼지|교통|길|버스|지하철)", t)):
             return Intent("reminder_ask", {"request": raw})
 
     # 5) 저장

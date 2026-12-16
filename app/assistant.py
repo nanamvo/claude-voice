@@ -1484,7 +1484,8 @@ class Assistant:
             self._set_reminder(p["due"], p["label"], p["kind"], p.get("repeat", ""))
         elif k == "reminder_ask":
             self.pending = {"type": "reminder_ask", "request": p["request"]}
-            self._say("몇 시에, 또는 몇 분 뒤에 알려 드릴까요?")
+            from reminders import ask_reply
+            self._say(ask_reply(p.get("request", "")))
         elif k == "reminder_list":
             from reminders import list_reply
             self._say(list_reply(self.reminders.upcoming(), left=bool(p.get("left"))))

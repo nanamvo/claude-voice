@@ -297,3 +297,14 @@ def test_restart_words_dont_reboot_pc():
     assert parse("카톡으로 바꿔 줘").kind == "switch_window"
     assert parse("일곱 시로 알람 맞춰 줘").params["label"] == "알림"
     assert parse("내일 알람 뭐야").kind == "reminder_list"
+
+
+def test_vague_event_reminders_ask_back():
+    for s in ("점심 먹고 알려 줘", "퇴근할 때 알려 줘", "자기 전에 약 먹으라고 알려 줘", "회의 끝나면 알려 줘"):
+        assert parse(s).kind == "reminder_ask", s
+    for s in ("퇴근 시간 알려 줘", "출근길 날씨 알려 줘", "오늘 뭐 먹고 사는지 알려 줘"):
+        assert parse(s).kind != "reminder_ask", s
+    assert rem.ask_reply("점심 먹고 알려 줘").startswith("그게 몇 시쯤일지")
+    assert rem.ask_reply("이따 알려 줘") == "몇 시에, 또는 몇 분 뒤에 알려 드릴까요?"
+    p = parse("일 분만 기다렸다 알려 줘")
+    assert p.kind == "reminder" and abs((p.params["due"] - datetime.now()).total_seconds() - 60) < 5

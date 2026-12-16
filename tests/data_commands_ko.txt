@@ -170,3 +170,7 @@
 타이머 멈춰|reminder_cancel
 내일 알람 뭐야|reminder_list
 게임 다시 시작|chat
+점심 먹고 알려 줘|reminder_ask
+퇴근할 때 알려 줘|reminder_ask
+5분 기다렸다가 알려 줘|reminder
+출근길 날씨 알려 줘|web_answer
