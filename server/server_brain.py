@@ -322,6 +322,18 @@ class Brain:
                 r.say.append("몇 시에, 또는 몇 분 뒤에 알려 드릴까요?")
                 return True
             return False
+        if pd["type"] == "memo_forget_ask":
+            if is_no(text):
+                r.say.append("그대로 둘게요.")
+                return True
+            word = re.sub(r"\s*(메모|거|것)?\s*(요|을|를|은|는)?\s*(지워|삭제)?\s*(줘|주세요)?$", "", _bare(text)).strip()
+            if not word or len(word) > 30:
+                return False
+            if re.fullmatch(r"(방금|아까|마지막|최근)\s*(거|것|꺼)?", word):
+                self._recipe_forget({"last": True}, text, r)
+            else:
+                self._recipe_forget({"phrase": word}, text, r)
+            return True
         if pd["type"] == "memo_clear":
             if is_yes(text):
                 n = len(convo_memory.memo_forget(None, everything=True))
@@ -356,6 +368,14 @@ class Brain:
         if p.get("all"):
             r.pending = {"type": "memo_clear"}
             r.say.append("기억해 둔 메모를 전부 지울까요? 되돌릴 수 없어요.")
+            return
+        if p.get("ask"):
+            r.pending = {"type": "memo_forget_ask"}
+            r.say.append("어떤 메모를 지울까요? 들어 있는 낱말 하나만 말씀해 주세요.")
+            return
+        if p.get("last"):
+            gone = convo_memory.memo_forget_last()
+            r.say.append(f"방금 메모 '{gone[0][:30]}'를 지웠어요." if gone else "지울 메모가 없어요.")
             return
         gone = convo_memory.memo_forget(p.get("name") or p.get("phrase"), bool(p.get("all")))
         if not gone:

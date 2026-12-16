@@ -721,3 +721,18 @@ def test_screen_title_matches_spoken_variants():
     items = [sf.Item("국물 떡볶이 만들기 조회수 2만회", 1, 1), sf.Item("좋아요", 2, 2)]
     assert sf.best_match("궁물 떡뽀끼", items).x == 1
     assert sf.button_match("조아요", items).x == 2
+
+
+def test_pc_memo_delete_last_and_ask():
+    """PC 판: '방금 메모 지워'는 마지막 줄, '메모 지워 줘'는 되물은 뒤 낱말로 지움."""
+    from config import data_dir
+    f = data_dir() / "memo.txt"
+    f.write_text("12-16 10:00\t우유 사기\n12-16 10:01\t세탁소 들르기\n", encoding="utf-8")
+    a = _a()
+    a.run_intent(parse("방금 메모 지워"), "방금 메모 지워", False)
+    assert "세탁소" in a.said[-1] and "세탁소" not in f.read_text(encoding="utf-8")
+    a.run_intent(parse("메모 지워 줘"), "메모 지워 줘", False)
+    assert a.pending and a.pending["type"] == "memo_forget_ask"
+    assert a._handle_pending("우유")
+    assert "잊었어요" in a.said[-1] and "우유" not in f.read_text(encoding="utf-8")
+    f.unlink()

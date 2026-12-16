@@ -438,6 +438,12 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("recipe_forget", {"all": True})
     if re.fullmatch(r"(내\s*)?메모\s*(를\s*|들\s*)?(다\s*|전부\s*|모두\s*|싹\s*)(지워|삭제|없애|비워)(\s*해)?(\s*줘|\s*줄래|\s*주세요)?", t):
         return Intent("recipe_forget", {"all": True})     # 다 지우기 전에 한 번 되물음
+    _DEL = r"(지워|삭제|없애|취소)(\s*해)?(\s*줘|\s*줄래|\s*주세요)?"
+    if re.fullmatch(r"(방금|아까|마지막|마지막에|최근|조금 전|좀 전)\s*(에\s*)?(한\s*|적은\s*|쓴\s*|남긴\s*)?(거\s*|것\s*)?"
+                    r"메모\s*(는\s*|를\s*|도\s*)?" + _DEL, t):
+        return Intent("recipe_forget", {"last": True})
+    if re.fullmatch(r"(내\s*)?메모\s*(좀\s*|하나\s*)?(는\s*|를\s*)?" + _DEL, t):
+        return Intent("recipe_forget", {"ask": True})
     m = re.fullmatch(r"(.+?)\s*메모\s*(는\s*|를\s*|도\s*)?(지워|삭제|없애)(\s*해)?(\s*줘|\s*줄래|\s*주세요)?", t)
     if m and not re.search(r"(다|전부|모두|싹)$", m.group(1)):
         return Intent("recipe_forget", {"phrase": m.group(1).strip()})

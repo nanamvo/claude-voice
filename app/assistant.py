@@ -2221,6 +2221,17 @@ class Assistant:
             self._start_agent(pd["goal"], pd["phrase"], recipe=pd.get("recipe"), hint=hint,
                               done_steps=pd.get("steps"))
             return True
+        if typ == "memo_forget_ask":
+            if is_no(text):
+                self._say("그대로 둘게요.")
+                return True
+            word = re.sub(r"\s*(메모|거|것)?\s*(요|을|를|은|는)?\s*(지워|삭제)?\s*(줘|주세요)?$", "",
+                          re.sub(r"^(클로드|클로드야)\s*", "", text.strip(" .?!"))).strip()
+            if not word or len(word) > 30:
+                return False
+            last = bool(re.fullmatch(r"(방금|아까|마지막|최근)\s*(거|것|꺼)?", word))
+            self._forget_recipe({"last": True} if last else {"phrase": word})
+            return True
         if typ == "recipe_forget_all":
             if is_yes(text):
                 n = recipes.forget_all()
@@ -3008,6 +3019,15 @@ class Assistant:
             self.pending = {"type": "recipe_forget_all"}
             parts = ([f"화면 조작 순서 {n}개"] if n else []) + ([f"최근 기록 {h}개"] if h else [])
             self._say(" 와 ".join(parts).replace(" 와 ", "와 ") + "를 다 지울까요?")
+            return
+        if p.get("ask"):
+            self.pending = {"type": "memo_forget_ask"}
+            self._say("어떤 메모를 지울까요? 들어 있는 낱말 하나만 말씀해 주세요.")
+            return
+        if p.get("last"):
+            import convo_memory
+            gone = convo_memory.memo_forget_last()
+            self._say(f"방금 메모 '{gone[0][:30]}'를 지웠어요." if gone else "지울 메모가 없어요.")
             return
         r = recipes.forget(p.get("phrase"))
         if not r:

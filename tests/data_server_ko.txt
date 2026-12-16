@@ -66,3 +66,5 @@
 메모 한 거 읽어 줘|memo_read
 메모해 둔 거 보여줘|memo_read
 방금 뭐라고?|repeat
+방금 메모 지워|recipe_forget
+메모 지워 줘|recipe_forget

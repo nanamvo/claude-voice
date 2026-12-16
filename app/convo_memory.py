@@ -172,6 +172,23 @@ def memo_forget(phrase: str | None, everything: bool = False) -> list[str]:
     return gone
 
 
+def memo_forget_last() -> list[str]:
+    """맨 나중에 적은 메모 한 줄을 지우고 [지운 글]. 없으면 []."""
+    from config import data_dir
+    f = data_dir() / "memo.txt"
+    try:
+        lines = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
+    except OSError:
+        return []
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].strip():
+            body = lines[i].split("\t", 1)[-1].strip()
+            keep = lines[:i] + lines[i + 1:]
+            f.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
+            return [body]
+    return []
+
+
 def memo_count_today(now=None) -> int:
     from datetime import datetime as _d
     from config import data_dir

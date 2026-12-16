@@ -1397,3 +1397,20 @@ def test_question_reply_keeps_listening_longer(hubmod):
         finally:
             await c.close()
     run(go())
+
+
+def test_memo_delete_last_and_ask_which(hubmod):
+    """'방금 메모 지워'는 마지막 메모를, '메모 지워 줘'는 어떤 걸 지울지 물어봄 (예전엔 '방금'이 든 메모를 찾았음)."""
+    import convo_memory
+    import server_brain
+    b = server_brain.Brain(lambda s, m: "네.")
+    convo_memory.memo_forget(None, everything=True)
+    b.handle("우유 사기 메모해 줘")
+    b.handle("세탁소 들르기 메모해 줘")
+    r = b.handle("방금 메모 지워")
+    assert "세탁소" in r.say[0]
+    r = b.handle("메모 지워 줘")
+    assert r.say[0].startswith("어떤 메모를")
+    r = b.handle("우유")
+    assert "우유" in r.say[0] and "잊었어요" in r.say[0]
+    assert convo_memory.memo_forget(None, everything=True) == []
