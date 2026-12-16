@@ -85,6 +85,23 @@ async def transcribe(audio: bytes, mime: str, session: aiohttp.ClientSession, ex
         return ""
 
 
+UNSURE_BELOW = 0.45
+
+
+def unsure_words(alt: dict) -> list[str]:
+    """Deepgram 낱말별 확신도로, 받아쓰기가 흔들린 낱말만 (한 글자짜리 토씨·추임새는 뺌)."""
+    out = []
+    for w in alt.get("words") or []:
+        try:
+            c = float(w.get("confidence", 1))
+        except (TypeError, ValueError):
+            continue
+        word = str(w.get("punctuated_word") or w.get("word") or "").strip(" .,?!")
+        if c < UNSURE_BELOW and len(word) >= 2:
+            out.append(word)
+    return out
+
+
 DG_LIVE_URL = "wss://api.deepgram.com/v1/listen"
 
 
@@ -100,6 +117,7 @@ class LiveSTT:
         q += [("keyterm", t) for t in list(dict.fromkeys(KEYTERMS + list(extra or [])))[:50]]
         self.url = (url or DG_LIVE_URL) + "?" + urllib.parse.urlencode(q)
         self.finals: list[str] = []
+        self.unsure: list[str] = []     # 받아쓰기가 확실하지 않은 낱말 (AI 가 짐작하지 않고 되묻게)
         self.ws = None
         self.done = asyncio.Event()
         self.task = None
@@ -130,6 +148,7 @@ class LiveSTT:
                 if obj.get("is_final"):
                     if text:
                         self.finals.append(text)
+                        self.unsure += unsure_words(obj["channel"]["alternatives"][0])
                 elif text and self.on_partial:
                     await self.on_partial(" ".join(self.finals + [text]))
                 if obj.get("from_finalize"):

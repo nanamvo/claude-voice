@@ -140,11 +140,11 @@ def parse_reminder(text: str, now: datetime | None = None) -> ParsedReminder | N
         elif ampm in ("오전", "새벽", "아침") and hh == 12:
             hh = 0
         hh %= 24
+        if not ampm and (2 if not day else 1) <= hh <= 6:
+            hh += 12        # '3시에 회의' 는 거의 늘 오후 (새벽이면 '새벽 3시'라고 말함). 밤 1시는 흔해서 그대로
         base = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
         if day in ("내일", "모레"):
             base += timedelta(days=1 if day == "내일" else 2)
-            if not ampm and 1 <= hh <= 6:
-                base += timedelta(hours=12)
             due = base
         elif day == "오늘" or ampm:
             due = base if base > now else base + timedelta(days=1)

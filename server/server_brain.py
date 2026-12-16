@@ -117,14 +117,15 @@ class Brain:
         return list(dict.fromkeys(words[:limit] + self.names))
 
     # -------------------------------------------------------------- 진입점
-    def handle(self, heard: str, on_part=None, remember: bool = True) -> Result:
+    def handle(self, heard: str, on_part=None, remember: bool = True, unsure: list[str] | None = None) -> Result:
         """on_part(문장): 대답 AI 를 흘려 받을 때 문장이 끝나는 대로 부름 (그 문장은 r.say 에 안 넣고 r.streamed 에).
         remember=False: 대화 기록은 부른 쪽이 따로 남김 (집 PC 는 자기가 한 말을 'turn'으로 알려 줌)."""
         self._on_part, self._keep = on_part, remember
+        self._unsure = [w for w in (unsure or []) if w]
         try:
             return self._handle(heard)
         finally:
-            self._on_part, self._keep = None, True
+            self._on_part, self._keep, self._unsure = None, True, []
 
     def _handle(self, heard: str) -> Result:
         text = local_fix(heard or "", self.names).strip()
@@ -134,6 +135,8 @@ class Brain:
         if self.pending:
             pd, self.pending = self.pending, None
             if self._pending(pd, text, r):
+                if r.pending:
+                    self.pending = r.pending      # 되물음에 또 되물음 (아니요 -> 몇 시로?)
                 self._remember(text, r)
                 return r
         if self._short_turn(text, r):
@@ -142,7 +145,7 @@ class Brain:
         kind, p = it.kind, it.params
         if kind == "chat":
             kind = self._chat_kind(text)
-        log.info("들은 말 %r -> %s", text, kind)
+        log.info("들은 말 %r -> %s%s", text, kind, f" (흔들린 낱말 {len(self._unsure)}개)" if self._unsure else "")
         if kind not in SERVER_KINDS:
             if self.pc_online():
                 r.to_pc = heard
@@ -188,6 +191,26 @@ class Brain:
                 r.say.append("알겠어요.")
                 return True
             return False
+        if pd["type"] == "memo_confirm":
+            if is_yes(text):
+                self._memo_write(pd, r)
+                return True
+            if is_no(text):
+                r.pending = {"type": "retry"}
+                r.say.append("그럼 다시 한 번 말씀해 주세요.")
+                return True
+            return False
+        if pd["type"] == "reminder_confirm":
+            if is_yes(text):
+                self._unsure = []
+                self._reminder({"due": datetime.fromisoformat(pd["due"]), "label": pd["label"],
+                                "kind": pd["kind"]}, text, r)
+                return True
+            if is_no(text):
+                r.pending = {"type": "reminder_ask", "request": pd["request"]}
+                r.say.append("몇 시에, 또는 몇 분 뒤에 알려 드릴까요?")
+                return True
+            return False
         if pd["type"] == "memo_clear":
             if is_yes(text):
                 n = len(convo_memory.memo_forget(None, everything=True))
@@ -198,7 +221,17 @@ class Brain:
         return False
 
     # -------------------------------------------------------------- 서버에서 하는 일
+    def _shaky(self, part: str) -> list[str]:
+        return [w for w in getattr(self, "_unsure", []) if w in part]
+
     def _memo_add(self, p, text, r):
+        if self._shaky(p["text"]):
+            r.pending = {"type": "memo_confirm", "text": p["text"], "fact": bool(p.get("fact"))}
+            r.say.append(f"제가 '{p['text']}'(이)라고 들었는데, 이렇게 적을까요?")
+            return
+        self._memo_write(p, r)
+
+    def _memo_write(self, p, r):
         from config import data_dir
         with open(data_dir() / "memo.txt", "a", encoding="utf-8") as fh:
             fh.write(f"{datetime.now():%m-%d %H:%M}\t{p['text']}\n")
@@ -237,6 +270,12 @@ class Brain:
             r.say.append("알림 기능이 아직 준비되지 않았어요.")
             return
         due = p["due"]
+        if any(re.search(r"\d|시|분|반|일|후|뒤", w) for w in self._shaky(text)):
+            # 시간이 흔들리게 들렸으면 맞추기 전에 한 번 확인
+            r.pending = {"type": "reminder_confirm", "due": due.isoformat(), "label": p["label"],
+                         "kind": p["kind"], "request": text}
+            r.say.append(f"{say_time(due, datetime.now())}에 알려 드리는 거 맞아요?")
+            return
         self.reminders.add(due, p["label"], p["kind"])
         now = datetime.now()
         if p["kind"] == "timer":
@@ -346,7 +385,10 @@ class Brain:
         # 서버는 집 PC 보다 길게 기억: 최근 3시간 안의 대화 16마디까지 이어서
         msgs = self._history() + [{"role": "user", "content": text}]
         g = glossary_hint(text)
-        system = self._system(extra + (f"\n\n이 말에 나온 줄임말·은어 뜻 (알아듣기만, 따라 쓰지 말 것): {g}" if g else ""))
+        shaky = self._shaky(text)
+        system = self._system(extra + (f"\n\n이 말에 나온 줄임말·은어 뜻 (알아듣기만, 따라 쓰지 말 것): {g}" if g else "")
+                              + (f"\n\n받아쓰기가 확실하지 않은 낱말: {', '.join(shaky)}. 앞뒤 대화로 뜻이 분명하면 그대로 대답하고, "
+                                 "뜻이 갈리면 짐작해서 대답하지 말고 어느 쪽인지 한 문장으로 짧게 되묻는다." if shaky else ""))
         failed = False
         if self.ask_stream and self._on_part:
             try:

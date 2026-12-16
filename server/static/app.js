@@ -25,11 +25,25 @@
     $("stateLabel").textContent = LABEL[s] || s;
     $("micBtn").classList.toggle("on", s === "listening");
   }
-  function add(kind, text) {
+  function add(kind, text, shaky) {
     if (!text) return;
     const d = document.createElement("div");
     d.className = "msg " + kind;
-    d.textContent = text;
+    // 받아쓰기가 흔들린 낱말은 점선 밑줄 (글자는 textContent 로만 넣음)
+    const marks = (shaky || []).filter((w) => w && text.includes(w));
+    if (!marks.length) d.textContent = text;
+    else {
+      let rest = text;
+      while (rest) {
+        let at = -1, hit = "";
+        for (const w of marks) { const i = rest.indexOf(w); if (i >= 0 && (at < 0 || i < at)) { at = i; hit = w; } }
+        if (at < 0) { d.appendChild(document.createTextNode(rest)); break; }
+        if (at) d.appendChild(document.createTextNode(rest.slice(0, at)));
+        const s = document.createElement("span"); s.className = "shaky"; s.title = "잘 안 들린 부분"; s.textContent = hit;
+        d.appendChild(s);
+        rest = rest.slice(at + hit.length);
+      }
+    }
     $("log").appendChild(d);
     d.scrollIntoView({ block: "end", behavior: "smooth" });
   }
@@ -119,7 +133,7 @@
         muted = false;
         const live = $("log").querySelector(".msg.me.live");
         if (live) live.remove();
-        if (m.text) { add("me", m.text); setState("thinking"); }
+        if (m.text) { add("me", m.text, m.unsure); setState("thinking"); }
         else { add("note", "아무 말도 안 들렸어요."); setState("idle"); }
         break;
       }

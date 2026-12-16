@@ -1067,3 +1067,112 @@ def test_idle_tells_app_to_stop_listening(hubmod):
         finally:
             await c.close()
     run(go())
+
+
+def test_shaky_words_from_deepgram_confidence(hubmod):
+    """Deepgram 낱말 확신도가 낮은 것만 '흔들린 낱말'로 (한 글자 토씨는 뺌)."""
+    import services
+    alt = {"transcript": "부거 영상 틀어 줘", "words": [
+        {"word": "부거", "punctuated_word": "부거", "confidence": 0.31},
+        {"word": "영상", "confidence": 0.97}, {"word": "틀어", "confidence": 0.92},
+        {"word": "줘", "confidence": 0.2}]}
+    assert services.unsure_words(alt) == ["부거"]
+    assert services.unsure_words({"transcript": "x"}) == []
+
+
+def test_shaky_memo_and_time_are_checked_first(hubmod):
+    """잘 안 들린 낱말이 메모 내용이나 알림 시간에 있으면 바로 적지 않고 한 번 확인."""
+    import server_brain
+    import convo_memory
+    b = server_brain.Brain(lambda s, m: "네.")
+    r = b.handle("부거 맛집 메모해 줘", unsure=["부거"])
+    assert r.pending and "적을까요" in r.say[0] and not convo_memory.memo_lines(3)
+    r = b.handle("응")
+    assert "메모했어요" in r.say[0] and any("부거" in x for x in convo_memory.memo_lines(3))
+    r = b.handle("햄버거 메모해 줘", unsure=["햄버거"])
+    r = b.handle("아니")
+    assert r.pending and "다시" in r.say[0]
+    assert not any("햄버거" in x for x in convo_memory.memo_lines(5))
+
+    rem = []
+
+    class R:
+        def add(self, due, label, kind):
+            rem.append((due, label))
+
+        def upcoming(self):
+            return []
+    b = server_brain.Brain(lambda s, m: "네.", R())
+    r = b.handle("3시에 회의 알려 줘", unsure=["3시에"])
+    assert "맞아요" in r.say[0] and not rem
+    r = b.handle("어 맞아")
+    assert rem and rem[0][0].hour == 15
+    r = b.handle("5시에 약속 알려 줘", unsure=["5시에"])
+    r = b.handle("아니")
+    assert "몇 시" in r.say[0] and len(rem) == 1
+    r = b.handle("6시")
+    assert len(rem) == 2 and rem[1][0].hour == 18
+    # 확실히 들린 건 묻지 않고 바로
+    b.handle("4시에 운동 알려 줘", unsure=["운동"])
+    assert len(rem) == 3
+
+
+def test_shaky_words_reach_ai_and_screen(hubmod):
+    """대화에서는 흔들린 낱말을 AI 에게 알려 짐작 대신 되묻게 하고, 화면에도 표시."""
+    import server_brain
+    seen = []
+    b = server_brain.Brain(lambda system, msgs: (seen.append(system), "혹시 버거 말씀이세요?")[1])
+    b.handle("부거 어때", unsure=["부거"])
+    assert "확실하지 않은 낱말: 부거" in seen[-1] and "되묻" in seen[-1]
+    b.handle("오늘 기분 좋다")
+    assert "확실하지 않은" not in seen[-1]
+
+    class FakeLive:
+        unsure = ["부거", "딴말"]
+
+        def __init__(self, *a):
+            pass
+
+        async def start(self):
+            pass
+
+        async def feed(self, chunk):
+            pass
+
+        async def finish(self):
+            return "부거 어때"
+
+        async def close(self):
+            pass
+
+    async def go():
+        h, _ = make(hubmod)
+        h.live = FakeLive
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "audio_start", "mime": "audio/webm"}))
+            await ws.send_bytes(b"a" * 900)
+            await ws.send_str(json.dumps({"t": "audio_end"}))
+            got = await _until(ws, "idle")
+            heard = [m for m in got if m["t"] == "heard"]
+            assert heard[0]["unsure"] == ["부거"]
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_bare_small_hours_mean_afternoon():
+    """'3시에 회의'처럼 오전·오후 없이 1~6시면 오후 (새벽은 '새벽 3시'라고 말함)."""
+    from datetime import datetime
+    from korean_time import parse_reminder
+    eve = datetime(2026, 12, 16, 17, 40)
+    morn = datetime(2026, 12, 16, 9, 0)
+    assert parse_reminder("3시에 회의 알려 줘", eve).due == datetime(2026, 12, 17, 15, 0)
+    assert parse_reminder("3시에 회의 알려 줘", morn).due == datetime(2026, 12, 16, 15, 0)
+    assert parse_reminder("새벽 3시에 깨워 줘", eve).due == datetime(2026, 12, 17, 3, 0)
+    assert parse_reminder("6시 반에 알려 줘", eve).due == datetime(2026, 12, 16, 18, 30)
+    assert parse_reminder("9시에 알려 줘", eve).due == datetime(2026, 12, 16, 21, 0)
+    assert parse_reminder("내일 2시에 알려 줘", eve).due == datetime(2026, 12, 17, 14, 0)
+    assert parse_reminder("7시에 알려 줘", morn).due == datetime(2026, 12, 16, 19, 0)

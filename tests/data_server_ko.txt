@@ -56,3 +56,7 @@
 낼모레 치과 일정 있지?|schedule
 유튭 꺼|pc
 스샷 찍어|pc
+세시에 회의 있다고 알려줘|reminder
+네 시 반에 퇴근 알림|reminder
+새벽 여섯시에 깨워줘|reminder
+부거 맛집 기억해 둬|memo_add

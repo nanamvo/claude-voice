@@ -198,8 +198,9 @@ class Hub:
                           if n == 1 else f"연결이 끊긴 동안 알림이 {n}개 있었어요.")
 
     # ------------------------------------------------------------ 들은 말 처리
-    async def handle_text(self, ws, text: str) -> None:
-        await self.send(ws, {"t": "heard", "text": text})
+    async def handle_text(self, ws, text: str, unsure: list[str] | None = None) -> None:
+        unsure = [w for w in (unsure or []) if w in text]
+        await self.send(ws, {"t": "heard", "text": text, "unsure": unsure})
         loop = asyncio.get_running_loop()
         voice = self.clients.get(ws, {}).get("voice", True)
         parts: asyncio.Queue = asyncio.Queue()
@@ -223,7 +224,7 @@ class Hub:
         on_part = lambda s: loop.call_soon_threadsafe(parts.put_nowait, s)  # noqa: E731
         try:
             async with self.lock:
-                res = await loop.run_in_executor(None, lambda: self.brain.handle(text, on_part))
+                res = await loop.run_in_executor(None, lambda: self.brain.handle(text, on_part, unsure=unsure))
         finally:
             parts.put_nowait(None)
             await speaker
@@ -394,7 +395,7 @@ class Hub:
             except Exception as e:  # noqa: BLE001
                 log.warning("실시간 받아쓰기 마무리 실패: %s", type(e).__name__)
         if text:
-            await self._after_stt(ws, text)
+            await self._after_stt(ws, text, list(getattr(live, "unsure", []) or []))
         else:
             await self.on_audio(ws, data)     # 실시간이 안 됐으면 모은 걸로 한 번에
 
@@ -430,12 +431,12 @@ class Hub:
             return
         await self._after_stt(ws, text)
 
-    async def _after_stt(self, ws, text: str) -> None:
+    async def _after_stt(self, ws, text: str, unsure: list[str] | None = None) -> None:
         if not text:
             await self.send(ws, {"t": "heard", "text": ""})
             await self.send(ws, {"t": "idle"})
             return
-        await self.handle_text(ws, text)
+        await self.handle_text(ws, text, unsure)
 
     # ------------------------------------------------------------ 키 설정 (토큰 필요)
     def _authed(self, request: web.Request) -> bool:
