@@ -71,6 +71,36 @@ class ParsedReminder:
     due: datetime
     label: str
     kind: str  # "timer" | "reminder"
+    repeat: str = ""  # "" | daily | weekdays | weekends | weekly
+
+
+_REPEAT_RE = re.compile(r"(매일\s*매일|매일|날마다|평일(?:마다|에는|엔|에)?|주중(?:에는|에)?|주말(?:마다|에는|엔|에)?|"
+                        r"매주\s*(?:(월|화|수|목|금|토|일)요일)(?:마다|에)?|(월|화|수|목|금|토|일)요일\s*마다)")
+
+
+def _repeat_ok(d: datetime, repeat: str) -> bool:
+    if repeat == "weekdays":
+        return d.weekday() < 5
+    if repeat == "weekends":
+        return d.weekday() >= 5
+    return True
+
+
+def next_due(when: datetime, repeat: str, now: datetime) -> datetime:
+    """되풀이 알림의 다음 시각 (지금 이후, 맞는 요일)."""
+    step = timedelta(days=7 if repeat == "weekly" else 1)
+    d = when + step
+    while d <= now or not _repeat_ok(d, repeat):
+        d += step
+    return d
+
+
+def say_repeat(due: datetime, repeat: str) -> str:
+    """'매일 오전 7시', '평일 오전 7시', '매주 월요일 오전 9시'."""
+    ampm = "오전" if due.hour < 12 else "오후"
+    clock = f"{ampm} {due.hour % 12 or 12}시" + (f" {due.minute}분" if due.minute else "")
+    head = {"daily": "매일", "weekdays": "평일", "weekends": "주말"}.get(repeat, f"매주 {'월화수목금토일'[due.weekday()]}요일")
+    return f"{head} {clock}"
 
 
 _REL_RE = re.compile(
@@ -80,18 +110,21 @@ _TIMER_RE2 = re.compile(r"타이머\s*(?:(\d+)\s*시간)?\s*(?:(\d+)\s*분)?\s*(
 _ABS_RE = re.compile(
     r"(오늘|내일|모레)?\s*(오전|오후|아침|낮|저녁|밤|새벽)?\s*(\d{1,2})\s*(?:시|:)\s*(?:(\d{1,2})\s*분?|(반))?\s*(?:에|쯤|까지|정각)?")
 
+_WEEKDAY_RE = re.compile(r"(이번\s*주|다음\s*주|담\s*주|다다음\s*주)?\s*(월|화|수|목|금|토|일)요일\s*(?:에|날)?")
+
 _REQUEST_WORDS = [
     "알림 맞춰 줘", "알림 맞춰줘", "알림 설정해 줘", "알림 설정해줘", "알림 해 줘", "알림 해줘", "알림 줘",
     "알람 맞춰 줘", "알람 맞춰줘", "알람 해줘", "타이머 맞춰 줘", "타이머 맞춰줘", "타이머 해줘", "타이머 설정해줘",
     "리마인드 해줘", "알려 줘", "알려줘", "알려주세요", "깨워 줘", "깨워줘", "말해 줘", "말해줘", "얘기해줘",
-    "알림", "알람", "타이머", "맞춰줘", "맞춰 줘", "라고", "이라고", "하라고",
+    "알림", "알람", "타이머", "맞춰줘", "맞춰 줘", "하라고", "이라고", "라고",
 ]
 
 
 def _clean_label(text: str) -> str:
-    t = text
+    t = re.sub(r"(?<=[가-힣])으라고", "기", text)   # '약 먹으라고' -> '약 먹기'
     for w in _REQUEST_WORDS:
         t = t.replace(w, " ")
+    t = re.sub(r"(^|\s)(이따가?|나중에)(?=\s|$)", " ", t)
     t = re.sub(r"^(에|에는|쯤|후에|뒤에)\s+", "", t.strip())
     t = re.sub(r"\s+(에|좀|좀요)$", "", t.strip())
     if re.fullmatch(r"(에|에는|쯤|후에|뒤에|좀)", t.strip()):
@@ -127,9 +160,30 @@ def parse_reminder(text: str, now: datetime | None = None) -> ParsedReminder | N
         return ParsedReminder(due, label or "알림", "reminder")
 
     # 3) 절대 시간: "오후 3시 반에", "내일 아침 9시", "15:30"
+    repeat = ""
+    rp = _REPEAT_RE.search(t)
+    if rp:
+        w = rp.group(0)
+        if w.startswith(("매일", "날마다")):
+            repeat = "daily"
+        elif w.startswith(("평일", "주중")):
+            repeat = "weekdays"
+        elif w.startswith("주말"):
+            repeat = "weekends"
+        else:
+            repeat = "weekly"
+        day_word = rp.group(2) or rp.group(3)
+        t = (t[:rp.start()] + (f" {day_word}요일 " if day_word else " ") + t[rp.end():]).strip()
+    wk = _WEEKDAY_RE.search(t)
+    if wk:   # '다음 주 월요일 아침 9시', '금요일 저녁 6시' — 요일 말은 떼고 시각만 읽음
+        t = (t[:wk.start()] + " " + t[wk.end():]).strip()
     m = _ABS_RE.search(t)
     if m:
         day, ampm, hh = m.group(1), m.group(2), int(m.group(3))
+        if not ampm and re.search(r"깨워", t) and hh < 12:
+            ampm = "아침"   # '열 시 반에 깨워 줘' 는 아침
+        if wk and not day:
+            day = "요일"
         mm = 30 if m.group(5) else int(m.group(4) or 0)
         if hh > 24 or mm > 59:
             return None
@@ -143,7 +197,18 @@ def parse_reminder(text: str, now: datetime | None = None) -> ParsedReminder | N
         if not ampm and (2 if not day else 1) <= hh <= 6:
             hh += 12        # '3시에 회의' 는 거의 늘 오후 (새벽이면 '새벽 3시'라고 말함). 밤 1시는 흔해서 그대로
         base = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-        if day in ("내일", "모레"):
+        if day == "요일":
+            target = "월화수목금토일".index(wk.group(2))
+            ahead = (target - now.weekday()) % 7
+            week = re.sub(r"\s", "", wk.group(1) or "")
+            if week in ("다음주", "담주"):
+                ahead = 7 - now.weekday() + target
+            elif week == "다다음주":
+                ahead = 14 - now.weekday() + target
+            due = base + timedelta(days=ahead)
+            if due <= now:
+                due += timedelta(days=7)
+        elif day in ("내일", "모레"):
             base += timedelta(days=1 if day == "내일" else 2)
             due = base
         elif day == "오늘" or ampm:
@@ -153,8 +218,11 @@ def parse_reminder(text: str, now: datetime | None = None) -> ParsedReminder | N
             options = [base, base + timedelta(hours=12)] if hh < 12 else [base]
             options += [o + timedelta(days=1) for o in options]
             due = min(o for o in options if o > now)
+        if repeat:
+            while not _repeat_ok(due, repeat):
+                due += timedelta(days=1)
         label = _clean_label(t[: m.start()] + " " + t[m.end():])
-        return ParsedReminder(due, label or "알림", "reminder")
+        return ParsedReminder(due, label or "알림", "reminder", repeat)
     return None
 
 
@@ -167,7 +235,7 @@ def say_time(dt: datetime, now: datetime | None = None) -> str:
     elif dt.date() == (now + timedelta(days=2)).date():
         day = "모레 "
     elif dt.date() != now.date():
-        day = f"{dt.month}월 {dt.day}일 "
+        day = f"{dt.month}월 {dt.day}일 {'월화수목금토일'[dt.weekday()]}요일 "
     ampm = "오전" if dt.hour < 12 else "오후"
     h = dt.hour % 12 or 12
     m = f" {dt.minute}분" if dt.minute else ""

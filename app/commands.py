@@ -647,7 +647,10 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     if _has(t, "알려", "알림", "알람", "타이머", "깨워", "리마인드"):
         pr = parse_reminder(t)
         if pr:
-            return Intent("reminder", {"due": pr.due, "label": ("기상" if pr.label == "알림" and "깨워" in t else pr.label), "kind": pr.kind})
+            params = {"due": pr.due, "label": ("기상" if pr.label == "알림" and "깨워" in t else pr.label), "kind": pr.kind}
+            if pr.repeat:
+                params["repeat"] = pr.repeat
+            return Intent("reminder", params)
         if _has(t, "알림", "알람", "타이머", "깨워", "리마인드") or \
                 re.search(r"(이따가?|나중에|있다가|이따 ?가|잊지 않게|까먹지 않게).*알려", t):
             return Intent("reminder_ask", {"request": raw})

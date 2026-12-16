@@ -152,3 +152,6 @@
 아 유튜브 멈춰|media
 잠깐만 유튜브 멈춰|media
 야 볼륨 줄여|volume
+매일 아침 일곱 시에 깨워 줘|reminder
+다음 주 월요일 아침 아홉 시에 알려 줘|reminder
+화요일마다 여덟 시에 분리수거 알려 줘|reminder

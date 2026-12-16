@@ -8,6 +8,7 @@ import uuid
 from datetime import datetime, timedelta
 
 from config import load_json, save_json
+from korean_time import next_due
 
 log = logging.getLogger("reminders")
 FILE = "reminders.json"
@@ -33,9 +34,11 @@ class Reminders:
     def _save(self):
         save_json(FILE, self.items)
 
-    def add(self, due: datetime, label: str, kind: str) -> dict:
+    def add(self, due: datetime, label: str, kind: str, repeat: str = "") -> dict:
         item = {"id": uuid.uuid4().hex[:8], "due": due.isoformat(timespec="seconds"), "label": label, "kind": kind,
                 "created": time.time()}
+        if repeat:
+            item["repeat"] = repeat
         with self._lock:
             self.items.append(item)
             self.items.sort(key=lambda x: x["due"])
@@ -94,11 +97,14 @@ class Reminders:
                     if when <= now:
                         # 컴퓨터가 꺼져 있던 사이 지나간 알림도 켜지면 알려 드림 (하루 이내만)
                         if now - when < timedelta(days=1):
-                            due.append(it)
+                            due.append(dict(it))
+                        if it.get("repeat"):   # 되풀이 알림은 다음 날(요일)로 넘겨 둠
+                            it["due"] = next_due(when, it["repeat"], now).isoformat(timespec="seconds")
+                            keep.append(it)
                     else:
                         keep.append(it)
-                if len(keep) != len(self.items):
-                    self.items = keep
+                if due or len(keep) != len(self.items):
+                    self.items = sorted(keep, key=lambda x: x["due"])
                     self._save()
             for it in due:
                 try:

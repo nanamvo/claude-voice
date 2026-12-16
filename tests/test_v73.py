@@ -130,3 +130,48 @@ def test_misheard_alias_not_sent_as_hint():
         assert "롤" in v and "놀" not in v
     finally:
         af._index = old
+
+
+def test_reminder_weekdays_and_wake_morning():
+    from korean_time import parse_reminder, say_time
+    now = datetime(2026, 12, 16, 18, 37)   # 수요일 저녁
+    r = parse_reminder("다음 주 월요일 아침 9시에 알려 줘", now)
+    assert r.due == datetime(2026, 12, 21, 9, 0)
+    assert "월요일" in say_time(r.due, now)
+    r = parse_reminder("금요일 저녁 6시에 회식 알려 줘", now)
+    assert r.due == datetime(2026, 12, 18, 18, 0) and r.label == "회식"
+    assert parse_reminder("수요일 3시 알려 줘", now).due == datetime(2026, 12, 23, 15, 0)   # 오늘 3시는 지났으니 다음 주
+    assert parse_reminder("다다음 주 화요일 10시", now).due == datetime(2026, 12, 29, 10, 0)
+    assert parse_reminder("열 시 반에 깨워 줘", now).due == datetime(2026, 12, 17, 10, 30)  # 밤 10시 반이 아니라 아침
+    assert parse_reminder("5시에 전화하라고 알려 줘", now).label == "전화"
+
+
+def test_repeating_reminders_parse_and_roll_forward():
+    from korean_time import next_due, parse_reminder, say_repeat
+    now = datetime(2026, 12, 18, 18, 37)   # 금요일 저녁
+    r = parse_reminder("평일 아침 7시 알람", now)
+    assert r.repeat == "weekdays" and r.due == datetime(2026, 12, 21, 7, 0)   # 주말 건너뛰고 월요일
+    r = parse_reminder("매주 월요일 9시에 회의 알려 줘", now)
+    assert r.repeat == "weekly" and r.label == "회의" and say_repeat(r.due, r.repeat) == "매주 월요일 오전 9시"
+    assert parse_reminder("매일 아침 7시에 깨워 줘", now).repeat == "daily"
+    assert parse_reminder("주말 9시에 깨워 줘", now).due == datetime(2026, 12, 19, 9, 0)
+    # 울린 뒤 다음 번: 금요일 아침 평일 알람 -> 월요일, 며칠 꺼져 있었어도 지금 이후로
+    assert next_due(datetime(2026, 12, 18, 7, 0), "weekdays", datetime(2026, 12, 18, 7, 0, 5)) == datetime(2026, 12, 21, 7, 0)
+    assert next_due(datetime(2026, 12, 14, 7, 0), "daily", datetime(2026, 12, 18, 10, 0)) == datetime(2026, 12, 19, 7, 0)
+
+
+def test_repeating_reminder_rings_and_stays(tmp_path, monkeypatch):
+    import time as _t
+    fired = []
+    r = rem.Reminders(lambda it, late=False: fired.append(it["label"]))
+    r.items = []
+    r._save = lambda: None
+    past = datetime.now() - timedelta(seconds=2)
+    r.add(past, "약속", "reminder", "daily")
+    r.add(past, "한 번", "reminder")
+    r.start()
+    _t.sleep(1.5)
+    r.stop()
+    assert sorted(fired) == ["약속", "한 번"]
+    assert [i["label"] for i in r.items] == ["약속"]
+    assert datetime.fromisoformat(r.items[0]["due"]) > datetime.now()

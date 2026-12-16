@@ -21,7 +21,7 @@ import commands  # noqa: E402
 import convo_memory  # noqa: E402
 from correct import local_fix  # noqa: E402
 from colloquial import glossary_hint  # noqa: E402
-from korean_time import parse_reminder, say_duration, say_time  # noqa: E402
+from korean_time import parse_reminder, say_duration, say_repeat, say_time  # noqa: E402
 from text_utils import is_no, is_yes, similarity  # noqa: E402
 
 # 서버가 두뇌라서 대화를 더 오래 간직 (집 PC 판은 30마디·하루)
@@ -302,7 +302,7 @@ class Brain:
             pr = parse_reminder(text)
             if pr:
                 label = pr.label if pr.label not in ("알림", "") else (parse_reminder(pd["request"] + " 1분 뒤") or pr).label
-                self._reminder({"due": pr.due, "label": label, "kind": pr.kind}, text, r)
+                self._reminder({"due": pr.due, "label": label, "kind": pr.kind, "repeat": pr.repeat}, text, r)
                 return True
             if is_no(text):
                 r.say.append("알겠어요.")
@@ -321,7 +321,7 @@ class Brain:
             if is_yes(text):
                 self._unsure = []
                 self._reminder({"due": datetime.fromisoformat(pd["due"]), "label": pd["label"],
-                                "kind": pd["kind"]}, text, r)
+                                "kind": pd["kind"], "repeat": pd.get("repeat", "")}, text, r)
                 return True
             if is_no(text):
                 r.pending = {"type": "reminder_ask", "request": pd["request"]}
@@ -409,13 +409,19 @@ class Brain:
         due = p["due"]
         if any(re.search(r"\d|시|분|반|일|후|뒤", w) for w in self._shaky(text)):
             # 시간이 흔들리게 들렸으면 맞추기 전에 한 번 확인
-            r.pending = {"type": "reminder_confirm", "due": due.isoformat(), "label": p["label"],
+            r.pending = {"type": "reminder_confirm", "due": due.isoformat(), "label": p["label"], "repeat": p.get("repeat", ""),
                          "kind": p["kind"], "request": text}
             r.say.append(f"{say_time(due, datetime.now())}에 알려 드리는 거 맞아요?")
             return
-        self.reminders.add(due, p["label"], p["kind"])
+        repeat = p.get("repeat", "")
+        if repeat:
+            self.reminders.add(due, p["label"], p["kind"], repeat)
+        else:
+            self.reminders.add(due, p["label"], p["kind"])
         now = datetime.now()
-        if p["kind"] == "timer":
+        if repeat:
+            r.say.append(f"{say_repeat(due, repeat)}에 알려 드릴게요. 휴대폰이나 PC 어디서든 울려요.")
+        elif p["kind"] == "timer":
             r.say.append(f"{say_duration(due - now)} 타이머 맞췄어요.")
         else:
             r.say.append(f"{say_time(due, now)}에 알려 드릴게요. 휴대폰이나 PC 어디서든 울려요.")
@@ -429,7 +435,7 @@ class Brain:
         if not items:
             r.say.append("맞춰 둔 알림이 없어요.")
             return
-        parts = [f"{say_time(datetime.fromisoformat(i['due']))} {i['label']}" for i in items[:3]]
+        parts = [f"{say_repeat(datetime.fromisoformat(i['due']), i['repeat']) if i.get('repeat') else say_time(datetime.fromisoformat(i['due']))} {i['label']}" for i in items[:3]]
         r.say.append(f"알림 {len(items)}개 있어요. " + ", ".join(parts) + ".")
 
     def _talk_style(self, p, text, r):

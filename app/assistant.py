@@ -31,7 +31,7 @@ from audio import Listener, Segment
 from brain import Brain
 from commands import Intent, parse, play_ask
 from config import data_dir, load_settings, models_dir, save_settings
-from korean_time import parse_reminder, say_duration, say_time
+from korean_time import parse_reminder, say_duration, say_repeat, say_time
 from reminders import Reminders
 from stt import WhisperSTT
 from stt_deepgram import DeepgramSTT
@@ -1481,7 +1481,7 @@ class Assistant:
             self.ui.show("speaking", reply={"next": "다음 곡", "prev": "이전 곡", "play_pause": "재생/일시정지",
                                             "stop": "정지"}[p["cmd"]])
         elif k == "reminder":
-            self._set_reminder(p["due"], p["label"], p["kind"])
+            self._set_reminder(p["due"], p["label"], p["kind"], p.get("repeat", ""))
         elif k == "reminder_ask":
             self.pending = {"type": "reminder_ask", "request": p["request"]}
             self._say("몇 시에, 또는 몇 분 뒤에 알려 드릴까요?")
@@ -1490,7 +1490,7 @@ class Assistant:
             if not items:
                 self._say("맞춰 둔 알림이 없어요.")
             else:
-                parts = [f"{say_time(datetime.fromisoformat(i['due']))} {i['label']}" for i in items[:3]]
+                parts = [f"{say_repeat(datetime.fromisoformat(i['due']), i['repeat']) if i.get('repeat') else say_time(datetime.fromisoformat(i['due']))} {i['label']}" for i in items[:3]]
                 more = f" 외 {len(items) - 3}개" if len(items) > 3 else ""
                 self._say(f"알림 {len(items)}개 있어요. " + ", ".join(parts) + more + ".")
         elif k == "talk_style":
@@ -2032,10 +2032,15 @@ class Assistant:
             self.pending = {"type": "steam_store", "query": spoken}
             self._say(f"이 컴퓨터에서 {spoken}은 못 찾았어요. 스팀 상점에서 찾아볼까요?")
 
-    def _set_reminder(self, due, label, kind) -> None:
-        self.reminders.add(due, label, kind)
+    def _set_reminder(self, due, label, kind, repeat: str = "") -> None:
+        if repeat:
+            self.reminders.add(due, label, kind, repeat)
+        else:
+            self.reminders.add(due, label, kind)
         now = datetime.now()
-        if kind == "timer":
+        if repeat:
+            self._say(f"{say_repeat(due, repeat)}에 알려 드릴게요. 처음은 {say_time(due, now)}이에요.")
+        elif kind == "timer":
             self._say(f"{say_duration(due - now)} 타이머 맞췄어요.")
         elif (due - now).total_seconds() < 3 * 3600 and due.date() == now.date():
             self._say(f"{say_duration(due - now)} 뒤, {say_time(due, now)}에 알려 드릴게요.")
@@ -2333,7 +2338,7 @@ class Assistant:
             pr = parse_reminder(text)
             if pr:
                 label = pr.label if pr.label not in ("알림", "") else (parse_reminder(pd["request"] + " 1분 뒤") or pr).label
-                self._set_reminder(pr.due, label if label != "알림" else pr.label, pr.kind)
+                self._set_reminder(pr.due, label if label != "알림" else pr.label, pr.kind, pr.repeat)
                 return True
             if is_no(text):
                 self._say("알겠어요.")
