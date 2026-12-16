@@ -107,3 +107,26 @@ def test_close_window_when_no_picture_is_open():
     for t in ("창 내려", "새 탭", "노래 꺼봐", "지금 뭐 틀어져 있어", "광고 스킵"):
         assert parse(t).kind in ("window", "hotkey", "media", "now_playing", "click_text"), t
     assert parse("넘겨 줘").kind == "media"
+
+
+def test_short_game_names_pick_right_app():
+    """'놀'(롤을 잘못 적은 말)·'넷플'·'마듀'·'발로'가 엉뚱한 앱(메모장 등)과 비기지 않음."""
+    import app_finder as af
+    items = [af.Entry(n, "x", "start") for n in
+             ["League of Legends", "Netflix", "Notepad", "Yu-Gi-Oh! Master Duel", "VALORANT", "Melon", "Steam"]]
+    want = {"놀": "League of Legends", "넷플": "Netflix", "마듀": "Yu-Gi-Oh! Master Duel", "발로": "VALORANT",
+            "메모장": "Notepad"}
+    for spoken, name in want.items():
+        (s1, top), (s2, _) = af.rank(spoken, items, top=2)
+        assert top.name == name and s1 - s2 >= 0.1, (spoken, top.name, s1, s2)
+
+
+def test_misheard_alias_not_sent_as_hint():
+    import app_finder as af
+    old = af._index
+    try:
+        af._index = [af.Entry("League of Legends", "x", "start")]
+        v = af.vocab()
+        assert "롤" in v and "놀" not in v
+    finally:
+        af._index = old

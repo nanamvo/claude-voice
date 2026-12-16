@@ -300,10 +300,16 @@ KO_NAMES: list[tuple[str, str]] = [
     # 줄임말
     ("minecraft", "마크"), ("league of legends", "롤"), ("pubg", "배그"), ("battlegrounds", "배그"),
     ("overwatch", "옵치"), ("maplestory", "메이플"), ("lost ark", "로아"), ("discord", "디코"),
-    ("kakaotalk", "카톡"), ("yu-gi-oh! master duel", "마스터 듀얼"),
+    ("kakaotalk", "카톡"), ("yu-gi-oh! master duel", "마스터 듀얼"), ("yu-gi-oh! master duel", "마듀"),
+    ("netflix", "넷플릭스"), ("netflix", "넷플"), ("valorant", "발로"), ("melon", "멜론"),
+    ("league of legends", "놀"),   # 받아쓰기가 '롤'을 '놀'로 자주 적음 (받아쓰기 힌트로는 보내지 않음)
     ("battle.net", "배틀넷"), ("epic games", "에픽게임즈"), ("microsoft edge", "엣지"), ("excel", "엑셀"),
     ("powerpoint", "파워포인트"), ("visual studio code", "비주얼 스튜디오 코드"), ("obs studio", "오비에스"),
 ]
+
+
+# 잘못 받아쓴 모양이라 이름 맞추기에만 쓰고, 받아쓰기 힌트로는 보내지 않는 말
+HEARD_ONLY = {"놀"}
 
 
 def ko_names(name: str) -> list[str]:
@@ -617,7 +623,8 @@ def vocab(limit: int = 40) -> list[str]:
         if e.source == "curseforge":
             add(re.sub(r"\s*[\d.]+$", "", e.name))  # '더지랜드 26.3' -> '더지랜드'
         for ko in ko_names(e.name):
-            add(ko)
+            if ko not in HEARD_ONLY:
+                add(ko)
         if e.source in GAME_SOURCES:
             add(re.sub(r"\s+", " ", re.sub(r"[™®©]", "", e.name)))
         if len(out) >= limit:
