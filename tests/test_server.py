@@ -41,7 +41,7 @@ def make(hubmod, ai=None):
     async def fake_tts(text):
         return b"ID3fake"
 
-    async def fake_stt(data, mime, session):
+    async def fake_stt(data, mime, session, extra=None):
         return data.decode("utf-8", "ignore").strip("\x00 ")
 
     h = hubmod.Hub(TOKEN, ai=fake_ai, stt=fake_stt, tts=fake_tts)
@@ -250,6 +250,9 @@ def test_pc_link_end_to_end(hubmod, monkeypatch):
         _remote = None
         heard = []
 
+        def _stt_terms(self):
+            return ["유희왕 마스터 듀얼", "더즈랜드"]
+
         def handle_text(self, text, follow_up):
             self.heard.append(text)
             self._remote.append("유튜브 멈췄어요.")
@@ -266,6 +269,11 @@ def test_pc_link_end_to_end(hubmod, monkeypatch):
                     break
                 await asyncio.sleep(0.05)
             assert h.pc is not None
+            for _ in range(100):
+                if h.brain.names:
+                    break
+                await asyncio.sleep(0.05)
+            assert h.brain.names == ["유희왕 마스터 듀얼", "더즈랜드"]
             ws = await _join(c)
             await _until(ws, "welcome")
             await ws.send_str(json.dumps({"t": "say", "text": "유튜브 일시정지해 줘"}))

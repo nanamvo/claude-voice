@@ -64,12 +64,12 @@ def keys_status() -> dict:
 
 
 # ------------------------------------------------------------------ 귀
-async def transcribe(audio: bytes, mime: str, session: aiohttp.ClientSession) -> str:
+async def transcribe(audio: bytes, mime: str, session: aiohttp.ClientSession, extra: list[str] | None = None) -> str:
     k = key("DEEPGRAM_API_KEY")
     if not k:
         raise RuntimeError("받아쓰기 키가 없어요")
     q = [("model", "nova-3"), ("language", "ko"), ("smart_format", "true"), ("punctuate", "true")]
-    q += [("keyterm", t) for t in KEYTERMS]
+    q += [("keyterm", t) for t in list(dict.fromkeys(KEYTERMS + list(extra or [])))[:50]]
     url = "https://api.deepgram.com/v1/listen?" + urllib.parse.urlencode(q)
     async with session.post(url, data=audio, headers={"Authorization": f"Token {k}",
                                                       "Content-Type": mime or "audio/webm"},

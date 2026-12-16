@@ -86,6 +86,8 @@ class Hub:
                                      ask_stream=stream if stream is not None else (None if ai else services.ask_ai_stream))
         self.loop: asyncio.AbstractEventLoop | None = None
         self.http = None
+        from config import load_json
+        self.brain.names = [str(w) for w in (load_json("pc_names.json", []) or [])][:50]
 
     # ------------------------------------------------------------ 인증
     def ok_token(self, given: str) -> bool:
@@ -278,6 +280,11 @@ class Hub:
             fut = self.waiting.get(str(m.get("id")))
             if fut and not fut.done():
                 fut.set_result([str(s) for s in (m.get("said") or [])][:6])
+        elif t == "terms" and info.get("role") == "pc":
+            words = [str(w)[:40] for w in (m.get("words") or []) if str(w).strip()][:50]
+            self.brain.names = words
+            from config import save_json
+            save_json("pc_names.json", words)   # PC 가 꺼져 있을 때도 이름을 잘 알아듣게 남겨 둠
         elif t == "ping":
             await self.send(ws, {"t": "pong"})
 
@@ -286,7 +293,7 @@ class Hub:
         if info.get("role") != "web" or len(data) < 800:
             return
         try:
-            text = await self.stt(data, info.get("mime") or "audio/webm", self.http)
+            text = await self.stt(data, info.get("mime") or "audio/webm", self.http, self.brain.names)
         except Exception as e:  # noqa: BLE001
             log.warning("받아쓰기 실패: %s", e)
             await self.say_to(ws, "받아쓰기가 안 됐어요. 설정에서 받아쓰기 키를 확인해 주세요."

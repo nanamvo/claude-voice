@@ -101,6 +101,7 @@ class Link:
                             if m.get("t") == "welcome":
                                 self.online, wait = True, 2.0
                                 log.info("서버에 붙었어요")
+                                await self._send_terms(ws)
                             elif m.get("t") == "run":
                                 asyncio.create_task(self._run(ws, m))
                             if self._stop.is_set():
@@ -112,6 +113,14 @@ class Link:
                 if self._stop.wait(wait):
                     break
                 wait = min(wait * 2, 60.0)
+
+    async def _send_terms(self, ws) -> None:
+        """이 PC 에서 자주 부르는 이름(앱·게임·영상 검색어, 고쳐서 배운 말)을 서버 받아쓰기 힌트로 알려 줌."""
+        try:
+            words = list(self.bot._stt_terms())[:50]
+        except Exception:  # noqa: BLE001
+            return
+        await ws.send_str(json.dumps({"t": "terms", "words": words}, ensure_ascii=False))
 
     async def _run(self, ws, m: dict) -> None:
         text = str(m.get("text", ""))[:500]

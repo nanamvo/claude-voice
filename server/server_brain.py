@@ -64,6 +64,7 @@ class Brain:
         self.ask_ai = ask_ai
         self.ask_stream = ask_stream
         self._on_part = None
+        self.names: list[str] = []   # 집 PC 가 알려 준 자주 부르는 이름 (받아쓰기 힌트·고쳐 듣기)
         self.reminders = reminders
         self.pc_online = pc_online
         self.last_reply = ""
@@ -79,7 +80,7 @@ class Brain:
             self._on_part = None
 
     def _handle(self, heard: str) -> Result:
-        text = local_fix(heard or "").strip()
+        text = local_fix(heard or "", self.names).strip()
         r = Result()
         if not text:
             return r
