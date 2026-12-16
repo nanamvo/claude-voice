@@ -634,8 +634,15 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("time")
 
     # 3) 알림/타이머 목록·취소
+    # '5분 더', '타이머 3분 연장해 줘', (울린 뒤) '5분만 더 잘게', '조금만 더 잘래'
+    m = re.fullmatch(r"(?:(?:알람|알림|타이머)\s*(?:을|를)?\s*)?(\d+)\s*분\s*(?:만)?\s*(?:더\s*)?"
+                     r"(연장|늘려|추가|미뤄|자고|잘게|잘래|잘게요|잘래요|잘\s*거야)?\s*(?:해\s*줘|해|줘|줄래|주세요)?", t)
+    if m and (re.search(r"분\s*(만)?\s*더", t) or m.group(2)):
+        return Intent("reminder_extend", {"minutes": int(m.group(1))})
+    if re.fullmatch(r"(조금|좀|쪼금)\s*(만)?\s*더\s*(자고|잘게|잘래|잘게요|잘래요|잘\s*거야)\s*(싶어)?", t):
+        return Intent("reminder_extend", {"minutes": 5})
     if _has(t, "알림", "알람", "타이머", "리마인드") and _has(t, "목록", "뭐 있", "뭐있", "몇 개", "확인", "남았"):
-        return Intent("reminder_list")
+        return Intent("reminder_list", {"left": bool(re.search(r"(얼마나|몇\s*분)\s*남", t)) or (_has(t, "타이머") and _has(t, "남았"))})
     if _has(t, "알림", "알람", "타이머") and _has(t, "취소", "지워", "삭제", "꺼", "없애"):
         return Intent("reminder_cancel", cancel_target(t))
 
@@ -863,7 +870,7 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
 # 키워드만 일부 맞는 긴 문장, 앞 대화를 가리키는 말, '말고·말이야' 같은 말이 있으면 AI 가 앞 대화와
 # 열린 창 목록을 보고 판단함.
 SURE_KINDS = {"empty", "wake_only", "calc", "time", "help", "memo_read", "memo_add", "undo", "again", "more",
-              "thanks", "hush", "repeat", "reminder", "reminder_cancel", "power", "recycle_empty", "talk_style",
+              "thanks", "hush", "repeat", "reminder", "reminder_cancel", "reminder_extend", "power", "recycle_empty", "talk_style",
               "clipboard_read", "now_playing", "image_close"}
 # 앞에 한 말을 가리키는 게 원래 일인 명령: "아까/그거" 는 괜찮지만 길거나 따지는 말이면 AI 에게
 REF_OK = {"recall", "open_recent_download", "screen_ask", "clipboard_ask"}

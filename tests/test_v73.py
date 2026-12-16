@@ -175,3 +175,58 @@ def test_repeating_reminder_rings_and_stays(tmp_path, monkeypatch):
     assert sorted(fired) == ["약속", "한 번"]
     assert [i["label"] for i in r.items] == ["약속"]
     assert datetime.fromisoformat(r.items[0]["due"]) > datetime.now()
+
+
+def _fresh():
+    r = rem.Reminders(lambda it, late=False: None)
+    r.items = []
+    r._save = lambda: None
+    return r
+
+
+def test_extend_moves_running_timer_first():
+    r = _fresh()
+    now = datetime(2026, 12, 16, 20, 0, 0)
+    r.add(now + timedelta(minutes=30), "회의", "reminder")
+    r.add(now + timedelta(minutes=3), "라면", "timer")
+    how, it = r.extend(5, now=now)
+    assert how == "extend" and it["label"] == "라면"
+    assert datetime.fromisoformat(it["due"]) == now + timedelta(minutes=8)
+    msg = rem.extend_reply(how, it, 5, now=now)
+    assert msg.startswith("라면 타이머 5분 늘렸어요.") and "8분" in msg
+
+
+def test_extend_after_ring_snoozes_and_none_when_nothing():
+    r = _fresh()
+    now = datetime(2026, 12, 16, 7, 0, 0)
+    assert r.extend(5, now=now) == ("none", None)
+    assert rem.extend_reply("none", None, 5) == "늘릴 알림이 없어요."
+    r.last_fired = ({"label": "기상", "kind": "reminder"}, now - timedelta(minutes=1))
+    how, it = r.extend(5, now=now)
+    assert how == "snooze" and it["label"] == "기상"
+    assert datetime.fromisoformat(it["due"]) == now + timedelta(minutes=5)
+    # 오래전에 울린 건 미루지 않음
+    r2 = _fresh()
+    r2.last_fired = ({"label": "기상", "kind": "reminder"}, now - timedelta(hours=1))
+    assert r2.extend(5, now=now)[0] == "none"
+
+
+def test_remaining_time_reply():
+    now = datetime(2026, 12, 16, 20, 0, 0)
+    items = [{"due": (now + timedelta(minutes=40)).isoformat(), "label": "회의", "kind": "reminder"},
+             {"due": (now + timedelta(minutes=3)).isoformat(), "label": "타이머", "kind": "timer"}]
+    msg = rem.list_reply(items, now=now, left=True)
+    assert msg.startswith("타이머 3분") and msg.endswith("남았어요.")
+    assert rem.list_reply([], left=True) == "맞춰 둔 타이머가 없어요."
+    assert rem.list_reply(items, now=now).startswith("알림 2개 있어요.")
+
+
+def test_extend_and_left_commands():
+    assert parse("5분 더").kind == "reminder_extend"
+    assert parse("5분 더").params["minutes"] == 5
+    assert parse("타이머 3분 연장해 줘").params["minutes"] == 3
+    assert parse("5분만 더 잘게").kind == "reminder_extend"
+    assert parse("조금만 더 잘래").params["minutes"] == 5
+    assert parse("타이머 얼마나 남았어").kind == "reminder_list"
+    assert parse("타이머 얼마나 남았어").params["left"] is True
+    assert parse("알림 뭐 있어").params.get("left") is False

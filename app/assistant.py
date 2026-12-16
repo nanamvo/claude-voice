@@ -51,7 +51,7 @@ BUILTIN_DESC = ("유튜브 켜기·검색, 게임/프로그램 켜기, 저장(Ct
 
 # Vosk(빠른 인식) 결과만으로 바로 실행해도 되는 명령. 검색어·알림 내용처럼 글자가 정확해야 하는
 # 명령은 Whisper 로 한 번 더 확인합니다.
-FAST_INTENTS = {"hotkey", "volume", "media", "time", "date", "reminder_list", "reminder_cancel", "talk_style",
+FAST_INTENTS = {"hotkey", "volume", "media", "time", "date", "reminder_list", "reminder_cancel", "talk_style", "reminder_extend",
                 "game_choose", "open_app", "open_site", "power", "learned", "ui", "image_close"}
 
 # 말하는 도중 "클로드, 그만" 할 때 '그만' 자리에 오는 말
@@ -1486,13 +1486,12 @@ class Assistant:
             self.pending = {"type": "reminder_ask", "request": p["request"]}
             self._say("몇 시에, 또는 몇 분 뒤에 알려 드릴까요?")
         elif k == "reminder_list":
-            items = self.reminders.upcoming()
-            if not items:
-                self._say("맞춰 둔 알림이 없어요.")
-            else:
-                parts = [f"{say_repeat(datetime.fromisoformat(i['due']), i['repeat']) if i.get('repeat') else say_time(datetime.fromisoformat(i['due']))} {i['label']}" for i in items[:3]]
-                more = f" 외 {len(items) - 3}개" if len(items) > 3 else ""
-                self._say(f"알림 {len(items)}개 있어요. " + ", ".join(parts) + more + ".")
+            from reminders import list_reply
+            self._say(list_reply(self.reminders.upcoming(), left=bool(p.get("left"))))
+        elif k == "reminder_extend":
+            from reminders import extend_reply
+            how, item = self.reminders.extend(p["minutes"])
+            self._say(extend_reply(how, item, p["minutes"]))
         elif k == "talk_style":
             import talk_style
             import voices as _v

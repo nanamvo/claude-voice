@@ -32,7 +32,7 @@ log = logging.getLogger("brain")
 
 # 서버에서 바로 하는 일 (PC 가 없어도 됨)
 SERVER_KINDS = {"search", "memo_add", "memo_read", "recipe_forget", "time", "date", "calc", "reminder", "reminder_ask",
-                "reminder_list", "reminder_cancel", "chat", "web_answer", "help", "thanks", "hush", "empty",
+                "reminder_list", "reminder_cancel", "reminder_extend", "chat", "web_answer", "help", "thanks", "hush", "empty",
                 "wake_only", "version", "repeat", "recall", "schedule", "talk_style"}
 
 USER = os.environ.get("CLAUDE_VOICE_USER", "지훈")
@@ -431,12 +431,16 @@ class Brain:
         r.say.append("몇 시에, 또는 몇 분 뒤에 알려 드릴까요?")
 
     def _reminder_list(self, p, text, r):
-        items = self.reminders.upcoming() if self.reminders else []
-        if not items:
-            r.say.append("맞춰 둔 알림이 없어요.")
+        from reminders import list_reply
+        r.say.append(list_reply(self.reminders.upcoming() if self.reminders else [], left=bool(p.get("left"))))
+
+    def _reminder_extend(self, p, text, r):
+        from reminders import extend_reply
+        if not self.reminders:
+            r.say.append("알림 기능이 아직 준비되지 않았어요.")
             return
-        parts = [f"{say_repeat(datetime.fromisoformat(i['due']), i['repeat']) if i.get('repeat') else say_time(datetime.fromisoformat(i['due']))} {i['label']}" for i in items[:3]]
-        r.say.append(f"알림 {len(items)}개 있어요. " + ", ".join(parts) + ".")
+        how, item = self.reminders.extend(p["minutes"])
+        r.say.append(extend_reply(how, item, p["minutes"]))
 
     def _talk_style(self, p, text, r):
         import talk_style

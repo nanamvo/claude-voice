@@ -157,3 +157,8 @@
 화요일마다 여덟 시에 분리수거 알려 줘|reminder
 밝기 최대로|brightness
 크롬 새 창|hotkey
+5분 더|reminder_extend
+타이머 3분 연장해 줘|reminder_extend
+5분만 더 잘게|reminder_extend
+타이머 얼마나 남았어|reminder_list
+조금만 더 생각해 볼게|chat

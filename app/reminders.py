@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime, timedelta
 
 from config import load_json, save_json
-from korean_time import next_due
+from korean_time import next_due, say_duration, say_repeat, say_time
 
 log = logging.getLogger("reminders")
 FILE = "reminders.json"
@@ -80,6 +80,26 @@ class Reminders:
             self._save()
             return n
 
+    def extend(self, minutes: int, now: datetime | None = None) -> tuple[str, dict | None]:
+        """'5분 더': 돌고 있는 타이머(없으면 가장 최근에 맞춘 알림)를 늘리고, 다 울린 뒤라면 다시 울리게(미루기).
+
+        돌려줌: ('extend', 고친 것) / ('snooze', 새로 맞춘 것) / ('none', None)."""
+        now = now or datetime.now()
+        with self._lock:
+            live = [it for it in self.items if datetime.fromisoformat(it["due"]) > now and not it.get("repeat")]
+            timers = [it for it in live if it.get("kind") == "timer"]
+            pick = max(timers or live, key=lambda x: x.get("created", 0)) if (timers or live) else None
+            if pick:
+                pick["due"] = (datetime.fromisoformat(pick["due"]) + timedelta(minutes=minutes)).isoformat(timespec="seconds")
+                self.items.sort(key=lambda x: x["due"])
+                self._save()
+                return "extend", dict(pick)
+        last = getattr(self, "last_fired", None)
+        if last and now - last[1] < timedelta(minutes=15):
+            return "snooze", self.add(now + timedelta(minutes=minutes), last[0].get("label", "알림"),
+                                      last[0].get("kind", "reminder"))
+        return "none", None
+
     def start(self):
         threading.Thread(target=self._loop, daemon=True, name="reminders").start()
 
@@ -107,8 +127,43 @@ class Reminders:
                     self.items = sorted(keep, key=lambda x: x["due"])
                     self._save()
             for it in due:
+                self.last_fired = (it, now)
                 try:
                     self.on_due(it, late=(now - datetime.fromisoformat(it["due"])) > timedelta(minutes=2))
                 except Exception:
                     log.exception("알림 처리 실패")
             time.sleep(1)
+
+
+def list_reply(items: list[dict], now: datetime | None = None, left: bool = False) -> str:
+    """알림 목록을 말로. '얼마나 남았어'면 타이머 남은 시간부터."""
+    now = now or datetime.now()
+    if not items:
+        return "맞춰 둔 타이머가 없어요." if left else "맞춰 둔 알림이 없어요."
+    if left:
+        soon = sorted(items, key=lambda x: (x.get("kind") != "timer", x["due"]))[:2]
+        parts = []
+        for it in soon:
+            name = it.get("label") or "알림"
+            name = name if it.get("kind") != "timer" or name.endswith("타이머") else f"{name} 타이머"
+            if name == "타이머 타이머":
+                name = "타이머"
+            parts.append(f"{name} {say_duration(datetime.fromisoformat(it['due']) - now)}")
+        return ", ".join(parts) + " 남았어요."
+    parts = [f"{say_repeat(datetime.fromisoformat(i['due']), i['repeat']) if i.get('repeat') else say_time(datetime.fromisoformat(i['due']), now)} {i['label']}"
+             for i in items[:3]]
+    more = f" 외 {len(items) - 3}개" if len(items) > 3 else ""
+    return f"알림 {len(items)}개 있어요. " + ", ".join(parts) + more + "."
+
+
+def extend_reply(how: str, item: dict | None, minutes: int, now: datetime | None = None) -> str:
+    now = now or datetime.now()
+    if how == "extend":
+        name = item.get("label") or "알림"
+        if item.get("kind") == "timer" and not name.endswith("타이머"):
+            name = f"{name} 타이머" if name != "타이머" else name
+        left = say_duration(datetime.fromisoformat(item["due"]) - now)
+        return f"{name} {minutes}분 늘렸어요. {left} 남았어요."
+    if how == "snooze":
+        return f"{minutes}분 뒤에 다시 알려 드릴게요."
+    return "늘릴 알림이 없어요."
