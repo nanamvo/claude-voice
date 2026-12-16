@@ -51,7 +51,7 @@ BUILTIN_DESC = ("유튜브 켜기·검색, 게임/프로그램 켜기, 저장(Ct
 
 # Vosk(빠른 인식) 결과만으로 바로 실행해도 되는 명령. 검색어·알림 내용처럼 글자가 정확해야 하는
 # 명령은 Whisper 로 한 번 더 확인합니다.
-FAST_INTENTS = {"hotkey", "volume", "media", "time", "date", "reminder_list", "reminder_cancel",
+FAST_INTENTS = {"hotkey", "volume", "media", "time", "date", "reminder_list", "reminder_cancel", "talk_style",
                 "game_choose", "open_app", "open_site", "power", "learned", "ui", "image_close"}
 
 # 말하는 도중 "클로드, 그만" 할 때 '그만' 자리에 오는 말
@@ -149,8 +149,9 @@ class Assistant:
         self.ui = ui or NullUI()
         actions.set_extra_sites(self.settings.get("sites"))
         actions.prefer_youtube_app = bool(self.settings.get("youtube_app", True))
+        import talk_style
         self.speaker = Speaker(self.settings.get("tts_voice", "ko-KR-SunHiNeural"),
-                               self.settings.get("tts_rate", "+10%"),
+                               talk_style.rate(self.settings.get("tts_rate", "+10%")),
                                float(self.settings.get("tts_volume", 0.6)),
                                self.settings.get("tts_pitch", "+0Hz"))
         self.speaker.on_start = self._on_first_sound
@@ -1492,6 +1493,12 @@ class Assistant:
                 parts = [f"{say_time(datetime.fromisoformat(i['due']))} {i['label']}" for i in items[:3]]
                 more = f" 외 {len(items) - 3}개" if len(items) > 3 else ""
                 self._say(f"알림 {len(items)}개 있어요. " + ", ".join(parts) + more + ".")
+        elif k == "talk_style":
+            import talk_style
+            import voices as _v
+            _, said = talk_style.apply(p)
+            self.speaker.rate = _v.rate_str(_v.parse_rate(talk_style.rate(self.settings.get("tts_rate", "+10%"))))
+            self._say(said)
         elif k == "reminder_cancel":
             from reminders import cancel_reply
             n = self.reminders.cancel(p.get("all", False), p.get("at", ""), p.get("label", ""), p.get("span"))

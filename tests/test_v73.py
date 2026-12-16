@@ -56,3 +56,21 @@ def test_stop_playing_is_not_an_app_named_stop():
     for s in ("됐어 그만", "그만 됐어", "아니 됐어", "이제 그만", "그만 말해"):
         assert parse(s).kind == "hush", s
     assert parse("아이유 노래 틀어 줘").kind == "youtube"
+
+
+def test_talk_style_pace_and_length_are_remembered():
+    import brain
+    import talk_style
+    talk_style.save_json(talk_style.FILE, {})
+    assert parse("천천히 말해 줘").kind == "talk_style"
+    assert parse("대답이 너무 길어").params == {"length": "short"}
+    assert parse("더 빠르게").kind == "more" and parse("빨리 말해 봐").kind != "talk_style"   # 영상 속도·'어서 말해'는 그대로
+    d, said = talk_style.apply({"pace": "slower"})
+    assert d["pace"] == -1 and said == "조금 더 천천히 말할게요." and talk_style.rate("+12%") == "+2%"
+    talk_style.apply({"pace": "slower"})
+    assert talk_style.apply({"pace": "slower"})[1] == "지금이 가장 천천히예요."
+    assert talk_style.apply({"pace": "normal"})[0]["pace"] == 0 and talk_style.rate("+12%") == "+12%"
+    talk_style.apply({"length": "short"})
+    assert "한 문장" in brain._system("지훈", "")
+    talk_style.apply({"length": "normal"})
+    assert "한 문장, 길어도" not in brain._system("지훈", "")

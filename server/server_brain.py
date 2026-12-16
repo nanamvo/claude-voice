@@ -33,7 +33,7 @@ log = logging.getLogger("brain")
 # 서버에서 바로 하는 일 (PC 가 없어도 됨)
 SERVER_KINDS = {"search", "memo_add", "memo_read", "recipe_forget", "time", "date", "calc", "reminder", "reminder_ask",
                 "reminder_list", "reminder_cancel", "chat", "web_answer", "help", "thanks", "hush", "empty",
-                "wake_only", "version", "repeat", "recall", "schedule"}
+                "wake_only", "version", "repeat", "recall", "schedule", "talk_style"}
 
 USER = os.environ.get("CLAUDE_VOICE_USER", "지훈")
 
@@ -426,6 +426,11 @@ class Brain:
         parts = [f"{say_time(datetime.fromisoformat(i['due']))} {i['label']}" for i in items[:3]]
         r.say.append(f"알림 {len(items)}개 있어요. " + ", ".join(parts) + ".")
 
+    def _talk_style(self, p, text, r):
+        import talk_style
+        _, said = talk_style.apply(p)
+        r.say.append(said)
+
     def _reminder_cancel(self, p, text, r):
         from reminders import cancel_reply
         n = self.reminders.cancel(p.get("all", False), p.get("at", ""), p.get("label", ""), p.get("span")) \
@@ -511,7 +516,9 @@ class Brain:
 
     def _system(self, extra: str = "") -> str:
         memo = convo_memory.memo_note({})
-        return SYSTEM + (f"\n\n{USER}님이 기억해 달라고 한 것:\n{memo}" if memo else "") + \
+        import talk_style
+        return SYSTEM + talk_style.prompt_note().replace("사용자가", f"{USER}님이") + \
+            (f"\n\n{USER}님이 기억해 달라고 한 것:\n{memo}" if memo else "") + \
             f"\n\n지금은 {datetime.now():%Y-%m-%d %H:%M} (한국 시간)." + extra
 
     def _chat(self, p, text, r, extra: str = ""):

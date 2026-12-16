@@ -581,6 +581,12 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     if pc:
         return Intent(pc[0], pc[1])
 
+    # 말하는 방식 ('천천히 말해 줘', '좀 더 짧게 말해') — 기억해 두고 계속 그렇게
+    import talk_style as _ts
+    st = _ts.parse(t)
+    if st:
+        return Intent("talk_style", st)
+
     # 2-2) 조용히 (말하는 중이 아닐 때 들어온 '그만', '조용히 해')
     if re.fullmatch(r"(아\s*|아니\s*|이제\s*)?(그만|그만해|조용히|조용히 해|조용|쉿|됐어|됐어요|됐다|됐고)(\s*(좀|줘|해 ?줘|요))?"
                     r"(\s*(그만|그만해|됐어|됐다|말해|말하고|얘기해|이야기해|말\s*안\s*해도\s*돼)(\s*(줘|요))?)?", t):
@@ -827,7 +833,7 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
 # 키워드만 일부 맞는 긴 문장, 앞 대화를 가리키는 말, '말고·말이야' 같은 말이 있으면 AI 가 앞 대화와
 # 열린 창 목록을 보고 판단함.
 SURE_KINDS = {"empty", "wake_only", "calc", "time", "help", "memo_read", "memo_add", "undo", "again", "more",
-              "thanks", "hush", "repeat", "reminder", "reminder_cancel", "power", "recycle_empty",
+              "thanks", "hush", "repeat", "reminder", "reminder_cancel", "power", "recycle_empty", "talk_style",
               "clipboard_read", "now_playing", "image_close"}
 # 앞에 한 말을 가리키는 게 원래 일인 명령: "아까/그거" 는 괜찮지만 길거나 따지는 말이면 AI 에게
 REF_OK = {"recall", "open_recent_download", "screen_ask", "clipboard_ask"}

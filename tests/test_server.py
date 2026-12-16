@@ -1439,3 +1439,17 @@ def test_memo_delete_last_and_ask_which(hubmod):
     r = b.handle("우유")
     assert "우유" in r.say[0] and "잊었어요" in r.say[0]
     assert convo_memory.memo_forget(None, everything=True) == []
+
+
+def test_talk_style_on_server_changes_prompt_and_voice(hubmod):
+    """'짧게 말해 줘'·'천천히 말해 줘'는 서버에서도 기억해서 AI 지시와 목소리 빠르기에 씀."""
+    import server_brain
+    import talk_style
+    talk_style.save_json(talk_style.FILE, {})
+    seen = []
+    b = server_brain.Brain(lambda s, m: seen.append(s) or "네.")
+    assert b.handle("좀 더 짧게 말해 줘").say == ["앞으로 짧게 말할게요."]
+    b.handle("요즘 뭐 재밌는 거 있어?")
+    assert "한 문장, 길어도 두 문장" in seen[-1] and "지훈님이 더 짧게" in seen[-1]
+    assert b.handle("천천히 말해 줘").say == ["조금 더 천천히 말할게요."] and talk_style.rate("+12%") == "+2%"
+    talk_style.save_json(talk_style.FILE, {})

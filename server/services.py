@@ -189,19 +189,22 @@ _SPOKEN: "OrderedDict[str, bytes]" = OrderedDict()   # 자주 하는 짧은 대�
 async def speak(text: str) -> bytes:
     """프라이데이 목소리 mp3. (Microsoft 목소리 서버로 대답 글이 갑니다 — PC 판과 같음)
     "알겠어요." 같은 짧은 말은 한 번 만든 목소리를 다시 씀 (바로 말하기 시작)."""
+    import talk_style
+    rate = talk_style.rate(VOICE[1])          # '천천히 말해 줘' 로 바꾼 빠르기
     short = len(text) <= 24
-    if short and text in _SPOKEN:
-        _SPOKEN.move_to_end(text)
-        return _SPOKEN[text]
+    ck = f"{rate}|{text}"
+    if short and ck in _SPOKEN:
+        _SPOKEN.move_to_end(ck)
+        return _SPOKEN[ck]
     import edge_tts
     buf = io.BytesIO()
-    com = edge_tts.Communicate(text[:600], VOICE[0], rate=VOICE[1], pitch=VOICE[2])
+    com = edge_tts.Communicate(text[:600], VOICE[0], rate=rate, pitch=VOICE[2])
     async for chunk in com.stream():
         if chunk["type"] == "audio":
             buf.write(chunk["data"])
     mp3 = buf.getvalue()
     if short and mp3:
-        _SPOKEN[text] = mp3
+        _SPOKEN[ck] = mp3
         while len(_SPOKEN) > 120:
             _SPOKEN.popitem(last=False)
     return mp3

@@ -51,6 +51,15 @@ LEARN_SCHEMA = {
 }
 
 
+def _style_note() -> str:
+    """'짧게 말해 줘'/'앞으로 자세히' 로 정한 대답 길이 (없으면 빈 글)."""
+    try:
+        import talk_style
+        return talk_style.prompt_note().replace("\n\n", "\n- ", 1)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _system(user_name: str, builtin: str) -> str:
     user_name = user_name or "사용자"
     return f"""너는 '클로드'라는 이름의 음성 비서야. {user_name}님의 윈도우 컴퓨터에서 실행되고, 네 대답은 스피커로 읽혀.
@@ -68,7 +77,7 @@ def _system(user_name: str, builtin: str) -> str:
 - 필요하면 다음에 할 만한 것을 한 마디만 제안한다 (매번은 아님).
 - 상대가 줄임말·신조어·인터넷 말·게임 용어(예: ㄹㅇ, 갓겜, 존맛, 킹받네, 현타, 뇌절, 너프, 버프, 딜, 탱, 파밍, 랭겜, 솔랭, 듀오, 트롤, 고인물, 뉴비, 쩔, 꿀잼, 노잼)를 써도 뜻을 알아듣는다. 하지만 네 대답에는 그런 말을 따라 쓰지 않고, 반말이나 유행어 없이 평소의 정중하고 자연스러운 존댓말로 대답한다.
 - 숫자와 단위는 읽기 쉽게 쓴다 (예: 3시 30분, 2만 원).
-- 모르는 것은 모른다고 말한다. 지어내지 않는다.
+- 모르는 것은 모른다고 말한다. 지어내지 않는다.{_style_note()}
 
 이 프로그램이 이미 할 수 있는 일: {builtin}
 
