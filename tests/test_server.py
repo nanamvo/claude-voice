@@ -778,3 +778,64 @@ def test_live_stt_client_against_fake_deepgram(hubmod, monkeypatch):
         assert partials == ["유튜브"] and got_auth == ["Token test"]
         assert got_ctrl[:2] == ["Finalize", "CloseStream"] and got_audio == [b"x" * 100]
     run(go())
+
+
+def test_pc_memo_and_reminder_shared_with_server(hubmod, monkeypatch):
+    """PC 에서 한 메모가 서버 기억에 들어가 휴대폰에서도 보이고, 되물음도 서버가 이어서, 알림은 PC 에서도 울림."""
+    import server_link
+    monkeypatch.setenv("CLAUDE_SERVER_TOKEN", TOKEN)
+    rang = []
+
+    class FakeBot:
+        _remote = None
+
+        def _stt_terms(self):
+            return []
+
+        def _on_reminder(self, item, late=False):
+            rang.append(item)
+
+    async def go():
+        h, _ = make(hubmod)
+        c = await _client(h, hubmod)
+        bot = FakeBot()
+        link = server_link.Link(bot, f"http://127.0.0.1:{c.port}")
+        loop = asyncio.get_running_loop()
+        try:
+            assert link.start()
+            for _ in range(100):
+                if link.online:
+                    break
+                await asyncio.sleep(0.05)
+            said = await loop.run_in_executor(None, link.ask, "메모해 우유 사기")
+            assert said and "우유" in said[0]
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "메모 뭐 있어"}))
+            got = await _until(ws, "idle")
+            assert any("우유" in r for r in replies(got))      # 휴대폰에서도 보임
+
+            said = await loop.run_in_executor(None, link.ask, "알림 맞춰줘")
+            assert said and link.server_pending                  # 서버가 '언제?' 되물음
+            said = await loop.run_in_executor(None, link.ask, "10분 뒤에")
+            assert said and not link.server_pending
+            assert h.reminders.upcoming()
+
+            await h._due({"label": "우유 사기", "kind": "reminder"})
+            for _ in range(50):
+                if rang:
+                    break
+                await asyncio.sleep(0.05)
+            assert rang == [{"kind": "reminder", "label": "우유 사기"}]
+        finally:
+            link.stop()
+            await c.close()
+    run(go())
+
+
+def test_pc_ask_returns_none_when_offline():
+    sys.path.insert(0, str(ROOT / "app"))
+    import server_link
+    link = server_link.Link(object(), "https://x.example")
+    assert link.ask("메모 뭐 있어") is None
+    assert "memo_add" in server_link.SHARED_KINDS and "youtube" not in server_link.SHARED_KINDS

@@ -15,6 +15,9 @@ import threading
 
 log = logging.getLogger("server_link")
 RUN_LIMIT = 22.0
+ASK_LIMIT = 8.0
+# 어디서든 같아야 하는 일: 메모와 알림은 서버 기억으로 (휴대폰에서 한 메모가 PC 에서도 보이게)
+SHARED_KINDS = {"memo_add", "memo_read", "reminder", "reminder_ask", "reminder_list", "reminder_cancel"}
 
 
 def ws_url(server_url: str) -> str:
@@ -61,6 +64,32 @@ class Link:
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._ws = None
+        self._asks: dict[str, asyncio.Future] = {}
+        self.server_pending = False     # 서버가 되물은 게 있으면 다음 말도 서버로
+
+    def ask(self, text: str) -> list[str] | None:
+        """서버 기억으로 처리하고 할 말을 받음 (비서 스레드에서 부름). 연결이 없거나 늦으면 None → PC 가 직접."""
+        loop, ws = self._loop, self._ws
+        if not self.online or loop is None or ws is None or loop.is_closed():
+            return None
+        import uuid
+        rid = uuid.uuid4().hex[:8]
+
+        async def go():
+            fut = loop.create_future()
+            self._asks[rid] = fut
+            try:
+                await ws.send_str(json.dumps({"t": "ask", "id": rid, "text": text}, ensure_ascii=False))
+                return await asyncio.wait_for(fut, ASK_LIMIT)
+            finally:
+                self._asks.pop(rid, None)
+        try:
+            m = asyncio.run_coroutine_threadsafe(go(), loop).result(ASK_LIMIT + 1)
+        except Exception as e:  # noqa: BLE001
+            log.info("서버에 묻기 실패, PC 가 직접: %s", type(e).__name__)
+            return None
+        self.server_pending = bool(m.get("pending"))
+        return [str(x) for x in (m.get("say") or [])][:6]
 
     def start(self) -> bool:
         if not self.url or not token():
@@ -104,6 +133,15 @@ class Link:
                                 await self._send_terms(ws)
                             elif m.get("t") == "run":
                                 asyncio.create_task(self._run(ws, m))
+                            elif m.get("t") == "answer":
+                                fut = self._asks.get(str(m.get("id")))
+                                if fut and not fut.done():
+                                    fut.set_result(m)
+                            elif m.get("t") == "notify" and m.get("label"):
+                                # 서버에 맞춘 알림 (휴대폰에서 맞춘 것도): PC 의 평소 알림처럼 (게임 중 규칙 그대로)
+                                item = {"kind": "timer" if m.get("kind") == "timer" else "reminder",
+                                        "label": str(m.get("label"))[:80]}
+                                threading.Thread(target=self.bot._on_reminder, args=(item,), daemon=True).start()
                             if self._stop.is_set():
                                 break
                 except Exception as e:  # noqa: BLE001

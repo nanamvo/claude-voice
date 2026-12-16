@@ -146,6 +146,9 @@ class Hub:
         label = item.get("label") or "알림"
         text = "타이머가 끝났어요." if item.get("kind") == "timer" else f"알림이에요. {label}."
         webs = [ws for ws, info in self.clients.items() if info["role"] == "web"]
+        if self.pc is not None:     # 집 PC 가 켜져 있으면 PC 에서도 울림 (게임 중 규칙은 PC 가 지킴)
+            await self.send(self.pc, {"t": "notify", "text": text, "label": item.get("label") or "알림",
+                                      "kind": item.get("kind") or "reminder"})
         if not webs:
             # 휴대폰 화면이 꺼져 연결이 끊겨 있으면 버리지 않고 모아 뒀다가 다시 붙을 때 알려 줌
             self._missed_add(text)
@@ -301,6 +304,8 @@ class Hub:
             fut = self.waiting.get(str(m.get("id")))
             if fut and not fut.done():
                 fut.set_result([str(s) for s in (m.get("said") or [])][:6])
+        elif t == "ask" and info.get("role") == "pc":
+            asyncio.create_task(self._pc_ask(ws, m))
         elif t == "terms" and info.get("role") == "pc":
             words = [str(w)[:40] for w in (m.get("words") or []) if str(w).strip()][:50]
             self.brain.names = words
@@ -308,6 +313,21 @@ class Hub:
             save_json("pc_names.json", words)   # PC 가 꺼져 있을 때도 이름을 잘 알아듣게 남겨 둠
         elif t == "ping":
             await self.send(ws, {"t": "pong"})
+
+    async def _pc_ask(self, ws, m: dict) -> None:
+        """집 PC 에서 들은 말 중 메모·알림처럼 어디서든 같아야 하는 것: 서버 기억으로 처리하고 할 말만 돌려줌
+        (PC 가 자기 목소리로 말함). 휴대폰에서 한 메모를 PC 에서도, PC 에서 맞춘 알림이 휴대폰에서도."""
+        text = str(m.get("text", "")).strip()[:500]
+        say: list[str] = []
+        if text:
+            loop = asyncio.get_running_loop()
+            async with self.lock:
+                try:
+                    res = await loop.run_in_executor(None, self.brain.handle, text)
+                    say = list(res.streamed) + list(res.say)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("PC 부탁 처리 실패: %s", type(e).__name__)
+        await self.send(ws, {"t": "answer", "id": m.get("id"), "say": say[:6], "pending": bool(self.brain.pending)})
 
     # ------------------------------------------------------------ 실시간 받아쓰기
     async def _live_start(self, ws, info: dict, mime: str) -> None:

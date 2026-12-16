@@ -780,6 +780,10 @@ class Assistant:
         if self.pending and self._handle_pending(text):
             self._after_reply()
             return
+        link = getattr(self, "link", None)
+        if link is not None and link.server_pending and getattr(self, "_remote", None) is None and self._ask_server(text):
+            self._after_reply()     # 서버가 되물은 것(예: '언제 알려 드릴까요?')에 대한 대답
+            return
         raw = text
         text, intent = self._corrected(text)
         self._learn_repeat(raw, text, intent)
@@ -1269,8 +1273,22 @@ class Assistant:
         return (f"지금 나오는 건 {title[:30]}이에요. 말씀하신 게 아니면 다음 후보로 바꿀까요?",
                 {"type": "youtube_next", "query": query, "rest": rest[:3]})
 
+    def _ask_server(self, text: str) -> bool:
+        """메모·알림을 서버 기억으로 처리하고 PC 목소리로 말함. 서버에 못 붙었으면 False (PC 가 직접)."""
+        said = self.link.ask(text)
+        if said is None:
+            return False
+        for s in said:
+            self._say(s)
+        return True
+
     def run_intent(self, intent: Intent, text: str, follow_up: bool) -> None:
         k, p = intent.kind, intent.params
+        link = getattr(self, "link", None)
+        if link is not None and getattr(self, "_remote", None) is None:
+            import server_link
+            if k in server_link.SHARED_KINDS and self._ask_server(text):
+                return
         if k in self.REPEATABLE or (k == "media" and p.get("cmd") in ("next", "prev")):
             self._last_action = (k, dict(p), text, time.time())
         apps = self.settings.get("apps", [])

@@ -170,7 +170,8 @@ def main() -> None:
         try:
             import server_link
             link = server_link.Link(bot, settings["server_url"])
-            link.start()
+            if link.start():
+                bot.link = link
         except Exception:  # noqa: BLE001
             log.exception("서버 연결 준비 실패 (비서는 그대로 씀)")
 
