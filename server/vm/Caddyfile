@@ -1,0 +1,5 @@
+# {$SITE} 주소로 https 인증서를 자동으로 받고 클로드 서버로 넘김 (웹소켓 포함)
+{$SITE} {
+	encode gzip
+	reverse_proxy claude:8787
+}

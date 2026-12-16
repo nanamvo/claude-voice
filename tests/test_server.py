@@ -1309,3 +1309,17 @@ def test_check_key_reads_status_only(hubmod, monkeypatch):
         assert seen == ["Token k1"] and not item["ok"] and "맞지 않아요" in item["note"]
         assert "k1" not in json.dumps(item)
     run(go())
+
+
+def test_vm_deploy_files_point_at_server_port():
+    """내 서버(VM)용: Caddy 가 https 를 맡고 클로드 서버 포트로 넘김. 비밀 값은 파일에 없음."""
+    import yaml
+    comp = yaml.safe_load((SERVER / "vm" / "docker-compose.yml").read_text(encoding="utf-8"))
+    assert comp["services"]["claude"]["build"]["dockerfile"] == "server/Dockerfile"
+    assert "443:443" in comp["services"]["caddy"]["ports"]
+    caddy = (SERVER / "vm" / "Caddyfile").read_text(encoding="utf-8")
+    assert "reverse_proxy claude:8787" in caddy and "{$SITE}" in caddy
+    assert "8787" in (SERVER / "Dockerfile").read_text(encoding="utf-8")
+    for f in ("docker-compose.yml", "Caddyfile"):
+        low = (SERVER / "vm" / f).read_text(encoding="utf-8").lower()
+        assert "api_key" not in low and "token=" not in low

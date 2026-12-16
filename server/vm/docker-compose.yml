@@ -1,0 +1,29 @@
+# 내 서버(예: Oracle 무료 VM)에 올릴 때: 클로드 서버 + Caddy(https 인증서 자동).
+# 휴대폰 브라우저는 https 에서만 마이크를 열어 주므로 Caddy 가 꼭 필요합니다.
+# 쓰는 법은 server/README_서버.md 의 '내 서버(VM)에 올리기'.
+services:
+  claude:
+    build:
+      context: ../..
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    volumes:
+      - claude-data:/data
+    expose:
+      - "8787"
+  caddy:
+    image: caddy:2          # Apache-2.0
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - SITE=${SITE:?SITE 에 주소를 넣어 주세요 (예: 1-2-3-4.sslip.io)}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      - claude
+volumes:
+  claude-data:
+  caddy-data:

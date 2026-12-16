@@ -22,6 +22,11 @@
   `docker run -d -p 8787:8787 -v claude-data:/data claude-server`
 - Fly.io: 가입·결제 수단 등록은 지훈님이 직접. 그다음 저장소 맨 위에서 `powershell -ExecutionPolicy Bypass -File server\deploy_fly.ps1`
   (로그인 확인 → 앱·저장 공간 만들기 → 올리기 → 주소와 접속 열쇠를 지훈님 화면에만 보여 줌. 아무것도 설치하지 않음)
+- 내 서버(VM, 예: Oracle 무료)에 올리기: 가입·VM 만들기는 지훈님이 직접. VM 에 Docker 와 git 을 OS 기본 꾸러미로 깔고
+  (인터넷 스크립트를 바로 실행하지 말 것), 방화벽에서 80·443 을 열고, 이 저장소를 받은 뒤
+  `cd server/vm && SITE=<공인IP를 -로 이은 것>.sslip.io docker compose up -d --build`
+  (예: 공인 IP 1.2.3.4 → `SITE=1-2-3-4.sslip.io`). Caddy 가 https 인증서를 자동으로 받음.
+  접속 열쇠는 `docker compose exec claude cat /data/token` 으로 지훈님 화면에서만 보기.
 - 접속 열쇠 보기: 서버 안에서 `cat /data/token` (채팅이나 로그에 붙이지 말 것)
 - 휴대폰 연결은 더 쉽게: 이미 연결된 기기의 설정 → 다른 기기 연결 → 번호 받기. 새 기기에서 그 6자리를 넣으면 끝
   (5분, 한 번만, 1분에 다섯 번 넘게 틀리면 잠깐 막힘)
