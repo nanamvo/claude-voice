@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.16.83",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.83.zip",
-  "notes": "v.62~v.82 누적: 대화 기억, 말귀 개선, 알람 옮기기·연장·다시 시작, 음소거 켜기/끄기, 애매한 알림 되묻기, 멈춤 말 넓힘",
-  "sha256": "5bfa23c2ef4b0acc01702c5fa1c8d2b9b7e1244d90ede242e9202699cd3ea508",
-  "size": 965135,
-  "sig": "kjJAmf+PuLtBgLqw9jUtImByxh4FCm117H6W6Ib+jFlHSJpFFdaPjb2zLjGMxb4A88UhpHtMs53tzpL5LF3RCw=="
+  "version": "2026.12.16.85",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.85.zip",
+  "notes": "휴대폰에서 PC 명령('PC에서 유튜브 켜 줘'), 6자리 번호로 서버 연결, 설정 창 '서버 올리기', 업데이트 뒤 스스로 점검·실패 시 되돌리기",
+  "sha256": "6fdb48fd9c331a2c9257d68d172b301170ce6c1f2eee1e83e3c6eb7a441404ff",
+  "size": 1115323,
+  "sig": "c2SlZpe9Lg+05MTN8Gwaf+3e95yejdJsm25WDMLbG3qMrFuDP/d83suulSdHkWtrBNGaogub9SFmXQWTCVX2AA=="
 }
