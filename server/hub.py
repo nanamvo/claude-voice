@@ -34,6 +34,7 @@ sys.path.insert(0, str(HERE))
 import server_brain as brain_mod  # noqa: E402
 import services  # noqa: E402
 import weather as weather_mod  # noqa: E402
+import webpush  # noqa: E402
 
 log = logging.getLogger("hub")
 PC_WAIT = 25.0
@@ -89,6 +90,7 @@ class Hub:
                                      web=lambda: (services.ask_web if services.web_ready() else None) if not ai else None)
         self.loop: asyncio.AbstractEventLoop | None = None
         self.http = None
+        self._pusher = None
         from config import load_json
         self.brain.names = [str(w) for w in (load_json("pc_names.json", []) or [])][:50]
 
@@ -145,6 +147,9 @@ class Hub:
         if not webs:
             # 휴대폰 화면이 꺼져 연결이 끊겨 있으면 버리지 않고 모아 뒀다가 다시 붙을 때 알려 줌
             self._missed_add(text)
+            # 알림 받기를 켠 휴대폰이면 앱이 닫혀 있어도 푸시로 바로 알려 줌
+            if self.http and self.pusher.subs():
+                await self.pusher.send(self.http, "클로드", text)
             return
         await self.broadcast({"t": "notify", "text": text})
         for ws in webs:
@@ -332,6 +337,35 @@ class Hub:
         await self.status()
         return web.json_response(services.keys_status())
 
+    # ------------------------------------------------------------ 앱이 닫혀 있어도 알림 (웹 푸시, 토큰 필요)
+    @property
+    def pusher(self) -> webpush.Pusher:
+        if self._pusher is None:
+            from config import data_dir
+            self._pusher = webpush.Pusher(data_dir())
+        return self._pusher
+
+    async def _need_auth(self, request):
+        if not self._authed(request):
+            await asyncio.sleep(1.0)
+            raise web.HTTPUnauthorized()
+
+    async def push_key(self, request):
+        await self._need_auth(request)
+        return web.json_response({"key": self.pusher.vapid.public})
+
+    async def push_sub(self, request):
+        await self._need_auth(request)
+        body = await request.json()
+        proto = request.headers.get("X-Forwarded-Proto", request.scheme)
+        origin = f"{proto}://{request.host}"
+        if body.get("off"):
+            self.pusher.remove(str((body.get("sub") or {}).get("endpoint", "")))
+            return web.json_response({"ok": True})
+        if not self.pusher.add(body.get("sub") or {}, origin):
+            raise web.HTTPBadRequest()
+        return web.json_response({"ok": True})
+
 
 def make_app(hub: Hub) -> web.Application:
     app = web.Application(client_max_size=8 * 1024 * 1024)
@@ -371,6 +405,8 @@ def make_app(hub: Hub) -> web.Application:
     app.router.add_get("/manifest.webmanifest", manifest)
     app.router.add_get("/api/keys", hub.keys_get)
     app.router.add_post("/api/keys", hub.keys_post)
+    app.router.add_get("/api/push/key", hub.push_key)
+    app.router.add_post("/api/push/sub", hub.push_sub)
     app.router.add_static("/static/", HERE / "static", show_index=False)
 
     @web.middleware

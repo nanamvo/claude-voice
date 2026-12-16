@@ -240,6 +240,7 @@
   $("menuBtn").addEventListener("click", () => {
     $("voiceOn").checked = store.flag("voice", true);
     $("autoListen").checked = store.flag("autoListen", true);
+    pushState().catch(() => {});
     $("settings").showModal();
   });
   $("voiceOn").addEventListener("change", (e) => { store.setFlag("voice", e.target.checked); send({ t: "voice", on: e.target.checked }); });
@@ -259,6 +260,53 @@
       $("keyMsg").textContent = "저장했어요.";
     } catch (e) { $("keyMsg").textContent = "저장이 안 됐어요. 다시 해 주세요."; }
   });
+  // 앱을 닫아도 알림 (웹 푸시). 내용은 이 기기만 풀 수 있게 암호화돼서 브라우저 회사의 푸시 서버를 거쳐 옴.
+  const pushable = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  function b64ToBytes(s) {
+    const b = atob((s + "=".repeat((4 - (s.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+    return Uint8Array.from(b, (c) => c.charCodeAt(0));
+  }
+  async function pushApi(path, body) {
+    const r = await fetch(path, {
+      method: body ? "POST" : "GET",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + store.token },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (!r.ok) throw new Error(r.status);
+    return r.json();
+  }
+  async function pushState() {
+    if (!pushable) {
+      $("pushOn").disabled = true;
+      $("pushMsg").textContent = /iP(hone|ad)/.test(navigator.userAgent)
+        ? "아이폰은 공유 버튼에서 '홈 화면에 추가'로 연 앱에서만 돼요." : "이 브라우저는 알림을 못 받아요.";
+      return;
+    }
+    const reg = await navigator.serviceWorker.ready;
+    $("pushOn").checked = !!(await reg.pushManager.getSubscription()) && Notification.permission === "granted";
+  }
+  $("pushOn").addEventListener("change", async (e) => {
+    $("pushMsg").textContent = "";
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      if (e.target.checked) {
+        if ((await Notification.requestPermission()) !== "granted") throw new Error("denied");
+        const { key } = await pushApi("/api/push/key");
+        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+        await pushApi("/api/push/sub", { sub: sub.toJSON() });
+        $("pushMsg").textContent = "켰어요. 앱이 닫혀 있어도 알림이 와요.";
+      } else {
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) { await pushApi("/api/push/sub", { off: true, sub: sub.toJSON() }); await sub.unsubscribe(); }
+        $("pushMsg").textContent = "껐어요.";
+      }
+    } catch (err) {
+      e.target.checked = false;
+      $("pushMsg").textContent = String(err.message) === "denied"
+        ? "브라우저에서 알림이 막혀 있어요. 브라우저 설정에서 이 사이트 알림을 허용해 주세요." : "설정이 안 됐어요. 다시 해 주세요.";
+    }
+  });
+
   $("logout").addEventListener("click", () => { store.token = ""; if (ws) ws.close(); $("settings").close(); $("login").showModal(); });
 
   // 휴대폰 화면을 다시 켜면 바로 다시 붙기 (놓친 알림도 이때 받음)

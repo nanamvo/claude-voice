@@ -22,3 +22,9 @@
   `docker run -d -p 8787:8787 -v claude-data:/data claude-server`
 - Fly.io: `fly launch --no-deploy -c server/fly.toml`, `fly volumes create claude_data -s 1 -r nrt`, `fly deploy -c server/fly.toml`
 - 접속 열쇠 보기: 서버 안에서 `cat /data/token` (채팅이나 로그에 붙이지 말 것)
+
+## 앱을 닫아도 알림 받기 (웹 푸시)
+- 웹 앱 설정에서 '앱을 닫아도 알림 받기'를 켜면, 알림·타이머가 울릴 때 휴대폰에 알림이 옵니다.
+- 알림 내용은 그 기기만 풀 수 있게 암호화되어 브라우저 회사의 푸시 서버(구글·애플 등)를 거쳐 갑니다.
+- 아이폰은 사파리 공유 버튼에서 '홈 화면에 추가'로 연 앱에서만 됩니다 (iOS 16.4 이상).
+- 서버 서명 키는 data/vapid.pem 에 처음 한 번 만들어집니다. 저장소에 올리지 마세요 (.gitignore 에 있음).

@@ -566,3 +566,92 @@ def test_claude_stream_continues_after_search_pause(hubmod, monkeypatch):
     assert len(sent) == 2 and sent[0]["tools"][0]["type"] == "web_search_20260318"
     assert sent[0]["fallbacks"] == "default" and "server-side-fallback-2026-07-01" in sent[0]["betas"]
     assert sent[1]["messages"][-1]["role"] == "assistant"
+
+
+def _decrypt_like_phone(body, ua_key, auth):
+    """휴대폰 쪽에서 푸는 방법 (RFC 8291) — 서버 암호화가 맞는지 확인용."""
+    import hashlib
+    import hmac
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    h = lambda k, d: hmac.new(k, d, hashlib.sha256).digest()  # noqa: E731
+    salt, idlen = body[:16], body[20]
+    as_pub, ct = body[21:21 + idlen], body[21 + idlen:]
+    ua_pub = ua_key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    secret = ua_key.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), as_pub))
+    ikm = h(h(auth, secret), b"WebPush: info\x00" + ua_pub + as_pub + b"\x01")
+    prk = h(salt, ikm)
+    pt = AESGCM(h(prk, b"Content-Encoding: aes128gcm\x00\x01")[:16]).decrypt(
+        h(prk, b"Content-Encoding: nonce\x00\x01")[:12], ct, None)
+    assert pt.endswith(b"\x02")
+    return pt[:-1]
+
+
+def test_webpush_encrypt_and_vapid(hubmod, tmp_path):
+    import webpush
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+    ua = ec.generate_private_key(ec.SECP256R1())
+    pub = ua.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    auth = b"0123456789abcdef"
+    body = webpush.encrypt("알림이에요. 치과.".encode(), webpush.b64u(pub), webpush.b64u(auth))
+    assert _decrypt_like_phone(body, ua, auth).decode() == "알림이에요. 치과."
+
+    v = webpush.VapidKey(tmp_path / "vapid.pem")
+    assert webpush.VapidKey(tmp_path / "vapid.pem").public == v.public     # 다시 켜도 같은 키
+    hdr = v.header("https://fcm.googleapis.com/fcm/send/abc", "https://claude.example")
+    t, k = hdr.split(", k=")
+    head, claims, sig = t[len("vapid t="):].split(".")
+    c = json.loads(webpush.unb64u(claims))
+    assert c["aud"] == "https://fcm.googleapis.com" and c["sub"] == "https://claude.example"
+    raw = webpush.unb64u(sig)
+    key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), webpush.unb64u(k))
+    key.verify(encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")),
+               f"{head}.{claims}".encode(), ec.ECDSA(hashes.SHA256()))
+
+    assert webpush.allowed_endpoint("https://fcm.googleapis.com/fcm/send/x")
+    assert webpush.allowed_endpoint("https://web.push.apple.com/abc")
+    assert not webpush.allowed_endpoint("https://evil.example/fcm.googleapis.com")
+    assert not webpush.allowed_endpoint("http://fcm.googleapis.com/x")
+    assert not webpush.allowed_endpoint("https://169.254.169.254/latest")
+
+
+def test_push_subscribe_and_alert_when_app_closed(hubmod):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    import webpush
+    ua = ec.generate_private_key(ec.SECP256R1())
+    pub = ua.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    sub = {"endpoint": "https://fcm.googleapis.com/fcm/send/test1",
+           "keys": {"p256dh": webpush.b64u(pub), "auth": webpush.b64u(b"0123456789abcdef")}}
+
+    async def go():
+        h, _ = make(hubmod)
+        c = await _client(h, hubmod)
+        try:
+            r = await c.get("/api/push/key")
+            assert r.status == 401
+            auth = {"Authorization": "Bearer " + TOKEN}
+            r = await c.get("/api/push/key", headers=auth)
+            assert len(webpush.unb64u((await r.json())["key"])) == 65
+            bad = dict(sub, endpoint="https://internal.example/x")
+            assert (await c.post("/api/push/sub", json={"sub": bad}, headers=auth)).status == 400
+            assert (await c.post("/api/push/sub", json={"sub": sub}, headers=auth)).status == 200
+            assert [s["endpoint"] for s in h.pusher.subs()] == [sub["endpoint"]]
+
+            sent = []
+
+            async def fake_send(session, title, text):
+                sent.append((title, text))
+                return 1
+            h.pusher.send = fake_send
+            await h._due({"label": "치과", "kind": "reminder"})      # 웹 앱이 하나도 안 붙어 있을 때
+            assert sent == [("클로드", "알림이에요. 치과.")]
+
+            assert (await c.post("/api/push/sub", json={"off": True, "sub": sub}, headers=auth)).status == 200
+            assert h.pusher.subs() == []
+        finally:
+            await c.close()
+    run(go())
