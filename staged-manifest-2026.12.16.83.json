@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.83",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.83.zip",
+  "notes": "v.62~v.82 누적: 대화 기억, 말귀 개선, 알람 옮기기·연장·다시 시작, 음소거 켜기/끄기, 애매한 알림 되묻기, 멈춤 말 넓힘",
+  "sha256": "5bfa23c2ef4b0acc01702c5fa1c8d2b9b7e1244d90ede242e9202699cd3ea508",
+  "size": 965135,
+  "sig": "kjJAmf+PuLtBgLqw9jUtImByxh4FCm117H6W6Ib+jFlHSJpFFdaPjb2zLjGMxb4A88UhpHtMs53tzpL5LF3RCw=="
+}
