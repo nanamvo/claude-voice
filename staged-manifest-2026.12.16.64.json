@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.64",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.64.zip",
+  "notes": "'기억해 둬' 한 메모를 대답할 때 참고하도록 AI에도 보냄(비밀번호·계좌 같은 줄은 빼고 보냄, 설정에서 끌 수 있음). v.63 내용 포함",
+  "sha256": "33f629a664b36455ad67ae6434bd43a3cedf565528f73f35c6b906dde655bbe9",
+  "size": 940144,
+  "sig": "2uBmJNQgOaZpqS2+g1ufQnyApf39lJ7C+r+mHdvH5GhpVq01cvS3D2v4vWMXyDYomgyTxNTO76BOehy6/tEWCQ=="
+}
