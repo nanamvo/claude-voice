@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.13.73",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.73.zip",
+  "notes": "알림 골라 지우기('다섯 시 알람 지워'가 전부 지우던 일 고침), '그만 틀어'는 재생 멈춤, '됐어 그만', '3분만 재 줘' 타이머",
+  "sha256": "d3d2b432ac6e98167c6b69d697d26a8c1e3fede473497fab85417183fd260d9e",
+  "size": 956516,
+  "sig": "96Pivdebe0acWcYymDab1snaL24hB/OGTFxV5rjFTBWT9syVCe8KG4RHiu4/jRFyCAQZhr/DbdWRALalW09sDw=="
+}
