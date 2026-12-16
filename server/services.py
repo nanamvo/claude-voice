@@ -112,19 +112,63 @@ def ask_ai(system: str, messages: list[dict]) -> str:
     return ""
 
 
-def ask_ai_stream(system: str, messages: list[dict]):
-    """대답 AI 를 조각으로 받음 (첫 문장을 빨리 말하려고). Claude 먼저, 안 되면 Gemini. 키가 없으면 아무것도 안 줌."""
+MODEL = os.environ.get("CLAUDE_MODEL", "claude-opus-5-5")
+WEB_TOOL = {"type": "web_search_20260318", "name": "web_search", "max_uses": 3,
+            "user_location": {"type": "approximate", "country": "KR", "timezone": "Asia/Seoul"}}
+WEB_NOTE = ("\n최신 정보(뉴스·주가·환율·경기 결과·영업시간·패치 내용 등)가 필요할 때만 웹 검색을 쓰고, "
+            "찾은 내용으로 짧게 말하듯 대답한다. 출처 이름은 한 번만 말한다. 검색 전에 '찾아볼게요' 같은 말은 하지 않는다.")
+REFUSED = "그건 제가 도와드리기 어려워요."
+
+
+def _claude():
+    import anthropic
+    return anthropic.Anthropic(api_key=key("ANTHROPIC_API_KEY"), timeout=45.0)
+
+
+def _claude_args(system: str, msgs: list, web: bool) -> dict:
+    """정책상 거절되면 서버가 알아서 다른 모델로 다시 해 보게 함 (fallbacks 'default')."""
+    a = {"model": MODEL, "max_tokens": 900 if web else 600, "system": system + (WEB_NOTE if web else ""),
+         "messages": msgs, "output_config": {"effort": "low"},
+         "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+    if web:
+        a["tools"] = [WEB_TOOL]
+    return a
+
+
+def _claude_stream(system: str, messages: list[dict], web: bool):
+    """Claude 를 조각으로 받음. 웹 검색 중 잠깐 멈추면(pause_turn) 이어서 받음.
+    글 덩어리가 새로 시작되면 줄을 바꿔서 문장이 붙지 않게."""
+    client = _claude()
+    msgs = _alternate(messages)
+    for _ in range(3):
+        started = False
+        with client.beta.messages.stream(**_claude_args(system, msgs, web)) as st:
+            for ev in st:
+                if ev.type == "content_block_start" and getattr(ev.content_block, "type", "") == "text":
+                    if started:
+                        yield "\n"
+                    started = True
+                elif ev.type == "content_block_delta" and getattr(ev.delta, "type", "") == "text_delta":
+                    yield ev.delta.text
+            final = st.get_final_message()
+        if final.stop_reason == "pause_turn":
+            msgs = msgs + [{"role": "assistant", "content": final.content}]
+            yield "\n"
+            continue
+        if final.stop_reason == "refusal" and not started:
+            yield REFUSED
+        return
+
+
+def ask_ai_stream(system: str, messages: list[dict], web: bool | None = None):
+    """대답 AI 를 조각으로 받음 (첫 문장을 빨리 말하려고). Claude 먼저(필요하면 웹 검색까지), 안 되면 Gemini.
+    키가 없으면 아무것도 안 줌."""
     if key("ANTHROPIC_API_KEY"):
         got = False
         try:
-            import anthropic
-            client = anthropic.Anthropic(api_key=key("ANTHROPIC_API_KEY"), timeout=25.0)
-            with client.messages.stream(model=os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"), max_tokens=600,
-                                        system=system, messages=_alternate(messages),
-                                        output_config={"effort": "low"}) as st:
-                for piece in st.text_stream:
-                    got = True
-                    yield piece
+            for piece in _claude_stream(system, messages, web_ready() if web is None else web):
+                got = True
+                yield piece
             return
         except Exception as e:  # noqa: BLE001
             if got:
@@ -157,36 +201,30 @@ def web_ready() -> bool:
     return bool(key("ANTHROPIC_API_KEY"))
 
 
+def _final_text(resp) -> str:
+    return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
+
+
 def ask_web(system: str, messages: list[dict]) -> str:
     """실시간 정보가 필요한 질문: Claude 의 웹 검색 도구로 찾아서 짧게 대답 (Claude 키가 있을 때만)."""
-    import anthropic
-    client = anthropic.Anthropic(api_key=key("ANTHROPIC_API_KEY"), timeout=45.0)
+    client = _claude()
     msgs = _alternate(messages)
-    tools = [{"type": "web_search_20260318", "name": "web_search", "max_uses": 3,
-              "user_location": {"type": "approximate", "country": "KR", "timezone": "Asia/Seoul"}}]
     for _ in range(3):
-        resp = client.messages.create(model=os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"), max_tokens=900,
-                                      system=system + "\n웹에서 찾은 내용으로 짧게 말하듯 대답하고, 출처 이름은 한 번만 말한다.",
-                                      messages=msgs, tools=tools, output_config={"effort": "low"})
+        resp = client.beta.messages.create(**_claude_args(system, msgs, True))
         if resp.stop_reason == "pause_turn":
             msgs = msgs + [{"role": "assistant", "content": resp.content}]
             continue
         if resp.stop_reason == "refusal":
-            return "그건 제가 찾아 드리기 어려워요."
-        return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
+            return REFUSED
+        return _final_text(resp)
     return ""
 
 
 def _ask_claude(system: str, messages: list[dict]) -> str:
-    import anthropic
-    client = anthropic.Anthropic(api_key=key("ANTHROPIC_API_KEY"), timeout=25.0)
-    msgs = _alternate(messages)
-    resp = client.messages.create(model=os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"),
-                                  max_tokens=600, system=system, messages=msgs,
-                                  output_config={"effort": "low"})
+    resp = _claude().beta.messages.create(**_claude_args(system, _alternate(messages), False))
     if resp.stop_reason == "refusal":
-        return "그건 제가 도와드리기 어려워요."
-    return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
+        return REFUSED
+    return _final_text(resp)
 
 
 def _alternate(messages: list[dict]) -> list[dict]:

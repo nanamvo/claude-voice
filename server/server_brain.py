@@ -32,7 +32,7 @@ log = logging.getLogger("brain")
 # 서버에서 바로 하는 일 (PC 가 없어도 됨)
 SERVER_KINDS = {"search", "memo_add", "memo_read", "recipe_forget", "time", "date", "calc", "reminder", "reminder_ask",
                 "reminder_list", "reminder_cancel", "chat", "web_answer", "help", "thanks", "hush", "empty",
-                "wake_only", "version", "repeat", "recall"}
+                "wake_only", "version", "repeat", "recall", "schedule"}
 
 USER = os.environ.get("CLAUDE_VOICE_USER", "지훈")
 
@@ -47,6 +47,9 @@ SYSTEM = f"""너는 '클로드'라는 이름의 음성 비서야. {USER}님이 �
 
 
 _SENT_END = re.compile(r"[.!?。…]+(?=\s)|\n+")
+
+
+SCHEDULE = re.compile(r"(일정|약속|스케줄|캘린더|회의|미팅)")
 
 
 @dataclass
@@ -94,6 +97,8 @@ class Brain:
                 return r
         it = commands.parse(text)
         kind, p = it.kind, it.params
+        if kind == "chat":
+            kind = self._chat_kind(text)
         log.info("들은 말 %r -> %s", text, kind)
         if kind not in SERVER_KINDS:
             if self.pc_online():
@@ -224,6 +229,24 @@ class Brain:
             else "\n\n오늘 서버에 남은 대화 기록이 없어요. 없다고 솔직히 말하세요."
         self._chat(p, text, r, extra=extra)
 
+    def _chat_kind(self, text: str) -> str:
+        """'대화'로 잡힌 말 중에 서버가 따로 챙길 것: 날씨 묻기, 일정 묻기."""
+        import weather as weather_mod
+        if self.weather and weather_mod.asks_weather(text):
+            return "web_answer"
+        if SCHEDULE.search(text):
+            return "schedule"
+        return "chat"
+
+    def _schedule(self, p, text, r):
+        """일정 묻기: 서버에는 아직 캘린더가 없어서, 맞춰 둔 알림을 같이 주고 AI 가 솔직히 대답."""
+        items = self.reminders.upcoming() if self.reminders else []
+        lines = [f"- {say_time(datetime.fromisoformat(i['due']))} {i['label']}" for i in items[:8]]
+        note = ("\n\n맞춰 둔 알림:\n" + "\n".join(lines)) if lines else "\n\n맞춰 둔 알림: 없음"
+        note += ("\n구글 캘린더는 아직 이 서버에 연결 전이라 볼 수 없다. 일정을 물으면 알림만 말하고, "
+                 "캘린더는 아직 못 본다고 짧게 덧붙인다.")
+        self._chat(p, text, r, extra=note)
+
     def _web_answer(self, p, text, r):
         """실시간 정보: 날씨는 서버가 바로, 나머지는 웹 검색 → 없으면 집 PC → 그것도 없으면 아는 만큼 솔직히."""
         import weather as weather_mod
@@ -234,6 +257,9 @@ class Brain:
             except Exception as e:  # noqa: BLE001
                 log.warning("날씨 실패: %s", type(e).__name__)
         if self.web and self.web() is not None:
+            if self.ask_stream and self._on_part:
+                self._chat(p, text, r)      # 웹 검색까지 되는 대답을 첫 문장부터 바로
+                return
             try:
                 ans = self.web()(self._system(), self._history() + [{"role": "user", "content": text}])
                 if ans:

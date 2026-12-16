@@ -1,0 +1,37 @@
+# 휴대폰·웹에서 서버에 하는 말 (빨리·뭉개·줄임말 포함) | 서버가 고를 일 (pc = 집 PC 로 넘김)
+날씨 어때|web_answer
+오늘 날씨 ㅇㄸ|web_answer
+밖에 춥냐|web_answer
+우산 챙겨야 돼|web_answer
+지금 몇도야|web_answer
+낼 비 와?|web_answer
+내일 부산 날씨|web_answer
+나 추워 죽겠다|chat
+삼성전자 주가 얼마야|web_answer
+비트코인 시세|web_answer
+환율 얼마야|web_answer
+맛집 검색해줘|search
+오늘 일정 뭐야|schedule
+내일 약속 있어?|schedule
+이번주 회의 언제야|schedule
+10분 뒤에 알려줘|reminder
+낼 아침 7시에 깨워줘|reminder
+알람 뭐 있어|reminder_list
+메모해 우유 사기|memo_add
+메모 뭐 있어|memo_read
+지금 몇시|time
+오늘 며칠이야|date
+3 곱하기 7|calc
+고마워|thanks
+고마워요 클로드|thanks
+조용히 해|hush
+다시 말해줘|repeat
+방금 뭐라고 했지|recall
+배고프다|chat
+심심해|chat
+유튜브 멈춰|pc
+1시 정지|pc
+담곡|pc
+볼룸 키워|pc
+유튜브 꺼줘|pc
+엄마한테 카톡 보내줘|pc

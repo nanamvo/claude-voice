@@ -31,6 +31,17 @@ def is_weather(text: str) -> bool:
     return bool(WEATHER_WORDS.search(text or ""))
 
 
+_ASKING = re.compile(r"(날씨|기온|몇\s?도|우산|강수|비\s?(와|오|올)|눈\s?(와|오|올))|"
+                     r"(냐|나|니|까|래|어\?|야\?|워\?|와\?|요\?|돼|되나|\?)\s*$")
+_FEELING = re.compile(r"^(나|난|저|전|내가|제가)\s|죽겠|미치겠")
+
+
+def asks_weather(text: str) -> bool:
+    """'밖에 춥냐', '우산 챙겨야 돼', '지금 몇도야' 처럼 날씨를 묻는 말. '나 추워 죽겠다' 같은 내 느낌은 아님."""
+    t = (text or "").strip()
+    return is_weather(t) and bool(_ASKING.search(t)) and not _FEELING.search(t)
+
+
 def which_day(text: str) -> int:
     for w, d in _DAY.items():
         if w in text:

@@ -488,3 +488,81 @@ def test_web_question_without_pc_is_honest(hubmod):
         finally:
             await c.close()
     run(go())
+
+
+def test_server_sentences_pick_right_job(hubmod):
+    """실제로 휴대폰에서 할 법한 말(뭉개·줄임말 포함)을 서버가 맞는 일로 고르는지."""
+    import server_brain
+    import weather
+    from correct import local_fix
+    import commands
+    bad = []
+    for line in (ROOT / "tests" / "data_server_ko.txt").read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        s, want = line.rsplit("|", 1)
+        b = server_brain.Brain(lambda sy, m: "네", None, lambda: True, weather=lambda t: "맑아요")
+        t = local_fix(s)
+        kind = commands.parse(t).kind
+        if kind == "chat":
+            kind = b._chat_kind(t)
+        got = kind if kind in server_brain.SERVER_KINDS else "pc"
+        if got != want:
+            bad.append(f"{s!r} -> {t!r}: 기대 {want}, 실제 {got}")
+    assert not bad, "\n".join(bad)
+
+
+def test_schedule_question_gets_reminders(hubmod):
+    import server_brain
+    seen = {}
+
+    class R:
+        def upcoming(self):
+            return [{"due": "2026-12-17T09:00:00", "label": "치과"}]
+    b = server_brain.Brain(lambda sy, m: (seen.setdefault("s", sy), "내일 9시에 치과 알림이 있어요.")[1], R(), lambda: False)
+    res = b.handle("오늘 일정 뭐야")
+    assert "치과" in seen["s"] and "캘린더" in seen["s"]
+    assert res.say == ["내일 9시에 치과 알림이 있어요."]
+
+
+def test_claude_stream_continues_after_search_pause(hubmod, monkeypatch):
+    """웹 검색으로 잠깐 멈춰도(pause_turn) 이어 받고, 글 덩어리 사이는 줄을 바꿔 문장이 안 붙게."""
+    import services
+    from types import SimpleNamespace as NS
+    rounds = [
+        (["찾아보니"], "pause_turn"),
+        (["삼성전자는 10만 원이에요.", "어제보다 올랐어요."], "end_turn"),
+    ]
+    sent = []
+
+    class Stream:
+        def __init__(self, blocks, stop):
+            self.blocks, self.stop = blocks, stop
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def __iter__(self):
+            for b in self.blocks:
+                yield NS(type="content_block_start", content_block=NS(type="text"))
+                yield NS(type="content_block_delta", delta=NS(type="text_delta", text=b))
+
+        def get_final_message(self):
+            return NS(stop_reason=self.stop, content=[])
+
+    class Client:
+        class beta:
+            class messages:
+                @staticmethod
+                def stream(**kw):
+                    sent.append(kw)
+                    return Stream(*rounds.pop(0))
+    monkeypatch.setattr(services, "_claude", lambda: Client)
+    out = "".join(services._claude_stream("sys", [{"role": "user", "content": "삼성 주가"}], True))
+    assert out == "찾아보니\n삼성전자는 10만 원이에요.\n어제보다 올랐어요."
+    assert len(sent) == 2 and sent[0]["tools"][0]["type"] == "web_search_20260318"
+    assert sent[0]["fallbacks"] == "default" and "server-side-fallback-2026-07-01" in sent[0]["betas"]
+    assert sent[1]["messages"][-1]["role"] == "assistant"

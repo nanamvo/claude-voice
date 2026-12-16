@@ -170,6 +170,8 @@ def parse(t: str) -> Recall | None:
     t = normalize(t)
     if not t:
         return None
+    if re.search(r"(일정|약속|스케줄|캘린더|회의|미팅)", t) and not re.search(r"(했|봤|본|찾았|찾던|열었|말했|틀었|들은|다시)", t):
+        return None     # '오늘 일정 뭐야'는 내가 한 일이 아니라 캘린더 묻기
     when_m = re.search(WHEN_RE, t)
     did_m = re.search(r"(^|\s)" + DID_RE + r"(\s|$)", t)
     again = re.search(AGAIN_RE, t)
