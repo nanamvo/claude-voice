@@ -69,7 +69,10 @@ class NullUI:
     def close_images(self) -> None: ...
 
 
-CORRECTABLE_PENDING = ("app_confirm", "steam_store", "game_choose", "youtube_ask", "reminder_ask",
+# 할 일 고르는 AI 가 실패해도 규칙대로 해도 되는 것 (다시 틀기·재생 조작처럼 뜻이 분명하고 되돌릴 수 있는 것)
+RULE_OK_WITHOUT_AI = ("recall", "again", "media", "volume", "memo_read", "memo_add", "time", "date", "undo")
+
+CORRECTABLE_PENDING = ("app_confirm", "steam_store", "game_choose", "youtube_ask", "youtube_next", "reminder_ask",
                        "propose_learn")
 
 
@@ -586,11 +589,14 @@ class Assistant:
 
     # ------------------------------------------------------------ 섞어서 판단
     def _note_turn(self, who: str, said: str) -> None:
+        import convo_memory
         turns = getattr(self, "_turns", None)
         if turns is None:
-            turns = self._turns = []
+            # 다시 켠 뒤에도 10분 안에 나눈 말은 이어서 (이 PC 안 파일)
+            turns = self._turns = [("user" if w == "user" else "me", t) for w, t in convo_memory.recent()][-8:]
         turns.append((who, said))
         del turns[:-8]
+        convo_memory.add("user" if who == "user" else "me", said, self.settings)
 
     def _dispatch(self, text: str, intent: Intent, follow_up: bool) -> None:
         """짧고 딱 맞는 말은 규칙대로 바로, 나머지는 AI 가 앞 대화·열린 창을 보고 판단."""
@@ -627,7 +633,11 @@ class Assistant:
                                   turns=list(getattr(self, "_turns", []))[:-1], hint=hint)
             if calls is None:
                 q = intent_ai.ask_back(rule.kind, rule.params)
-                if q:
+                if rule.kind in RULE_OK_WITHOUT_AI:
+                    # 할 일 고르는 AI 가 답을 못 줘도, 되돌릴 수 있고 뜻이 분명한 규칙은 그대로 함
+                    log.info("할 일 고르기가 비어서 규칙대로: %s", rule.kind)
+                    self.run_intent(rule, text, follow_up)
+                elif q:
                     self.pending = {"type": "rule_confirm", "kind": rule.kind, "params": dict(rule.params), "text": text}
                     self._say(q)
                 else:
@@ -834,6 +844,55 @@ class Assistant:
                 return True
         return False
 
+    # ------------------------------------------------------------ 틀고 나서 확인
+    def _verify_youtube_later(self, query: str, url: str, wait: float = 8.0) -> None:
+        """틀고 몇 초 뒤 실제로 뜬 창을 봄: 앱 창인지, 말한 영상이 맞는지. 아니면 사실대로 말하고 다음 후보를 물음."""
+        heard_at = (getattr(self, "_last_heard", None) or {}).get("at")
+        expect_app = bool(actions.prefer_youtube_app and actions.youtube_app_cmd())
+
+        def run() -> None:
+            import winctl
+            title, w = "", None
+            end = time.time() + wait
+            while time.time() < end and not self._stop.is_set():
+                time.sleep(0.5)
+                w = winctl.youtube_window()
+                title = actions.youtube_title_of(w.title) if w else ""
+                if title:
+                    break
+            msg, pend = self._youtube_check_msg(query, url, w, title, expect_app)
+            # 그사이 다른 말을 했으면 끼어들지 않음 (기록만)
+            if msg and (getattr(self, "_last_heard", None) or {}).get("at") == heard_at and not self.pending:
+                if pend:
+                    self.pending = pend
+                    self._extend()   # 호출어 없이 '응'으로 답할 수 있게
+                self._say(msg)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _youtube_check_msg(self, query: str, url: str, w, title: str, expect_app: bool) -> tuple[str, dict | None]:
+        """확인 결과로 할 말 (괜찮으면 "")과, 다른 영상 같을 때 걸어 둘 '다음 후보' 대기."""
+        import winctl
+        if w is None:
+            log.info("틀고 확인: 유튜브 창이 안 보임 (%s)", query)
+            return "유튜브 창이 아직 안 보여요. 화면을 한번 봐 주세요.", None
+        if not title:
+            log.info("틀고 확인: 창은 있는데 영상 제목이 안 뜸 (%s)", w.title)
+            return "", None
+        in_tab = bool(winctl._BROWSER_TAIL.search(w.title))
+        if expect_app and in_tab:
+            log.info("틀고 확인: 유튜브 앱 대신 브라우저 탭에서 열림 (%s)", w.title)
+        score = actions.title_score(query, title)
+        log.info("틀고 확인: %r 점수 %.2f 앱=%s", title, score, not in_tab)
+        if score >= 0.6:
+            return ("앱 대신 크롬 탭에서 열렸어요." if expect_app and in_tab else ""), None
+        vid = re.search(r"v=([\w-]{11})", url or "")
+        rest = [(v, t) for v, t in getattr(actions, "last_candidates", []) if not vid or v != vid.group(1)]
+        if not rest:
+            return f"말씀하신 영상이 아닐 수도 있어요. 지금 나오는 건 {title[:30]}이에요.", None
+        return (f"지금 나오는 건 {title[:30]}이에요. 말씀하신 게 아니면 다음 후보로 바꿀까요?",
+                {"type": "youtube_next", "query": query, "rest": rest[:3]})
+
     def run_intent(self, intent: Intent, text: str, follow_up: bool) -> None:
         k, p = intent.kind, intent.params
         if k in self.REPEATABLE or (k == "media" and p.get("cmd") in ("next", "prev")):
@@ -860,6 +919,8 @@ class Assistant:
                 self._remember("youtube", text, q, getattr(actions, "last_video", "") if played else "",
                                {"play": bool(played)})
                 self._say(f"{q} 틀어 드릴게요." if played else f"유튜브에서 {q} 찾았어요.")
+                if played:
+                    self._verify_youtube_later(q, actions.last_video)
             else:
                 actions.youtube(q)
                 if q:
@@ -1028,7 +1089,7 @@ class Assistant:
             if k == "memo_add":
                 with open(f, "a", encoding="utf-8") as fh:
                     fh.write(f"{datetime.now():%m-%d %H:%M}\t{p['text']}\n")
-                self._say(f"메모했어요. {p['text']}.")
+                self._say(f"기억해 둘게요. {p['text']}." if p.get("fact") else f"메모했어요. {p['text']}.")
             else:
                 lines = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
                 items = [ln.split("\t", 1)[-1] for ln in lines if ln.strip()][-3:]
@@ -1736,6 +1797,8 @@ class Assistant:
             if is_yes(text):
                 n = recipes.forget_all()
                 h = history.clear()
+                import convo_memory
+                convo_memory.clear()
                 self._say("기억을 다 지웠어요." if (n or h) else "지울 기억이 없었어요.")
                 return True
             if is_no(text):
@@ -1745,6 +1808,8 @@ class Assistant:
         if typ == "history_forget":
             if is_yes(text) or _has_word(normalize(text), "지워", "삭제"):
                 n = history.clear()
+                import convo_memory
+                convo_memory.clear()
                 self._say(f"최근 기록 {n}개를 지웠어요.")
                 return True
             if is_no(text):
@@ -1767,6 +1832,19 @@ class Assistant:
                 return True
             if is_no(text):
                 self._say("알겠어요.")
+                return True
+            return False
+        if typ == "youtube_next":
+            if is_yes(text) or _has_word(normalize(text), "다음", "바꿔"):
+                vid, title = pd["rest"][0]
+                url = "https://www.youtube.com/watch?v=" + vid
+                actions.last_video = url
+                actions.open_youtube(url)
+                self._remember("youtube", text, pd["query"], url, {"play": True})
+                self._say(f"{title[:30]}로 바꿨어요.")
+                return True
+            if is_no(text) or _has_word(normalize(text), "맞아", "이거"):
+                self._say("네, 그대로 둘게요.")
                 return True
             return False
         if typ == "youtube_ask":

@@ -514,6 +514,13 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         re.fullmatch(r"(.+?)\s*(?:라고|이라고)?\s*메모\s*(?:좀\s*)?(?:해\s*줘|해 ?줄래|해|하자|해 둬|해놔|해 놔|남겨\s*줘)", t)
     if m and m.group(1).strip() and len(m.group(1)) <= 80:
         return Intent("memo_add", {"text": m.group(1).strip()})
+    # '기억해 둬' — 같은 메모 파일에 적고, 대답할 때 참고함 ('내 차는 아반떼야 기억해 둬', '기억해 줘 금요일 회식')
+    if re.fullmatch(r"(내가\s*)?(기억해\s*(달라고|두라고)\s*한|기억해\s*둔|기억하라고\s*한)\s*(거|것|게)\s*(뭐야|뭐였지|뭐 있어|알려\s*줘|말해\s*줘|뭐였어)", t):
+        return Intent("memo_read")
+    _KEEP = r"(?:꼭\s*)?(?:기억해\s*(?:둬|줘|놔|놔\s*줘|둬\s*줘|두세요|주세요|놓아\s*줘)|잊지\s*(?:마|말아\s*줘|말고\s*기억해\s*줘))"
+    m = re.fullmatch(_KEEP + r"\s*(.+)", t) or re.fullmatch(r"(.+?)\s*(?:라고|이라고|다고|인 거|는 거|란 거)?\s*" + _KEEP, t)
+    if m and m.group(1).strip() and len(m.group(1)) <= 80 and not re.fullmatch(r"(이거|그거|저거|이것|그것|방금 거|아까 거|이 순서|이렇게|이 방법)", m.group(1).strip()):
+        return Intent("memo_add", {"text": m.group(1).strip(), "fact": True})
 
     # 간단한 계산은 바로 ("2 더하기 3은?", "15 곱하기 4")
     ans = calc(t) or calc(raw) or percent(raw)

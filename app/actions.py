@@ -87,6 +87,13 @@ def title_score(query: str, title: str) -> float:
     return best
 
 
+def youtube_title_of(window_title: str) -> str:
+    """창 제목에서 영상 제목만 ('제목 - YouTube - Chrome' -> '제목'). 아직 영상이 안 뜬 창이면 ""."""
+    t = re.sub(r"^\(\d+\)\s*", "", window_title or "")
+    t = re.sub(r"\s*[-–]\s*YouTube\b.*$", "", t, flags=re.I).strip()
+    return "" if t.lower() in ("", "youtube") else t
+
+
 def pick_youtube_video(query: str, results: list[tuple[str, str]], hints: list[str] | None = None) -> str | None:
     """검색 결과에서 말한 제목(과 화면에 보이던 제목)에 가장 맞는 영상 id. 첫 번째를 무조건 고르지 않음."""
     if not results:
@@ -97,6 +104,8 @@ def pick_youtube_video(query: str, results: list[tuple[str, str]], hints: list[s
         sc = max(title_score(w, title) for w in wants) - 0.02 * rank   # 비슷하면 위쪽 결과
         scored.append((sc, rank, vid, title))
     scored.sort(key=lambda x: (-x[0], x[1]))
+    global last_candidates
+    last_candidates = [(v, t) for _, _, v, t in scored[:5]]
     sc, rank, vid, title = scored[0]
     if rank:
         log.info("유튜브: 첫 결과 대신 %d번째를 고름 (%.2f) %r", rank + 1, sc, title)
@@ -153,6 +162,7 @@ def first_youtube_video(query: str, timeout: float = 1.5, hints: list[str] | Non
 
 
 last_video = ""   # 마지막으로 바로 튼 영상 주소 (최근 기록용)
+last_candidates: list[tuple[str, str]] = []   # 마지막 검색에서 맞는 순서로 고른 (영상 id, 제목) — '다음 후보'용
 prefer_youtube_app = True   # 설치된 '유튜브 앱'(크롬/엣지 앱 창)이 있으면 거기서 틀기 (지훈 2026-12-14)
 _yt_app: list | None = None
 _yt_app_checked = 0.0

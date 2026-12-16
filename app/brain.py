@@ -270,11 +270,9 @@ class Brain:
         """돌려주는 값: {"speech": str, "action": str}"""
         import anthropic
 
-        now = datetime.now()
-        wd = "월화수목금토일"[now.weekday()]
-        note = f"[{now:%Y-%m-%d} {wd}요일 {now:%H:%M}] " + ("(대화 이어듣기 중, 호출어 없이 들은 말) " if follow_up else "(\"클로드\"라고 부르고 한 말이라 반드시 너에게 한 말. @ignore 쓰지 말고 대답) ")
         if len(self.history) > 40:  # 너무 길어지면 새 대화로
             self.history = []
+        note = self._note(follow_up)
         messages = self.history + [{"role": "user", "content": note + text}]
         system = _system(self.settings.get("user_name", ""), self.builtin)
         tools = None
@@ -309,6 +307,15 @@ class Brain:
             # 대화 기록은 받은 그대로 이어 붙여야 합니다
             self.history = messages + [{"role": "assistant", "content": resp.content}]
         return data
+
+    def _memory_note(self) -> str:
+        """대화가 끝났다 다시 시작했거나 프로그램을 다시 켰을 때: 10분 안에 나눈 말 + 기억해 달라고 한 것."""
+        try:
+            import convo_memory as cm
+            carry = cm.note(self.settings.get("user_name", "")) if not self.history else ""
+            return cm.memo_note(self.settings) + carry
+        except Exception:  # noqa: BLE001
+            return ""
 
     def _recent_note(self) -> str:
         """방금 PC 에서 한 일 (노래 튼 것 등). '이 가수 누구야' 같은 말이 무엇을 가리키는지 알게 함."""
@@ -364,7 +371,7 @@ class Brain:
     def _note(self, follow_up: bool) -> str:
         now = datetime.now()
         wd = "월화수목금토일"[now.weekday()]
-        return f"[{now:%Y-%m-%d} {wd}요일 {now:%H:%M}] " + self._recent_note() + ("(대화 이어듣기 중, 호출어 없이 들은 말) " if follow_up else "(\"클로드\"라고 부르고 한 말이라 반드시 너에게 한 말. @ignore 쓰지 말고 대답) ")
+        return f"[{now:%Y-%m-%d} {wd}요일 {now:%H:%M}] " + self._memory_note() + self._recent_note() + ("(대화 이어듣기 중, 호출어 없이 들은 말) " if follow_up else "(\"클로드\"라고 부르고 한 말이라 반드시 너에게 한 말. @ignore 쓰지 말고 대답) ")
 
     def _tools(self):
         if self.web_search_ok and self.settings.get("claude_web_search", True):

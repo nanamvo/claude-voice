@@ -186,6 +186,9 @@ def parse(t: str) -> Recall | None:
     for k, words in KIND_WORDS.items():
         if any(w in t for w in words):
             kinds.append(k)
+    # '아까 말한 거 다시 틀어 줘' — '말한'은 내가 말로 시킨 것: 틀어/재생/들려 달라면 영상·노래
+    if kinds == ["chat"] and re.search(r"(틀어|재생|들려|켜 ?줘|보여)", t) and not re.search(r"(말해|알려|대답)", t):
+        kinds = ["youtube"]
     if ask and not kinds:
         if re.search(r"(찾|검색)", t):
             kinds.append("search")

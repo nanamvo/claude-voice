@@ -145,6 +145,7 @@
   "remember_actions": true,
   "screen_ask": true,
   "remember_history": true,
+  "memo_to_ai": true,
   "recipe_verify": true,
   "control_effort": "medium",
   "control_gemini_ok": null,

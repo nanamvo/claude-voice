@@ -872,15 +872,18 @@ class SettingsWindow:
 
         r = self._row(t, "화면 보고 답하기·최근 기록",
                       "\"이거 뭐야\", \"번역해 줘\" 하면 앞에 있는 창만 찍어서 대답 AI 에 보여 줘요. 사진은 저장하지 않고, "
-                      "은행·결제·비밀번호 창은 보내지 않아요. 최근 기록은 비서가 튼 영상·검색·연 프로그램만 이 PC 에 30일 남겨요. "
-                      "\"기록 지워\" 하면 지워요.")
+                      "은행·결제·비밀번호 창은 보내지 않아요. 최근 기록은 비서가 튼 영상·검색·연 프로그램과 10분 안에 나눈 말만 "
+                      "이 PC 에 남겨요. \"기록 지워\" 하면 지워요. \"기억해 둬\" 한 메모는 대답할 때 참고하도록 대답 AI 에 같이 보내요 "
+                      "(비밀번호·계좌 같은 번호는 빼요).")
         self.v_screen_ask = tk.BooleanVar(value=bool(self.s.get("screen_ask", True)))
         self._check(r, "\"이거 뭐야\" 하면 화면 보고 답하기", self.v_screen_ask).pack(anchor="w")
         self.v_history = tk.BooleanVar(value=bool(self.s.get("remember_history", True)))
         self._check(r, "최근에 한 일 기억하기 (\"아까 보던 영상 다시\")", self.v_history).pack(anchor="w")
+        self.v_memo_ai = tk.BooleanVar(value=bool(self.s.get("memo_to_ai", True)))
+        self._check(r, "\"기억해 둬\" 한 것을 대답할 때 참고하기", self.v_memo_ai).pack(anchor="w")
 
         r = self._row(t, "알림 읽어 주기·게임 중 방해 금지",
-                      "카톡·디스코드 같은 앱 알림이 오면 노치에 띄우고 읽어 드려요. 카톡 창이나 채팅방은 절대 열지 않아서 "
+                      "카톡 알림이 오면 노치에 띄우고 읽어 드려요(다른 앱은 아래에서 더할 수 있어요). 카톡 창이나 채팅방은 절대 열지 않아서 "
                       "읽음 표시(1)가 그대로 남아요. 알림을 소리로 바꿀 때만 고른 목소리 서버를 써요 (목소리 탭에서 PC 안으로 바꿀 수 있어요). "
                       "게임 중에는 알림·노치를 멈췄다가 끝나면 몇 개 왔는지만 알려 드려요.")
         self.v_notify = tk.BooleanVar(value=bool(self.s.get("notify_enabled", True)))
@@ -1536,6 +1539,7 @@ class SettingsWindow:
         s["allow_booking"] = bool(self.v_booking.get())
         s["screen_ask"] = bool(self.v_screen_ask.get())
         s["remember_history"] = bool(self.v_history.get())
+        s["memo_to_ai"] = bool(self.v_memo_ai.get())
         s["notify_enabled"] = bool(self.v_notify.get())
         s["notify_speak"] = bool(self.v_notify_speak.get())
         s["notify_apps"] = self.v_notify_apps.get().strip()
