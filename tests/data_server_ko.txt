@@ -74,3 +74,5 @@
 마스크 써야 돼?|web_answer
 됐어 그만|hush
 그만 틀어|pc
+손흥민 경기 언제야|web_answer
+민수한테 늦는다고 전해 줘|pc

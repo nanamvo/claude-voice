@@ -136,3 +136,12 @@
 광고 스킵|click_text
 천천히 말해 줘|talk_style
 대답이 너무 길어|talk_style
+민수한테 늦는다고 전해 줘|kakao
+팀장님한테 오늘 반차 쓴다고 전해 줘|kakao
+강남역 맛집 찾아 줘|search
+근처 약국 찾아 줘|search
+강남역 맛집 추천해 줘|web_answer
+손흥민 경기 언제야|web_answer
+오늘 축구 중계 있어?|web_answer
+나한테 왜 그랬냐고 말해 봐|chat
+롤 경기 졌어|chat

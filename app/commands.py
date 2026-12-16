@@ -186,7 +186,7 @@ def _image_query(q: str) -> str:
 
 
 _LIVE = (r"(날씨|기온|온도|몇\s*도|미세\s*먼지|비\s*(와|오|올|온대)|눈\s*(와|오|올)|우산|주가|주식|코스피|코스닥|나스닥|환율|달러|엔화|"
-         r"비트\s*코인|코인|이더리움|시세|금값|유가|기름값|경기\s*(결과|어떻게)|스코어|몇\s*대\s*몇|이겼|졌어|골\s*넣|"
+         r"비트\s*코인|코인|이더리움|시세|금값|유가|기름값|경기\s*(결과|어떻게|언제|일정|몇\s*시|오늘|있어|해\?)|중계|스코어|몇\s*대\s*몇|이겼|졌어|골\s*넣|"
          r"뉴스|속보|소식|발표|개봉|순위|랭킹|1위|실검|트렌드|출시|공개|로또|당첨\s*번호)")
 _ASK = r"(어때|어떄|얼마|몇|뭐야|뭐|있어|했어|넣었|이겼|졌|나왔|됐|되나|될까|와\?|오나|올까|알려|궁금|맞아|인가|이야|야\??$|\?$)"
 
@@ -717,6 +717,12 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         to, topic = _split_message(t, r"(카카오톡|카톡)\s*(으로|로|에)?")
         return Intent("kakao", {"to": to, "topic": topic})
 
+    # 8-1b) 앱 이름 없이 전해 달라는 말 ('민수한테 늦는다고 전해 줘') — 카톡으로 쓰고, 보내기 전에 꼭 확인받음
+    m = re.fullmatch(r"(\S+?)\s*(?:한테|에게|께|님께|님한테)\s+(.+?(?:다고|라고|냐고|자고|래|대|달라고))\s*(?:좀\s*)?"
+                     r"(?:전해|전달해|말해|얘기해)\s*(?:줘|줄래|주세요|봐|줄 수 있어)?", t)
+    if m and m.group(1) not in ("나", "저", "내", "제", "날"):
+        return Intent("kakao", {"to": re.sub(r"님$", "", m.group(1)) or None, "topic": m.group(2).strip()})
+
     # 8-2) 메일 쓰기 ("민수한테 회의 자료 보낸다고 메일 써줘") - 보내기는 사용자이 누름
     if re.search(r"(메일|이메일|email)", t) and re.search(r"(써|작성|보내|답장)", t) and \
             not re.search(r"(메일|이메일)\s*(확인|읽어|와 ?있|온 ?거|열어|켜)", t):
@@ -792,6 +798,16 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         q = re.sub(r"\s*(을|를)$", "", _strip_filler(m.group(2))).strip()
         if q:
             return Intent("search", {"query": q, "engine": engine})
+
+    # 장소 찾기 ('강남역 맛집 찾아 줘', '근처 약국 찾아 줘') — 국내 장소는 네이버가 잘 나옴
+    m = re.fullmatch(r"(.*?(?:맛집|카페|식당|밥집|술집|빵집|병원|약국|주차장|편의점|미용실|헬스장|숙소|호텔|펜션|PC방|피시방|노래방|가볼\s*만한\s*곳|갈\s*만한\s*곳))"
+                     r"\s*(?:좀\s*)?(?:찾아\s*(?:줘|줄래|봐|주세요)?|알아봐\s*(?:줘|줄래)?|(추천해|알려)\s*(?:줘|줄래)?)", t)
+    if m and m.group(2) and m.group(1).strip():   # '추천해 줘'·'알려 줘'는 찾아서 말로 대답
+        return Intent("web_answer", {"query": raw.strip(" ?")})
+    if m and m.group(1).strip():
+        eng = "google" if m.group(1).startswith("구글") else "naver"
+        q = re.sub(r"^(네이버|구글)\s*(에서|에|으로|로)?\s*", "", m.group(1).strip())
+        return Intent("search", {"query": re.sub(r"\s*(을|를|좀)$", "", q), "engine": eng})
 
     m = re.fullmatch(r"(네이버|구글)\s*(에서|에)\s*(.+?)\s*(좀\s*)?(찾아 ?줘|찾아 ?줄래|찾아|알아봐 ?줘|알아봐)", t)
     if m:
