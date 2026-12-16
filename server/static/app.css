@@ -60,3 +60,5 @@ dialog input[type=password],dialog select{width:100%;font:inherit;color:var(--fg
 .actions{display:flex;justify-content:space-between;margin-top:16px;gap:8px}
 
 .msg.me.live { opacity: .55; }
+
+.pairCode{font-variant-numeric:tabular-nums;font-size:1.3rem;letter-spacing:.08em;margin-left:.6rem}

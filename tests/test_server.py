@@ -881,7 +881,7 @@ def test_turns_shared_between_pc_and_phone(hubmod, monkeypatch):
             await ws.send_str(json.dumps({"t": "say", "text": "고마워"}))
             await _until(ws, "idle")
             for _ in range(200):
-                if ("user", "고마워") in bot._turns:
+                if ("user", "고마워") in bot._turns and bot._turns[-1][0] == "me":   # PC 쪽 스레드가 두 마디를 다 넣을 때까지
                     break
                 await asyncio.sleep(0.05)
             assert ("user", "고마워") in bot._turns and bot._turns[-1][0] == "me"
@@ -930,3 +930,39 @@ def test_stt_hints_from_what_jihun_just_said(hubmod):
     assert t.index("유희왕") < t.index("부거") < t.index("디스코드")   # 최근 말 먼저, 이름은 뒤
     assert "비밀정보영상" not in t and "지금" not in t and "틀어줘" not in t and "켜" not in t
     assert len(t) == len(set(t))
+
+
+def test_pair_new_device_with_six_digits(hubmod, monkeypatch):
+    """연결된 기기에서 6자리 번호 -> 새 기기가 번호로 열쇠를 받음. 한 번만, 5분, 틀리면 막힘."""
+    async def go():
+        h, _ = make(hubmod)
+        c = await _client(h, hubmod)
+        auth = {"Authorization": "Bearer " + TOKEN}
+        try:
+            assert (await c.post("/api/pair/new")).status == 401          # 열쇠 없이 번호 못 받음
+            code = (await (await c.post("/api/pair/new", headers=auth)).json())["code"]
+            assert len(code) == 6 and code.isdigit()
+            r = await c.post("/api/pair", json={"code": code})
+            assert r.status == 200 and (await r.json())["token"] == TOKEN
+            assert (await c.post("/api/pair", json={"code": code})).status == 401   # 두 번은 안 됨
+            # 시간 지난 번호
+            code = (await (await c.post("/api/pair/new", headers=auth)).json())["code"]
+            h._pair[code] = 0
+            assert (await c.post("/api/pair", json={"code": code})).status == 401
+            # 틀린 번호를 계속 넣으면 잠깐 막힘 (맞는 번호도)
+            code = (await (await c.post("/api/pair/new", headers=auth)).json())["code"]
+            wrong = "000000" if code != "000000" else "111111"
+            h._pair_fails.clear()
+            for _ in range(5):
+                await c.post("/api/pair", json={"code": wrong})
+            assert (await c.post("/api/pair", json={"code": code})).status == 429
+        finally:
+            await c.close()
+    monkeypatch.setattr(asyncio, "sleep", _fast_sleep(asyncio.sleep))
+    run(go())
+
+
+def _fast_sleep(orig):
+    async def s(sec, *a, **k):
+        return await orig(min(sec, 0.01), *a, **k)
+    return s

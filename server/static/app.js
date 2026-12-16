@@ -279,10 +279,36 @@
   });
 
   // ---------------------------------------------------------------- 연결·설정 창
-  $("loginForm").addEventListener("submit", () => {
+  $("loginForm").addEventListener("submit", async (e) => {
     const v = $("tokenBox").value.trim();
     $("tokenBox").value = "";
-    if (v) { store.token = v; $("loginErr").textContent = ""; connect(); }
+    if (!v) return;
+    if (/^\d{6}$/.test(v)) {           // 6자리 연결 번호 -> 서버가 이 기기에 열쇠를 줌
+      e.preventDefault();
+      try {
+        const r = await fetch("/api/pair", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: v }) });
+        if (!r.ok) throw new Error(r.status === 429 ? "busy" : "bad");
+        store.token = (await r.json()).token;
+        $("login").close();
+      } catch (err) {
+        $("loginErr").textContent = err.message === "busy" ? "잠깐 뒤에 다시 넣어 주세요." : "번호가 틀렸거나 5분이 지났어요. 새 번호를 받아 주세요.";
+        return;
+      }
+    } else store.token = v;
+    $("loginErr").textContent = ""; connect();
+  });
+  let pairTimer = null;
+  $("pairBtn").addEventListener("click", async () => {
+    clearInterval(pairTimer);
+    try {
+      const r = await fetch("/api/pair/new", { method: "POST", headers: { Authorization: "Bearer " + store.token } });
+      if (!r.ok) throw new Error();
+      const { code, sec } = await r.json();
+      let left = sec;
+      const show = () => { $("pairCode").textContent = left > 0 ? `${code.slice(0, 3)} ${code.slice(3)} (${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")})` : "시간이 지났어요"; };
+      show();
+      pairTimer = setInterval(() => { left -= 1; show(); if (left <= 0) clearInterval(pairTimer); }, 1000);
+    } catch { $("pairCode").textContent = "번호를 못 받았어요"; }
   });
   $("menuBtn").addEventListener("click", () => {
     $("voiceOn").checked = store.flag("voice", true);

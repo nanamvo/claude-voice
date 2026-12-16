@@ -77,6 +77,8 @@ def split_sentences(text: str, least: int = 14) -> list[str]:
 class Hub:
     def __init__(self, token: str, ai=None, stt=None, tts=None, stream=None, weather_fn=None, live=None):
         self.token = token
+        self._pair: dict[str, float] = {}      # 다른 기기 연결 번호 -> 만료 시각 (한 번에 하나, 5분, 한 번만)
+        self._pair_fails: list[float] = []
         self.clients: dict[web.WebSocketResponse, dict] = {}
         self.pc: web.WebSocketResponse | None = None
         self.waiting: dict[str, asyncio.Future] = {}
@@ -441,6 +443,36 @@ class Hub:
         await self.status()
         return web.json_response(services.keys_status())
 
+    # ------------------------------------------------------------ 다른 기기 연결 (6자리 번호)
+    PAIR_SEC = 300
+
+    async def pair_new(self, request):
+        """이미 연결된 기기에서 6자리 번호를 받음. 새 기기는 긴 열쇠 대신 이 번호를 넣음."""
+        await self._need_auth(request)
+        code = f"{secrets.randbelow(10 ** 6):06d}"
+        self._pair = {code: time.time() + self.PAIR_SEC}
+        log.info("다른 기기 연결 번호를 만들었어요 (값은 기록하지 않음).")
+        return web.json_response({"code": code, "sec": self.PAIR_SEC})
+
+    async def pair_use(self, request):
+        now = time.time()
+        self._pair_fails = [t for t in self._pair_fails if now - t < 60]
+        if len(self._pair_fails) >= 5:          # 번호 맞히기 막기: 1분에 다섯 번까지만 틀릴 수 있음
+            await asyncio.sleep(1.0)
+            raise web.HTTPTooManyRequests()
+        try:
+            code = str((await request.json()).get("code", "")).strip()
+        except Exception:  # noqa: BLE001
+            code = ""
+        exp = self._pair.get(code) if re.fullmatch(r"\d{6}", code) else None
+        if exp and now < exp:
+            self._pair.clear()                  # 한 번 쓰면 끝
+            log.info("다른 기기가 연결 번호로 연결됐어요.")
+            return web.json_response({"token": self.token})
+        self._pair_fails.append(now)
+        await asyncio.sleep(1.0)
+        raise web.HTTPUnauthorized()
+
     # ------------------------------------------------------------ 앱이 닫혀 있어도 알림 (웹 푸시, 토큰 필요)
     @property
     def pusher(self) -> webpush.Pusher:
@@ -511,6 +543,8 @@ def make_app(hub: Hub) -> web.Application:
     app.router.add_post("/api/keys", hub.keys_post)
     app.router.add_get("/api/push/key", hub.push_key)
     app.router.add_post("/api/push/sub", hub.push_sub)
+    app.router.add_post("/api/pair/new", hub.pair_new)
+    app.router.add_post("/api/pair", hub.pair_use)
     app.router.add_static("/static/", HERE / "static", show_index=False)
 
     @web.middleware
