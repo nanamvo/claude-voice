@@ -689,7 +689,7 @@ def test_live_stt_streams_partials_and_answers(hubmod):
             await ws.send_str(json.dumps({"t": "audio_start", "mime": "audio/webm"}))
             await ws.send_bytes(b"a" * 500)
             got = await _until(ws, "partial")
-            assert got[-1]["text"] == "몇 시"
+            assert got[-1]["text"] == "몇 시" and got[-1]["hold"] > 0   # 말 끝 짐작 (얼마나 더 기다릴지)
             await ws.send_bytes(b"b" * 500)
             await ws.send_str(json.dumps({"t": "audio_end"}))
             got = await _until(ws, "idle")

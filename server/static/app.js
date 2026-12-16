@@ -16,7 +16,7 @@
   let followUp = false;
   let endTalk = false;     // "됐어", "ㅇㅋ" -> 다시 듣지 않음
   let waitMs = 6000;       // "잠깐만" -> 조금 더 길게 들음
-  let muted = false, bargeTimer = null;
+  let muted = false, bargeTimer = null, holdMs = 850;
 
   // ---------------------------------------------------------------- 화면
   function setState(s) {
@@ -127,6 +127,7 @@
         let d = $("log").querySelector(".msg.me.live");
         if (!d) { add("me", m.text); d = $("log").lastElementChild; d.classList.add("live"); }
         else { d.textContent = m.text; d.scrollIntoView({ block: "end" }); }
+        if (m.hold) holdMs = m.hold;    // 끝난 말 같으면 빨리, 이어질 말 같으면 더 기다림
         break;
       }
       case "heard": {
@@ -265,6 +266,7 @@
     };
     // 주변 소리 높이를 먼저 재고, 그보다 확실히 큰 소리를 말로 봅니다 (민감도는 저절로 맞춤)
     let floor = 0.01, spoke = false, lastLoud = 0;
+    holdMs = 850;
     const started = performance.now();
     const buf = new Float32Array(analyser.fftSize);
     recTimer = setInterval(() => {
@@ -276,7 +278,7 @@
       if (rms > Math.max(0.015, floor * 2.6)) { spoke = true; lastLoud = now; }
       else if (!spoke) floor = floor * 0.98 + rms * 0.02;
       const quiet = now - lastLoud;
-      if ((spoke && quiet > 850) || (!spoke && now - started > giveUpMs) || now - started > 20000) {
+      if ((spoke && quiet > holdMs) || (!spoke && now - started > giveUpMs) || now - started > 20000) {
         if (rec.state === "recording") rec.stop();
       }
     }, 50);

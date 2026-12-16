@@ -33,6 +33,7 @@ except AttributeError:
 sys.path.insert(0, str(HERE))
 
 import server_brain as brain_mod  # noqa: E402
+import turn_end  # noqa: E402
 import convo_memory  # noqa: E402
 import services  # noqa: E402
 import weather as weather_mod  # noqa: E402
@@ -409,7 +410,7 @@ class Hub:
             return
 
         async def partial(text):
-            await self.send(ws, {"t": "partial", "text": text})
+            await self.send(ws, {"t": "partial", "text": text, "hold": turn_end.hold_ms(text)})
         live = self.live(self.http, mime, self.brain.stt_terms(), partial)
         try:
             await asyncio.wait_for(live.start(), 4)
