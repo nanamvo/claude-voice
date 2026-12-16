@@ -262,7 +262,7 @@ class Toggle(tk.Frame):
         if on:
             track, edge, kn = (ON_TRACK_HOVER if self._hover else ON_TRACK), "", "#0c0c0e"
         else:
-            track, edge, kn = ("#34343b" if self._hover else TRACK_OFF), "#46464e", "#a0a0a8"
+            track, edge, kn = ("#34343b" if self._hover else TRACK_OFF), "#6a6a74", "#a0a0a8"   # 테두리 대비 3:1 이상
         if focus:
             UI.round_box(c, 0, 0, W + 2 * m, H + 2 * m, UI.radius(H + 2 * m, "control", self.px), bg, bg,
                          COLORS["focus"])
@@ -537,7 +537,16 @@ class SettingsWindow:
         now = time.monotonic()
         if self._logo_t0 is None:
             self._logo_t0 = now
-        if shown or self._logo_img is None:
+        try:
+            import motion
+            calm = motion.reduced(self.s)
+        except Exception:  # noqa: BLE001
+            calm = False
+        if calm:    # 윈도우에서 애니메이션을 껐으면 로고는 멈춘 그림 한 장
+            if self._logo_img is None:
+                self._logo_draw(LOGO_T)
+            shown = False
+        elif shown or self._logo_img is None:
             self._logo_draw(LOGO_T + (now - self._logo_t0) * LOGO_PACE)
         try:
             self._logo_job = self.root.after(int(1000 / LOGO_FPS) if shown else 500, self._logo_tick)

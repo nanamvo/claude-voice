@@ -131,16 +131,22 @@ def forget_all() -> int:
 
 
 # ---------------------------------------------------------------- 다시 하기
-def replay(r: dict, confirm, stop=None) -> tuple[bool, list[dict], str]:
+def replay(r: dict, confirm, stop=None, on_step=None) -> tuple[bool, list[dict], str]:
     """기억한 순서대로 바로 실행. (끝까지 했는지, 한 동작들, 못 한 이유)
 
     되돌리기 어려운 동작(보내기·예약·삭제 등)은 기억해 둔 것이라도 다시 말로 확인받습니다.
     """
     done: list[dict] = []
     dry = os.environ.get("CLAUDE_VOICE_DRYRUN") == "1"
-    for s in r.get("steps", []):
+    steps = r.get("steps", [])
+    for n, s in enumerate(steps, 1):
         if stop is not None and stop.is_set():
             return False, done, "멈췄어요"
+        if on_step:
+            try:
+                on_step(n, len(steps), s.get("label") or s.get("type") or "")
+            except Exception:  # noqa: BLE001
+                pass
         risk = s.get("risk", "none")
         if risk in ("payment", "password", "terms", "captcha"):
             return False, done, "직접 하실 단계"

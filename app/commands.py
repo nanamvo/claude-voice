@@ -420,6 +420,8 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     import pc_commands as _pcu
     if _pcu.is_undo(t):
         return Intent("undo", {"ctrlz": "실행" in t})
+    if re.fullmatch(r"(오늘|어제)\s*(내가\s*)?(한\s*(일|거|것)|하루)\s*(좀\s*)?(알려\s*줘|말해\s*줘|정리해\s*줘|정리|뭐야|뭐였어|요약해\s*줘)", t):
+        return Intent("recall", {"when": t[:2], "kinds": [], "words": "", "ask": True, "summary": True})
     import history as _history
     rc = _history.parse(t)
     if rc:

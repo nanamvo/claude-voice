@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 
@@ -138,3 +139,46 @@ def memo_note(settings: dict | None) -> str:
     if not lines:
         return ""
     return "[기억해 달라고 한 것 — 참고: " + " / ".join(x[:80] for x in lines) + "] "
+
+
+def _memo_words(phrase: str) -> list[str]:
+    t = re.sub(r"(이라고|라고|다고|이란|란)\s*(한|했던|말한)?\s*(거|것)?$", "", (phrase or "").strip())
+    t = re.sub(r"(이라고|라고|다고)\s*(한|했던|말한)", " ", t)
+    return [w for w in re.split(r"\s+", t) if len(w) >= 2 and w not in ("기억", "메모", "내가", "그거", "이거")]
+
+
+def memo_forget(phrase: str | None, everything: bool = False) -> list[str]:
+    """'기억해 둬' 메모에서 phrase 에 맞는 줄을 지우고, 지운 글들을 돌려줌.
+    낱말이 모두 들어 있는 줄만 지움 (엉뚱한 줄을 지우지 않게)."""
+    from config import data_dir
+    f = data_dir() / "memo.txt"
+    try:
+        lines = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
+    except OSError:
+        return []
+    words = _memo_words(phrase or "")
+    if not everything and not words:
+        return []
+    keep, gone = [], []
+    for ln in lines:
+        body = ln.split("\t", 1)[-1].strip()
+        squash = body.replace(" ", "")
+        if ln.strip() and (everything or all(w.replace(" ", "") in squash for w in words)):
+            gone.append(body)
+        else:
+            keep.append(ln)
+    if gone:
+        f.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
+    return gone
+
+
+def memo_count_today(now=None) -> int:
+    from datetime import datetime as _d
+    from config import data_dir
+    now = now or _d.now()
+    f = data_dir() / "memo.txt"
+    try:
+        lines = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
+    except OSError:
+        return 0
+    return sum(1 for ln in lines if ln.startswith(f"{now:%m-%d}"))

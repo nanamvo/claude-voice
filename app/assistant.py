@@ -61,6 +61,29 @@ STOP_RE = re.compile(r"^(그만|그만해|그만해요|그만해줘|멈춰|멈�
 _ASK_RE = re.compile(r"(검색|찾아|알려|말해|뭐야|뭐예요|누구|언제|어디|왜|어때|얼마|몇|설명|요약|뉴스|날씨|생겼|\?)")
 
 
+
+_STEP_WORDS = {"click": "누르는 중", "double_click": "두 번 누르는 중", "right_click": "오른쪽 누르는 중",
+               "type": "입력하는 중", "key": "키 누르는 중", "hotkey": "키 누르는 중",
+               "scroll": "넘기는 중", "wait": "기다리는 중", "open": "여는 중", "done": "마무리하는 중"}
+
+
+def progress_line(n, total, label) -> str:
+    """긴 작업 진행 표시: '2/5 · 검색창 누르기' 처럼 짧게 (노치 한 줄)."""
+    label = str(label or "").strip()
+    label = _STEP_WORDS.get(label, label) or "하는 중"
+    if len(label) > 22:
+        label = label[:21] + "…"
+    try:
+        n = int(n or 0)
+        total = int(total or 0)
+    except (TypeError, ValueError):
+        n = total = 0
+    if n and total:
+        return f"{n}/{total} · {label}"
+    if n:
+        return f"{n}단계 · {label}"
+    return label
+
 class NullUI:
     def show(self, state: str, user_text: str = "", reply: str = "") -> None: ...
     def hide(self) -> None: ...
@@ -2621,7 +2644,7 @@ class Assistant:
         agent = computer_agent.Agent(
             goal, self.settings, say=self._say, confirm=self._agent_confirm, hint=hint, model=model,
             on_step=lambda st: self.ui.show("thinking", user_text=goal,
-                                            reply="화면 작업 중: " + str(st.get("label") or st.get("type"))))
+                                            reply=progress_line(st.get("_n"), 0, st.get("label") or st.get("type"))))
         self.agent = agent
         if not announced:
             self._say("화면 보면서 해 볼게요.", keep_ui="thinking")
@@ -2716,7 +2739,10 @@ class Assistant:
 
     def _run_recipe(self, r: dict, phrase: str, stop) -> None:
         try:
-            ok, done, why = recipes.replay(r, self._agent_confirm, stop)
+            ok, done, why = recipes.replay(
+                r, self._agent_confirm, stop,
+                on_step=lambda n, total, label: self.ui.show(
+                    "thinking", user_text=phrase, reply=progress_line(n, total, label)))
         except Exception:  # noqa: BLE001
             log.exception("기억한 순서 실패")
             ok, done, why = False, [], "오류"
@@ -2769,6 +2795,15 @@ class Assistant:
             when = {"아까": "최근에", "": ""}.get(r.when, r.when)
             self._say(f"{when} 그런 기록이 없어요.".strip())
             return
+        if r.ask and (p.get("summary") or (not r.kinds and r.when in ("오늘", "어제")
+                                           and r.words.strip() in ("", "내가", "나", "우리"))):
+            import convo_memory
+            memos = convo_memory.memo_count_today() if r.when != "어제" else 0
+            msg = history.day_summary(r.when or "오늘", memos=memos)
+            if msg:
+                self._say(msg + " 다시 하고 싶은 게 있으면 말씀해 주세요.")
+                self.pending = {"type": "recall_pick", "items": found[:3]}
+                return
         if r.ask:
             parts = [f"{history.when_said(d)} {history.label(d)}" for d in found[:3]]
             self._say(", ".join(parts) + "이 있어요. 다시 하려면 '첫 번째 다시'처럼 말씀해 주세요."
@@ -2885,7 +2920,14 @@ class Assistant:
             return
         r = recipes.forget(p.get("phrase"))
         if not r:
-            self._say("그런 걸 기억해 둔 게 없어요.")
+            import convo_memory
+            gone = convo_memory.memo_forget(p.get("phrase"))
+            if len(gone) == 1:
+                self._say(f"'{gone[0][:30]}' 메모를 잊었어요.")
+            elif gone:
+                self._say(f"'{p.get('phrase')}'이 들어간 메모 {len(gone)}개를 잊었어요.")
+            else:
+                self._say("그런 걸 기억해 둔 게 없어요.")
         else:
             self._say(f"'{r['phrase']}' 하던 순서를 잊었어요. 다음엔 화면을 보고 새로 할게요.")
 

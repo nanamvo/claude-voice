@@ -296,3 +296,44 @@ def when_said(d: dict, now: datetime | None = None) -> str:
     return f"{at.month}월 {at.day}일"
 
 
+
+
+_DAY_NAMES = {"youtube": ("영상", "번"), "open_app": ("프로그램", "번 열었고"), "open_site": ("사이트", "번 열었고"),
+              "search": ("검색", "번"), "web_answer": ("찾아서 물어본 것", "번"), "chat": ("대화", "번"),
+              "image": ("사진 찾기", "번"), "shop": ("쇼핑 검색", "번"), "screen": ("화면 보고 답하기", "번")}
+
+
+def day_summary(day: str = "오늘", now: datetime | None = None, memos: int = 0) -> str:
+    """'오늘 뭐 했어' 대답: 종류별 횟수 몇 개와 마지막에 한 일 하나. 기록이 없으면 빈 글."""
+    from datetime import timedelta
+    now = now or datetime.now()
+    date = (now - timedelta(days=1)).date() if day == "어제" else now.date()
+    todays = []
+    for d in items():
+        try:
+            if datetime.fromisoformat(d["at"]).date() == date:
+                todays.append(d)
+        except (KeyError, ValueError):
+            continue
+    if not todays and not memos:
+        return ""
+    counts: dict[str, int] = {}
+    for d in todays:
+        counts[d.get("kind", "")] = counts.get(d.get("kind", ""), 0) + 1
+    parts = []
+    for k, n in sorted(counts.items(), key=lambda kv: -kv[1])[:3]:
+        name = _DAY_NAMES.get(k, (KIND_LABEL.get(k, "다른 일"), "번"))[0]
+        parts.append(f"{name} {n}번")
+    if memos:
+        parts.append(f"메모 {memos}개")
+    out = f"{day}은 " + ", ".join(parts) + " 하셨어요."
+    if todays:
+        last = todays[-1]
+        try:
+            at = datetime.fromisoformat(last["at"])
+            hh = at.hour % 12 or 12
+            ampm = "오전" if at.hour < 12 else "오후"
+            out += f" 마지막은 {ampm} {hh}시쯤 {label(last)}였어요."
+        except (KeyError, ValueError):
+            pass
+    return out

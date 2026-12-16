@@ -292,9 +292,21 @@ class Overlay:
         elif self._born is None:
             self._born = time.time()
         born = time.time() - self._born if self._born else 9.0
+        t = time.time() - self._t0
+        if self._calm():
+            born = 9.0                      # 나타날 때 커졌다 자리 잡는 움직임 없음
+            t = t * 0.3                     # 선 물결은 아주 느리게
         return R.View(style=style, orb=self._orb, mode=self.mode, state=self.state, w=self.w, h=self.h, user_text=self.user_text,
-                      reply=self.reply, level=self._lvl, t=time.time() - self._t0, text_alpha=fade,
+                      reply=self.reply, level=self._lvl * (0.4 if self._calm() else 1.0), t=t, text_alpha=fade,
                       history=hist, scale=self.scale, look=look, born=born, size=self._notch_size())
+
+    def _calm(self) -> bool:
+        """윈도우에서 애니메이션을 껐거나 설정에서 '움직임 줄이기'를 켰을 때."""
+        try:
+            import motion
+            return motion.reduced(self.settings)
+        except Exception:  # noqa: BLE001
+            return False
 
     def _notch_size(self) -> float:
         try:
@@ -316,7 +328,8 @@ class Overlay:
                 v = self._view()
                 tw, th = R.notch_target(v)
                 moving = abs(tw - self.w) > 0.5 or abs(th - self.h) > 0.5
-                self.w, self.h = _ease(self.w, tw), _ease(self.h, th)
+                k = 1.0 if self._calm() else 0.3          # 움직임 줄이기: 크기는 바로 바뀜
+                self.w, self.h = _ease(self.w, tw, k), _ease(self.h, th, k)
                 if self.state == "hiding" and self.h < 1.5:
                     self.state = "hidden"
                     self._hide_win()
@@ -325,7 +338,7 @@ class Overlay:
                     img = R.render_notch(v)
                     x = self._screen_top_center() - img.width // 2
                     self._present(img, x, 0, notch=True)
-                    delay = self.FPS_ACTIVE
+                    delay = self.FPS_CALM if self._calm() else self.FPS_ACTIVE
                 if self._peek is not None and self._peek.visible:
                     self._peek.move(self._peek_top())   # 노치가 커지고 작아지는 대로 바로 아래 붙어 따라감
                 if moving:

@@ -344,6 +344,7 @@ class Agent:
             typ = step.get("type")
             self.label = step.get("label") or step.get("summary") or typ
             if self.on_step:
+                step["_n"] = i + 1
                 self.on_step(step)
             log.info("화면 조작 %d (%s): %s / %s", i + 1, by, _describe(step), step.get("thought", "")[:120])
             if typ == "done":

@@ -581,3 +581,70 @@ def test_stop_resets_follow_up_turns():
     a._follow_turns = 5
     a.stop_everything("시험")
     assert a._follow_turns == 0 and not a.awake
+
+
+# ------------------------------------------------------------------ v.65: 'X 잊어', '오늘 뭐 했어'
+def test_forget_memo_by_words():
+    import convo_memory
+    from config import data_dir
+    f = data_dir() / "memo.txt"
+    f.write_text("12-16 10:00\t내 차는 아반떼야\n12-16 10:01\t금요일 회식 7시\n", encoding="utf-8")
+    assert convo_memory.memo_forget("점심 약속") == []                     # 낱말이 다 들어 있어야 지움
+    assert convo_memory.memo_forget("내 차 아반떼라고 한") == ["내 차는 아반떼야"]
+    assert "회식" in f.read_text(encoding="utf-8") and "아반떼" not in f.read_text(encoding="utf-8")
+    assert convo_memory.memo_forget(None) == []                          # 무엇인지 모르면 안 지움
+    f.unlink()
+
+
+def test_forget_command_falls_back_to_memo():
+    from config import data_dir
+    f = data_dir() / "memo.txt"
+    f.write_text("12-16 10:01\t금요일 회식 7시\n", encoding="utf-8")
+    a = _a()
+    a.run_intent(parse("금요일 회식 기억한 거 지워"), "금요일 회식 기억한 거 지워", False)
+    assert "잊었어요" in a.said[-1] and "회식" not in f.read_text(encoding="utf-8")
+    f.unlink()
+
+
+def test_day_summary_counts_and_last():
+    from datetime import datetime
+    import history
+    history.clear()
+    now = datetime(2026, 12, 16, 15, 0)
+    for i, (k, t) in enumerate([("youtube", "부거 나옴"), ("youtube", "아이유"), ("open_app", "디스코드")]):
+        history.add(k, t, title=t, target=f"x{i}", now=datetime(2026, 12, 16, 10 + i, 0), settings={})
+    msg = history.day_summary("오늘", now=now, memos=1)
+    assert msg.startswith("오늘은 영상 2번") and "프로그램 1번" in msg and "메모 1개" in msg
+    assert "오후 12시쯤 디스코드" in msg
+    assert history.day_summary("어제", now=now) == ""
+    history.clear()
+
+
+def test_day_log_phrases():
+    for t in ["오늘 한 일 알려줘", "오늘 하루 정리해줘", "오늘 뭐 했어"]:
+        assert parse(t).kind == "recall", t
+
+
+def test_reduce_motion_setting():
+    import motion
+    assert motion.reduced({"reduce_motion": True}) is True
+    assert motion.reduced({"reduce_motion": "off"}) is False
+    assert motion.reduced({}) is False          # 윈도우가 아니면 '자동'은 꺼짐
+
+
+def test_progress_line_shapes():
+    from app.assistant import progress_line
+    assert progress_line(2, 5, "검색창 누르기") == "2/5 · 검색창 누르기"
+    assert progress_line(3, 0, "click") == "3단계 · 누르는 중"
+    assert progress_line(0, 0, "") == "하는 중"
+    assert progress_line(1, 2, "아주아주아주 긴 단계 이름이 여기에 들어갑니다 정말로").endswith("…")
+
+
+def test_recipe_replay_reports_progress(monkeypatch):
+    from app import recipes
+    monkeypatch.setenv("CLAUDE_VOICE_DRYRUN", "1")
+    seen = []
+    r = {"steps": [{"type": "wait", "sec": 0, "label": "기다리기"},
+                   {"type": "wait", "sec": 0, "label": "또 기다리기"}]}
+    recipes.replay(r, lambda q: True, None, on_step=lambda n, t, l: seen.append((n, t, l)))
+    assert seen[:2] == [(1, 2, "기다리기"), (2, 2, "또 기다리기")]
