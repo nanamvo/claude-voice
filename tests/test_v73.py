@@ -308,3 +308,12 @@ def test_vague_event_reminders_ask_back():
     assert rem.ask_reply("이따 알려 줘") == "몇 시에, 또는 몇 분 뒤에 알려 드릴까요?"
     p = parse("일 분만 기다렸다 알려 줘")
     assert p.kind == "reminder" and abs((p.params["due"] - datetime.now()).total_seconds() - 60) < 5
+
+
+def test_backchannel_never_stops_but_stop_words_do():
+    sys.argv = ["x"]
+    from assistant import Assistant
+    for w in ("응", "어", "그래", "음", "네", "아하", "알았어", "오케이", "맞아"):
+        assert not Assistant._is_stop(w), w
+    for w in ("잠깐", "잠깐만요", "잠시만", "그만", "멈춰", "스톱", "조용히 해", "그만해"):
+        assert Assistant._is_stop(w), w
