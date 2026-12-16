@@ -167,7 +167,7 @@
         if (muted || state === "listening") break;   // 끼어들어 이미 듣는 중이면 지난 대답의 끝 신호는 무시
         followUp = !!m.listen_again || !!m.wait;
         endTalk = !!m.end;
-        waitMs = m.wait ? 15000 : 6000;
+        waitMs = m.wait ? 15000 : (m.asked ? 10000 : 6000);   // 비서가 물어봤으면 대답할 시간을 더 줌
         if (!playing && !queue.length) afterTalk();
         break;
     }

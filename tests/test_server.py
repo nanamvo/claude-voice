@@ -1381,3 +1381,19 @@ def test_change_of_mind_is_not_a_fix(hubmod):
     b.handle("노래 틀어 줘")
     r = b.handle("아니 노래 틀어 달라고")
     assert not any("말씀이셨군요" in x for x in r.say + r.streamed)
+
+
+def test_question_reply_keeps_listening_longer(hubmod):
+    """비서가 되물으면 (대답이 '?'로 끝나면) 앱이 다시 듣고, 대답할 시간을 더 줌 (티키타카)."""
+    async def go():
+        h, _ = make(hubmod, ai=lambda m: "좋네요. 어디로 가세요?")
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "나 내일 여행 가"}))
+            idle = [m for m in await _until(ws, "idle") if m["t"] == "idle"][-1]
+            assert idle["listen_again"] and idle["asked"]
+        finally:
+            await c.close()
+    run(go())

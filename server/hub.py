@@ -270,7 +270,9 @@ class Hub:
         for line in res.say:
             await self._say_finish(ws, await self._say_start(ws, line, voice), stop)
         if not stop.is_set():
-            await self.send(ws, {"t": "idle", "listen_again": bool(res.pending), "end": res.end, "wait": res.wait})
+            asked = " ".join(res.streamed + res.say).rstrip().endswith("?")
+            await self.send(ws, {"t": "idle", "listen_again": bool(res.pending) or asked, "asked": asked,
+                                 "end": res.end, "wait": res.wait})
         if self.pc is not None and not res.to_pc:     # 휴대폰에서 나눈 말을 집 PC 도 알게 (이어서 대화)
             await self.send(self.pc, {"t": "turns", "items": [
                 {"who": "user", "text": text[:200]},
