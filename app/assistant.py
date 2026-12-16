@@ -29,7 +29,7 @@ import supertonic_tts
 import voice_learn
 from audio import Listener, Segment
 from brain import Brain
-from commands import Intent, parse
+from commands import Intent, parse, play_ask
 from config import data_dir, load_settings, models_dir, save_settings
 from korean_time import parse_reminder, say_duration, say_time
 from reminders import Reminders
@@ -1136,6 +1136,18 @@ class Assistant:
         self._remember("click_text", text, name, "", {})
         self._say(f"'{label}' 눌렀어요.")
 
+    def _play_youtube(self, q: str, text: str) -> None:
+        """틀기: 화면에 떠 있는 유튜브 제목을 먼저 보고, 없으면 찾아서 틂."""
+        hint = actions.spoken_title(text)
+        if self._play_from_screen(q, hint, text):
+            return
+        played = actions.youtube(q, play=True, hints=[hint] if hint and hint != q else None)
+        self._remember("youtube", text, q, getattr(actions, "last_video", "") if played else "",
+                       {"play": bool(played)})
+        self._say(f"{q} 틀어 드릴게요." if played else f"유튜브에서 {q} 찾았어요.")
+        if played:
+            self._verify_youtube_later(q, actions.last_video)
+
     def _play_from_screen(self, query: str, hint: str, text: str) -> bool:
         """눈: '…틀어줘'면 새로 찾기 전에, 지금 떠 있는 유튜브 창에 비슷한 제목이 있는지 먼저 봄 (이 PC 안에서만).
         있으면 그 창을 앞으로 가져와 그 제목을 누름. 없으면 False (원래대로 찾아서 틂)."""
@@ -1318,15 +1330,7 @@ class Assistant:
                 self._say(f"유튜브에서 '{q}' 찾아 볼까요?")
                 return
             if q and p.get("play"):
-                hint = actions.spoken_title(text)
-                if self._play_from_screen(q, hint, text):
-                    return
-                played = actions.youtube(q, play=True, hints=[hint] if hint and hint != q else None)
-                self._remember("youtube", text, q, getattr(actions, "last_video", "") if played else "",
-                               {"play": bool(played)})
-                self._say(f"{q} 틀어 드릴게요." if played else f"유튜브에서 {q} 찾았어요.")
-                if played:
-                    self._verify_youtube_later(q, actions.last_video)
+                self._play_youtube(q, text)
             else:
                 actions.youtube(q)
                 if q:
@@ -1418,9 +1422,9 @@ class Assistant:
                            p["name"]) or len(p["name"]) > 14:
                 # 프로그램 이름이 아니라 '그 노래 틀어줘'처럼 다른 뜻이면 AI 로 할 일을 다시 고름
                 if not self._ai_route(text, follow_up, force=True):
-                    self._find_and_launch(p["name"])
+                    self._find_and_launch(p["name"], text)
             else:
-                self._find_and_launch(p["name"])
+                self._find_and_launch(p["name"], text)
         elif k == "game_choose":
             games = [a for a in apps if a.get("type") == "game"]
             names = {normalize(g["name"]) for g in games}
@@ -1991,11 +1995,16 @@ class Assistant:
             self.awake_until = 0
             self._hide()
 
-    def _find_and_launch(self, spoken: str) -> None:
-        """설정에 없는 프로그램: 이 PC 에서 스스로 찾고, 애매하면 물어보고, 맞추면 기억함."""
+    def _find_and_launch(self, spoken: str, text: str = "") -> None:
+        """설정에 없는 프로그램: 이 PC 에서 스스로 찾고, 애매하면 물어보고, 맞추면 기억함.
+        '○○ 틀어줘'인데 이 PC 에 그런 프로그램이 확실히 없으면 영상 제목으로 보고 틂 (화면에 있는 것부터)."""
         self.ui.show("thinking", user_text=spoken)
         found = app_finder.resolve(spoken, self.settings)
         e = found.entry
+        if not (e and found.sure) and text and play_ask(text):
+            log.info("'틀어줘'인데 프로그램이 아님 -> 영상으로: %s", spoken)
+            self._play_youtube(spoken, text)
+            return
         if e and found.sure:
             ok = actions.launch(e.target)
             if found.how != "remembered" and ok is not False:

@@ -78,6 +78,8 @@ def parse_pc(t: str, raw: str):
         who = re.sub(r"^(유튜브|유투브|youtube)\s*(앱|어플)?\s*", "", m.group(1).strip()).strip()
         return "youtube", {"query": f"{who} {m.group(3)}".strip(), "play": True}
     # 방금 한 말 다시
+    if re.fullmatch(r"방금\s*(뭐라고|뭐라구|뭐라\s*했어|뭐라고\s*했어|뭐라고\s*했지|뭐라고\s*하셨어|한\s*말\s*다시)\s*(요)?", t):
+        return "repeat", {}
     if re.fullmatch(r"(뭐라고|뭐라고요|뭐라구|네\?|응\?|다시\s*말해|다시\s*말해\s*줘|다시\s*한\s*번\s*말해\s*줘?|못\s*들었어|잘\s*못\s*들었어)\s*(요)?", t):
         return "repeat", {}
     # 지금 나오는 노래·영상 제목

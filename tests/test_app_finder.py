@@ -145,3 +145,21 @@ def test_misrecognized_master_duel_still_launches(monkeypatch):
     a.handle_segment(_seg("클로드 유형 마스터 D 열어줘"))
     assert ("launch", "steam://rungameid/1449850") in actions.performed
     assert not any("말씀이세요" in s for s in a.said)
+
+
+def test_play_title_not_an_app_plays_video(monkeypatch):
+    """실제로 틀린 말: '님도 하셈 부거 나옴 틀어줘' — 프로그램이 아니라 영상 제목. 스팀 상점 말고 영상을 틂."""
+    _setup(monkeypatch, lambda u: {"index": None, "sure": False})
+    a = _make()
+    a._ai_route = lambda *x, **k: False
+    a.handle_segment(_seg("클로드 님도 하셈 부거 나옴 틀어줘"))
+    assert not any("스팀 상점" in s for s in a.said)
+    assert any(p[0].startswith("youtube") or "youtube" in str(p) for p in actions.performed), actions.performed
+
+
+def test_play_word_still_launches_installed_game(monkeypatch):
+    """'유희왕 마스터 듀얼 틀어줘'처럼 깔린 게임이면 그대로 켬."""
+    _setup(monkeypatch)
+    a = _make()
+    a.handle_segment(_seg("클로드 유희왕 마스터 듀얼 틀어줘"))
+    assert ("launch", "steam://rungameid/1449850") in actions.performed

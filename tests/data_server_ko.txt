@@ -60,3 +60,9 @@
 네 시 반에 퇴근 알림|reminder
 새벽 여섯시에 깨워줘|reminder
 부거 맛집 기억해 둬|memo_add
+내일 회의 몇 시야|schedule
+약속 몇 시였지|schedule
+몇 도야 지금|web_answer
+메모 한 거 읽어 줘|memo_read
+메모해 둔 거 보여줘|memo_read
+방금 뭐라고?|repeat
