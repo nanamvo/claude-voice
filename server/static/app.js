@@ -14,6 +14,7 @@
   let audioCtx = null, player = null, queue = [], playing = false;
   let rec = null, stream = null, analyser = null, recTimer = null;
   let followUp = false;
+  let muted = false, bargeTimer = null;
 
   // ---------------------------------------------------------------- 화면
   function setState(s) {
@@ -113,6 +114,7 @@
         break;
       }
       case "heard": {
+        muted = false;
         const live = $("log").querySelector(".msg.me.live");
         if (live) live.remove();
         if (m.text) { add("me", m.text); setState("thinking"); }
@@ -125,10 +127,15 @@
         else { add("ai", m.text); if (m.group) $("log").lastElementChild.dataset.group = m.group; }
         break;
       }
-      case "voice": queue.push(m.mp3); playNext(); break;
-      case "voice_fail": queue.push({ say: m.text }); playNext(); break;
+      case "voice":
+        if (muted) break;     // 끼어들어 멈춘 대답의 남은 문장은 버림 (다음 말을 들을 때까지)
+        queue.push(m.mp3); playNext(); break;
+      case "voice_fail":
+        if (muted) break;
+        queue.push({ say: m.text }); playNext(); break;
       case "notify": add("alert", m.text); if (navigator.vibrate) navigator.vibrate([120, 60, 120]); break;
       case "idle":
+        if (muted || state === "listening") break;   // 끼어들어 이미 듣는 중이면 지난 대답의 끝 신호는 무시
         followUp = !!m.listen_again;
         if (!playing && !queue.length) afterTalk();
         break;
@@ -152,7 +159,7 @@
     const b64 = queue.shift();
     if (!b64) { if (state === "speaking") afterTalk(); return; }
     ensureAudio();
-    playing = true; setState("speaking");
+    playing = true; setState("speaking"); watchBargeIn();
     if (typeof b64 === "object") {   // 서버 목소리가 안 될 때: 기기 안 한국어 목소리
       if (!window.speechSynthesis) { playing = false; playNext(); return; }
       const u = new SpeechSynthesisUtterance(b64.say);
@@ -163,6 +170,29 @@
     }
     player.src = "data:audio/mpeg;base64," + b64;
     player.play().catch(() => { playing = false; afterTalk(); });
+  }
+  // 대답하는 중에 말하면 바로 멈추고 듣기 (기기의 에코 제거로 내 대답 소리는 대부분 걸러짐)
+  function watchBargeIn() {
+    if (bargeTimer || !stream || !audioCtx || !store.flag("bargeIn", true)) return;
+    const src = audioCtx.createMediaStreamSource(stream);
+    const an = audioCtx.createAnalyser(); an.fftSize = 1024; src.connect(an);
+    const buf = new Float32Array(an.fftSize), started = performance.now();
+    let base = 0.01, loudTicks = 0;
+    bargeTimer = setInterval(() => {
+      if (state !== "speaking") { clearInterval(bargeTimer); bargeTimer = null; src.disconnect(); return; }
+      an.getFloatTimeDomainData(buf);
+      let sum = 0; for (const v of buf) sum += v * v;
+      const rms = Math.sqrt(sum / buf.length), now = performance.now();
+      if (now - started < 350) { base = Math.max(base, rms); return; }     // 내 대답이 새어 들어오는 크기를 먼저 잼
+      loudTicks = rms > Math.max(0.035, base * 3.5) ? loudTicks + 1 : 0;
+      if (loudTicks >= 5) {           // 0.25초 넘게 또렷한 말소리
+        clearInterval(bargeTimer); bargeTimer = null; src.disconnect();
+        muted = true;
+        stopTalking(); setState("idle");
+        lastWasVoice = true;
+        startListening(6000);
+      }
+    }, 50);
   }
   function stopTalking() {
     queue = [];
@@ -257,11 +287,13 @@
   $("menuBtn").addEventListener("click", () => {
     $("voiceOn").checked = store.flag("voice", true);
     $("autoListen").checked = store.flag("autoListen", true);
+    $("bargeIn").checked = store.flag("bargeIn", true);
     pushState().catch(() => {});
     $("settings").showModal();
   });
   $("voiceOn").addEventListener("change", (e) => { store.setFlag("voice", e.target.checked); send({ t: "voice", on: e.target.checked }); });
   $("autoListen").addEventListener("change", (e) => store.setFlag("autoListen", e.target.checked));
+  $("bargeIn").addEventListener("change", (e) => store.setFlag("bargeIn", e.target.checked));
   $("keySave").addEventListener("click", async () => {
     const value = $("keyValue").value.trim();
     $("keyValue").value = "";
