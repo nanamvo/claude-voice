@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 import io
 import json
 import logging
@@ -163,15 +164,28 @@ class LiveSTT:
 
 
 # ------------------------------------------------------------------ 입
+_SPOKEN: "OrderedDict[str, bytes]" = OrderedDict()   # 자주 하는 짧은 대답 목소리 (메모리에만, 120개까지)
+
+
 async def speak(text: str) -> bytes:
-    """프라이데이 목소리 mp3. (Microsoft 목소리 서버로 대답 글이 갑니다 — PC 판과 같음)"""
+    """프라이데이 목소리 mp3. (Microsoft 목소리 서버로 대답 글이 갑니다 — PC 판과 같음)
+    "알겠어요." 같은 짧은 말은 한 번 만든 목소리를 다시 씀 (바로 말하기 시작)."""
+    short = len(text) <= 24
+    if short and text in _SPOKEN:
+        _SPOKEN.move_to_end(text)
+        return _SPOKEN[text]
     import edge_tts
     buf = io.BytesIO()
     com = edge_tts.Communicate(text[:600], VOICE[0], rate=VOICE[1], pitch=VOICE[2])
     async for chunk in com.stream():
         if chunk["type"] == "audio":
             buf.write(chunk["data"])
-    return buf.getvalue()
+    mp3 = buf.getvalue()
+    if short and mp3:
+        _SPOKEN[text] = mp3
+        while len(_SPOKEN) > 120:
+            _SPOKEN.popitem(last=False)
+    return mp3
 
 
 # ------------------------------------------------------------------ 생각

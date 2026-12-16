@@ -1004,3 +1004,30 @@ def test_next_sentence_voice_starts_without_waiting(hubmod):
         finally:
             await c.close()
     run(go())
+
+
+def test_short_replies_reuse_voice(hubmod, monkeypatch):
+    """짧은 대답 목소리는 한 번만 만들고 다시 씀. 긴 문장은 매번 새로."""
+    import sys as _s
+    import types
+    import services
+    made = []
+
+    class Com:
+        def __init__(self, text, *a, **k):
+            made.append(text)
+
+        async def stream(self):
+            yield {"type": "audio", "data": b"mp3:" + made[-1].encode()}
+    monkeypatch.setitem(_s.modules, "edge_tts", types.SimpleNamespace(Communicate=Com))
+    services._SPOKEN.clear()
+
+    async def go():
+        a = await services.speak("알겠어요.")
+        b = await services.speak("알겠어요.")
+        long = "오늘은 오후 세 시에 회의가 있고 저녁 일곱 시에 약속이 있어요."
+        await services.speak(long)
+        await services.speak(long)
+        return a, b
+    a, b = run(go())
+    assert a == b and made.count("알겠어요.") == 1 and len(made) == 3
