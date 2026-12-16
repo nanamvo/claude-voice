@@ -129,3 +129,10 @@
 모든 알람 꺼|reminder_cancel
 라면 타이머 꺼|reminder_cancel
 3분만 재 줘|reminder
+노래 꺼봐|media
+창 내려|window
+새 탭|hotkey
+지금 뭐 틀어져 있어|now_playing
+광고 스킵|click_text
+천천히 말해 줘|talk_style
+대답이 너무 길어|talk_style

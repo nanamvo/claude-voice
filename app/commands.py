@@ -521,6 +521,8 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("screen_ask", sa)
 
     # 0-5) 사진 닫기 / 사진 보여 주기 / 찾아서 말로 알려 주기
+    if re.fullmatch(r"(이\s*|지금\s*)?창\s*(좀\s*)?(내려|내려\s*줘|내려\s*놔)", t):
+        return Intent("window", {"op": "min"})
     if re.search(r"^(사진|이미지|그림|미리보기|사진 창|창)?\s*(좀\s*)?(닫아|치워|꺼|없애|내려)\s*(줘|줄래)?$", t) and \
             (_has(t, "사진", "이미지", "그림", "미리보기", "창") or t.startswith("닫아")):
         return Intent("image_close")
@@ -683,7 +685,7 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     mc = media_control(t)
     if mc:
         return Intent("media", {"cmd": mc})
-    if re.fullmatch(r"(음악|노래|영상|동영상)\s*(좀\s*)?(꺼|꺼 ?줘|멈춰|멈춰 ?줘|그만|정지|일시 ?정지)", t):
+    if re.fullmatch(r"(음악|노래|영상|동영상)\s*(좀\s*)?(꺼|꺼 ?줘|꺼 ?봐|꺼 ?줄래|멈춰|멈춰 ?줘|멈춰 ?봐|그만|정지|일시 ?정지)", t):
         return Intent("media", {"cmd": "play_pause"})
     if re.fullmatch(r"(아무\s*)?(노래|음악)\s*(좀|하나|아무거나)?\s*(틀어|켜|들려)\s*(줘|줄래|봐)?", t):
         return Intent("youtube", {"query": "요즘 인기 노래 모음", "play": True})

@@ -1554,6 +1554,10 @@ class Assistant:
         elif k == "image":
             self._image(p["query"], text, follow_up, p.get("ask", False))
         elif k == "image_close":
+            showing = getattr(self.ui, "images_showing", None)
+            if callable(showing) and not showing() and not re.search(r"사진|이미지|그림|미리보기", text or ""):
+                # 띄운 사진이 없는데 '창 닫아' → 앞에 있는 창을 닫는 말 ('닫았어요'라고 거짓말하지 않게)
+                return self.run_intent(Intent("window", {"op": "close"}), text, follow_up)
             close = getattr(self.ui, "close_images", None)
             if close:
                 close()

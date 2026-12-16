@@ -167,6 +167,11 @@ class Overlay:
     def close_images(self) -> None:
         self._q.put(("images_close",))
 
+    def images_showing(self) -> bool:
+        """사진 창이 지금 떠 있는지 ('창 닫아'가 사진인지 앞 창인지 가르는 데 씀)."""
+        peek = getattr(self, "_peek", None)
+        return bool(peek is not None and peek.visible)
+
     def set_mode(self, mode: str) -> None:
         """말로 바꾸기: 'popup' 이면 팝업으로 떼고, 'notch' 면 노치로 붙임."""
         self._q.put(("mode", mode))

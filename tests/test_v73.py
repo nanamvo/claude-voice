@@ -74,3 +74,36 @@ def test_talk_style_pace_and_length_are_remembered():
     assert "한 문장" in brain._system("지훈", "")
     talk_style.apply({"length": "normal"})
     assert "한 문장, 길어도" not in brain._system("지훈", "")
+
+
+def test_close_window_when_no_picture_is_open():
+    """'창 닫아'는 띄운 사진이 없으면 앞 창을 닫는 말 (예전엔 아무것도 안 하고 '닫았어요')."""
+    from assistant import Assistant
+    from commands import Intent
+    from config import load_settings
+    s = load_settings()
+    s["stt_engine"] = "vosk"
+    a = Assistant(settings=s, start_audio=False)
+    a.said = []
+    a.speaker.say = lambda t: a.said.append(t)
+    a.speaker.say_async = lambda t: a.said.append(t)
+    a.ui.show = lambda *x, **k: None
+    seen, orig = [], a.run_intent
+
+    def spy(intent, text, follow_up):
+        seen.append(intent.kind)
+        if intent.kind == "window":
+            return None
+        return orig(intent, text, follow_up)
+    a.run_intent = spy
+    a.ui.images_showing = lambda: False
+    a.ui.close_images = lambda: seen.append("closed_images")
+    orig(Intent("image_close"), "창 닫아", False)
+    assert seen == ["window"]
+    seen.clear()
+    a.ui.images_showing = lambda: True
+    orig(Intent("image_close"), "창 닫아", False)
+    assert seen == ["closed_images"] and a.said[-1] == "닫았어요."
+    for t in ("창 내려", "새 탭", "노래 꺼봐", "지금 뭐 틀어져 있어", "광고 스킵"):
+        assert parse(t).kind in ("window", "hotkey", "media", "now_playing", "click_text"), t
+    assert parse("넘겨 줘").kind == "media"
