@@ -66,7 +66,11 @@ WAKE_VARIANTS_EXTRA = ["클로드", "클라우드", "글로드", "크로드", "�
 _JOSA = ("야", "아", "님", "씨", "가", "는", "한테", "에게", "이", "요", "도", "랑", "의")
 
 
-def find_wake(text: str, wake_words: list[str], threshold: float = 0.75):
+# 다른 낱말과 헷갈리기 쉬운 변형 ('클라우드' 저장, 'cloud' 같은 말이 영상에서 자주 나옴) -> 확인할 땐 뺌
+LOOSE_VARIANTS = ("클라우드", "cloud")
+
+
+def find_wake(text: str, wake_words: list[str], threshold: float = 0.75, loose: bool = True):
     """문장 안에서 호출어를 찾습니다.
 
     찾으면 (호출어 뒤에 남은 말, 점수) 를, 못 찾으면 None 을 돌려줍니다.
@@ -77,6 +81,8 @@ def find_wake(text: str, wake_words: list[str], threshold: float = 0.75):
         return None
     tokens = norm.split(" ")
     candidates = list(dict.fromkeys([w.lower() for w in wake_words] + WAKE_VARIANTS_EXTRA))
+    if not loose:
+        candidates = [c for c in candidates if c not in LOOSE_VARIANTS]
     best = None
     for i, tok in enumerate(tokens):
         forms = {tok}

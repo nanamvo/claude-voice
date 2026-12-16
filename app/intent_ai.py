@@ -154,7 +154,7 @@ _NO_EFFORT: set[str] = set()
 
 
 def _user_msg(text: str, recent: list[dict], apps: list[str], active: str = "", windows: list[str] | None = None,
-              turns: list[tuple[str, str]] | None = None, hint: str = "") -> str:
+              turns: list[tuple[str, str]] | None = None, hint: str = "", alt: str = "") -> str:
     user = f"최근 한 일:\n{_recent_text(recent)}\n"
     if turns:
         user += "방금 나눈 말 (오래된 것부터):\n" + "\n".join(
@@ -167,13 +167,22 @@ def _user_msg(text: str, recent: list[dict], apps: list[str], active: str = "", 
         user += f"빠른 규칙의 추측 (틀릴 수 있음, 참고만): {hint[:120]}\n"
     if apps:
         user += "이 PC 에 등록된 프로그램: " + ", ".join(apps[:40]) + "\n"
+    if alt and alt.replace(" ", "") != text.replace(" ", ""):
+        user += f"같은 말을 다른 받아쓰기가 들은 모양 (발음이 뭉개졌을 수 있음, 둘을 같이 보고 뜻을 짐작): {alt[:120]}\n"
+    try:
+        from colloquial import glossary_hint
+        g = glossary_hint(text)
+    except Exception:  # noqa: BLE001
+        g = ""
+    if g:
+        user += f"말 속 줄임말·은어 뜻 (알아듣기용): {g}\n"
     return user + f"\n사용자 말: {text}"
 
 
 def _call(p: fb.Provider, text: str, recent: list[dict], apps: list[str], timeout: float,
           active: str = "", windows: list[str] | None = None, turns: list[tuple[str, str]] | None = None,
-          hint: str = "") -> dict:
-    user = _user_msg(text, recent, apps, active, windows, turns, hint)
+          hint: str = "", alt: str = "") -> dict:
+    user = _user_msg(text, recent, apps, active, windows, turns, hint, alt)
     body = {"model": p.model, "max_tokens": 400, "temperature": 0,
             "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}],
             "tools": TOOLS, "tool_choice": "auto"}
@@ -322,7 +331,7 @@ def ask_back(kind: str, p: dict) -> str | None:
 
 def ask(text: str, settings: dict, recent: list[dict] | None = None, apps: list[str] | None = None,
         timeout: float | None = None, active: str = "", windows: list[str] | None = None,
-        turns: list[tuple[str, str]] | None = None, hint: str = "") -> list[tuple[str, dict]] | None:
+        turns: list[tuple[str, str]] | None = None, hint: str = "", alt: str = "") -> list[tuple[str, dict]] | None:
     """고른 도구들 [(이름, 값)]. 못 고르면 None (-> 대화로)."""
     budget = float(timeout if timeout is not None else settings.get("intent_ai_sec", 2.5))
     provs = [p for p in fb.order(settings) if p.kind == "http"]
@@ -348,7 +357,7 @@ def ask(text: str, settings: dict, recent: list[dict] | None = None, apps: list[
     def run_claude():
         t1 = time.time()
         try:
-            user = _user_msg(text, recent or [], apps or [], active, windows, turns, hint)
+            user = _user_msg(text, recent or [], apps or [], active, windows, turns, hint, alt)
             calls = _call_claude(cp, user, max(hard + 2.0, 8.0), settings)
             SPEED.add(time.time() - t1, budget)
             finish("claude", calls, "Claude Pro")
@@ -366,7 +375,7 @@ def ask(text: str, settings: dict, recent: list[dict] | None = None, apps: list[
                 if left < 0.4:
                     return
                 try:
-                    obj = _call(p, text, recent or [], apps or [], left, active, windows, turns, hint)
+                    obj = _call(p, text, recent or [], apps or [], left, active, windows, turns, hint, alt)
                     finish("http", _calls(obj), p.label)
                     return
                 except Exception as e:  # noqa: BLE001

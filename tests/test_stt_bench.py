@@ -99,9 +99,10 @@ def test_guided_flow_and_switch(monkeypatch):
     assert a.bench and any("첫 번째 문장이에요" in t for t in a.said)
     a.handle_segment(Segment("", b"\x00" * 100, 0, 0))          # 너무 짧음 -> 다시
     assert any("한 번 더 또렷하게" in t for t in a.said)
-    for i in range(len(stt_bench.SENTENCES)):
+    n = len(stt_bench.SENTENCES) + len(stt_bench.FAST_SENTENCES)
+    for i in range(n):
         a.handle_segment(Segment("아무 말", AUDIO, 0, 0))
-    assert len(runs["clips"]) == len(stt_bench.SENTENCES)
+    assert len(runs["clips"]) == n
     assert runs["sizes"][0] == "large-v3-turbo-ko" or "large-v3-turbo-ko" in runs["sizes"]
     assert a.bench is None
     assert a.pending == {"type": "stt_switch", "size": "large-v3-turbo-ko"}

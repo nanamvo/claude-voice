@@ -179,7 +179,7 @@ def test_deepgram_transcribe_and_fallback_rules(caplog):
     assert dg3.transcribe(AUDIO) is None and not dg3.usable()
     # keyterm 때문에 400 이면 힌트 없이 다시
     dg4 = FakeDG([(400, {}), _ok("안녕")])
-    assert dg4.transcribe(AUDIO) == "안녕" and "keyterm" not in dg4.paths[1] and dg4._no_terms
+    assert dg4.transcribe(AUDIO) == "안녕" and "keyterm" not in dg4.paths[1] and dg4._term_cap < 40
     # 너무 짧은 소리는 보내지 않음
     assert FakeDG([]).transcribe(b"\0\0" * 100) is None
     assert all("dg-secret-123" not in r.getMessage() for r in caplog.records)

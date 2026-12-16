@@ -19,6 +19,9 @@ RECENT_SEC = 600
 _DROP_SEC = 86400
 
 _lock = threading.Lock()
+_save_lock = threading.Lock()   # 저장은 한 번에 하나씩, 늦게 끝난 옛 저장이 새 것을 덮지 않게
+_seq = 0
+_written = 0
 _items: list[dict] | None = None
 _path_override = None   # 시험용
 
@@ -42,7 +45,16 @@ def _load() -> list[dict]:
     return _items
 
 
-def _save(items: list[dict]) -> None:
+def _save(items: list[dict], seq: int = 0) -> None:
+    global _written
+    with _save_lock:
+        if seq and seq < _written:
+            return
+        _write(items)
+        _written = max(_written, seq)
+
+
+def _write(items: list[dict]) -> None:
     try:
         p = _path()
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -63,7 +75,10 @@ def add(who: str, text: str, settings: dict | None = None) -> None:
         items.append({"at": time.time(), "who": "me" if who != "user" else "user", "text": text[:200]})
         del items[:-KEEP]
         snap = list(items)
-    threading.Thread(target=_save, args=(snap,), daemon=True).start()
+        global _seq
+        _seq += 1
+        seq = _seq
+    threading.Thread(target=_save, args=(snap, seq), daemon=True).start()
 
 
 def recent(sec: float = RECENT_SEC, limit: int = 12) -> list[tuple[str, str]]:
@@ -88,10 +103,12 @@ def note(user_name: str = "", sec: float = RECENT_SEC, skip_current: bool = True
 
 
 def clear() -> None:
-    global _items
+    global _items, _seq
     with _lock:
         _items = []
-    _save([])
+        _seq += 1
+        seq = _seq
+    _save([], seq)   # '기록 지워' 뒤에 늦게 끝난 옛 저장이 되살리지 않게
 
 
 # ------------------------------------------------------------ '기억해 둬' 한 것
@@ -113,8 +130,9 @@ def memo_lines(limit: int = 8) -> list[str]:
 
 
 def memo_note(settings: dict | None) -> str:
-    """대답 AI 에 붙일 '기억해 달라고 한 것'. 설정 memo_to_ai 를 끄면 ""."""
-    if settings is not None and not settings.get("memo_to_ai", True):
+    """대답 AI 에 붙일 '기억해 달라고 한 것'. 기본은 꺼짐(메모는 이 PC 에만).
+    설정 memo_to_ai 를 사용자가 직접 켰을 때만 붙임."""
+    if settings is None or not settings.get("memo_to_ai", False):
         return ""
     lines = memo_lines()
     if not lines:

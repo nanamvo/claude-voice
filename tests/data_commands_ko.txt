@@ -86,3 +86,36 @@
 새 탭 열어|hotkey
 새로고침|hotkey
 복사해|hotkey
+유튜브 잠깐 멈춰|media
+유튜브 일시정지 해줘|media
+영상 멈춰줘|media
+이어서 틀어|media
+담 곡|media
+다음 노래 ㄱㄱ|media
+노래 넘겨|media
+이전 곡 틀어줘|media
+소리 좀 줄여줄래|volume
+볼륨 쫌만 낮춰|volume
+소리 너무 작아|volume
+안 들려|volume
+음소거 해줘|volume
+볼륨 반으로|volume
+크롬 꺼|close_app
+디코 꺼줘|close_app
+롤 꺼|close_app
+카톡 닫아|close_app
+유튭 켜줘|youtube
+유튜브 좀 틀어봐|youtube
+이거 최소화|window
+전체화면 해줘|window
+3분 있다 알려줘|reminder
+타이머 10분|reminder
+30분 뒤에 깨워|reminder
+낼 아침 7시에 깨워줘|reminder
+와이파이 설정|open_settings
+소리 설정 열어|open_settings
+스샷 찍어줘|hotkey
+화면 찍어|hotkey
+몇 시임|time
+오늘 날씨 어떰|web_answer
+내일 비 와|web_answer

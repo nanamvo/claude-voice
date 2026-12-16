@@ -22,17 +22,36 @@ log = logging.getLogger("stt_bench")
 SENTENCES = [
     "클로드 유희왕 마스터 듀얼 열어줘",
     "커스포지에서 더지랜드 켜줘",
-    "유튜브에서 로파이 음악 틀어줘",
-    "민수한테 카톡으로 조금 늦는다고 보내줘",
+    "유튜브에서 님도 하셈 부거 나옴 틀어줘",
+    "유튜브 일시정지",
+    "크롬 창 닫고 유튜브 앱에서 틀어줘",
     "볼륨 조금만 줄여줘",
-    "왜 말귀를 못 알아들어",
+    "카톡 온 거 읽어줘",
+    "내일 아침 7시에 깨워줘",
 ]
-ORDINALS = ["첫 번째", "두 번째", "세 번째", "네 번째", "다섯 번째", "여섯 번째", "일곱 번째", "여덟 번째"]
+# 같은 말을 빠르게·대충 한 번 더 (말이 빨라지거나 뭉개질 때 잘 못 듣는 문제를 재려고)
+FAST_PREFIX = "빠르게: "
+FAST_SENTENCES = [FAST_PREFIX + t for t in (
+    "유튜브에서 님도 하셈 부거 나옴 틀어줘",
+    "유튜브 일시정지",
+    "볼륨 조금만 줄여줘",
+    "커스포지에서 더지랜드 켜줘",
+)]
+
+
+def ref_text(sentence: str) -> str:
+    """정답 글자 (빠르게 읽기 표시는 뺌)."""
+    return sentence[len(FAST_PREFIX):] if sentence.startswith(FAST_PREFIX) else sentence
+
+
+ORDINALS = ["첫 번째", "두 번째", "세 번째", "네 번째", "다섯 번째", "여섯 번째", "일곱 번째", "여덟 번째",
+            "아홉 번째", "열 번째", "열한 번째", "마지막"]
 
 # 비교할 후보 (설정 창 이름). 지금 쓰는 모델은 항상 맨 앞에 들어감.
 CANDIDATES = ["small", "large-v3-turbo", "large-v3-turbo-ko"]
 LABELS = {"base": "기본 빠른 모델", "small": "스몰", "medium": "미디엄",
-          "large-v3-turbo": "터보", "turbo": "터보", "large-v3-turbo-ko": "한국어 터보"}
+          "large-v3-turbo": "터보", "turbo": "터보", "large-v3-turbo-ko": "한국어 터보",
+          "deepgram": "딥그램", "deepgram-agc": "딥그램(음량 자동 소리)", "deepgram-noterms": "딥그램(힌트 없이)"}
 CLOSE_CER = 0.03          # 정확도 차이가 3%p 안이면 더 빠른 쪽을 고름
 MIN_AUDIO_SEC = 0.4
 STOP_WORDS = ("그만", "취소", "멈춰", "중지", "그만해")
@@ -90,6 +109,11 @@ class Result:
     texts: list[str] = field(default_factory=list)
     load_sec: float = 0.0
     failed: str = ""
+    fixed: list[float] = field(default_factory=list)   # 지훈님 낱말로 고친 뒤 글자 오류율
+
+    @property
+    def fixed_pct(self) -> int:
+        return max(0, round((1 - (sum(self.fixed) / len(self.fixed) if self.fixed else 1.0)) * 100))
 
     @property
     def avg_ms(self) -> int:
@@ -129,11 +153,38 @@ def summary_line(results: list[Result], best: Result | None, current: str | None
         else:
             parts.append(f"{eun(label(r.size))} 한 문장에 {r.avg_ms / 1000:.1f}초, 정확도 {r.accuracy_pct}퍼센트")
     msg = ". ".join(parts) + "."
+    gap = fast_gap(results)
+    if gap:
+        msg += " " + gap
     if not best:
         return msg + " 비교할 수 있는 결과가 없어요."
-    if best.size == current:
+    if best.size == current or (best.size.startswith("deepgram") and current == "deepgram"):
         return msg + f" 지금 쓰는 {i_ga(label(best.size))} 제일 나아요. 그대로 둘게요."
+    if best.size.startswith("deepgram"):
+        return msg + f" {i_ga(label(best.size))} 제일 나아요. 자세한 건 결과 파일에 남겼어요."
     return msg + f" {i_ga(label(best.size))} 제일 나아요. 이걸로 바꿀까요?"
+
+
+def fast_gap(results: list[Result], clips: list | None = None) -> str:
+    """빠르게 읽은 문장에서 정확도가 얼마나 떨어지는지 (제일 나은 엔진 기준). 차이가 작거나 모르면 ""."""
+    refs = [r for r, _ in (clips or _LAST_CLIPS)]
+    if not refs or not any(r.startswith(FAST_PREFIX) for r in refs):
+        return ""
+    ok = [r for r in results if not r.failed and len(r.errors) == len(refs)]
+    if not ok:
+        return ""
+    best = min(ok, key=lambda r: r.avg_cer)
+    fast = [e for ref, e in zip(refs, best.errors) if ref.startswith(FAST_PREFIX)]
+    slow = [e for ref, e in zip(refs, best.errors) if not ref.startswith(FAST_PREFIX)]
+    if not fast or not slow:
+        return ""
+    drop = round((sum(fast) / len(fast) - sum(slow) / len(slow)) * 100)
+    if drop < 5:
+        return "빠르게 말해도 정확도가 거의 그대로예요."
+    return f"빠르게 말하면 정확도가 {drop}퍼센트 떨어져요."
+
+
+_LAST_CLIPS: list = []
 
 
 def save_wav(path: Path, audio: bytes) -> None:
@@ -144,9 +195,46 @@ def save_wav(path: Path, audio: bytes) -> None:
         w.writeframes(audio)
 
 
+def _fix(text: str, names: list[str] | None) -> str:
+    try:
+        import correct
+        return correct.local_fix(text, names)
+    except Exception:  # noqa: BLE001
+        return text
+
+
 def run(clips: list[tuple[str, bytes]], sizes: list[str], out_dir: Path,
-        make_stt=None, reuse: dict | None = None, on_progress=None) -> list[Result]:
-    """clips: [(정답 문장, 16kHz 16bit mono)]. sizes: 비교할 모델. reuse: {size: 이미 준비된 WhisperSTT}."""
+        make_stt=None, reuse: dict | None = None, on_progress=None,
+        extra: dict | None = None, agc_clips: list[bytes] | None = None,
+        names: list[str] | None = None) -> list[Result]:
+    """clips: [(정답 문장, 16kHz 16bit mono)]. sizes: 비교할 모델. reuse: {size: 이미 준비된 WhisperSTT}.
+
+    extra: {이름: 이미 준비된 엔진} (예: 딥그램). 이름이 '-agc' 로 끝나면 agc_clips(자동 음량 거친 소리)로 잼.
+    names: 지훈님 낱말 (고친 뒤 정확도를 따로 잼)."""
+    _LAST_CLIPS[:] = list(clips)
+    results = _run_whisper(clips, sizes, out_dir, make_stt, reuse, on_progress, names)
+    for name, eng in (extra or {}).items():
+        res = Result(name)
+        results.append(res)
+        audios = agc_clips if name.endswith("-agc") and agc_clips else [a for _, a in clips]
+        try:
+            for (ref, _), audio in zip(clips, audios):
+                t = time.time()
+                text = eng.transcribe(audio) or ""
+                res.ms.append(int((time.time() - t) * 1000))
+                res.texts.append(text)
+                res.errors.append(cer(ref_text(ref), text))
+                res.fixed.append(cer(ref_text(ref), _fix(text, names)))
+        except Exception as e:  # noqa: BLE001
+            log.exception("%s 재기 실패", name)
+            res.failed = str(e)[:200]
+        log.info("받아쓰기 비교 %s: %d ms, 정확도 %d%% (고친 뒤 %d%%) %s", name, res.avg_ms, res.accuracy_pct,
+                 res.fixed_pct, res.failed)
+    write_csv(out_dir / "stt_benchmark.csv", clips, results)
+    return results
+
+
+def _run_whisper(clips, sizes, out_dir, make_stt, reuse, on_progress, names) -> list[Result]:
     if make_stt is None:
         from stt import WhisperSTT as make_stt  # noqa: N813
     reuse = reuse or {}
@@ -173,7 +261,8 @@ def run(clips: list[tuple[str, bytes]], sizes: list[str], out_dir: Path,
                 text = eng.transcribe(audio) or ""
                 res.ms.append(int((time.time() - t) * 1000))
                 res.texts.append(text)
-                res.errors.append(cer(ref, text))
+                res.errors.append(cer(ref_text(ref), text))
+                res.fixed.append(cer(ref_text(ref), _fix(text, names)))
         except Exception as e:  # noqa: BLE001
             log.exception("%s 재기 실패", size)
             res.failed = str(e)[:200]
@@ -182,7 +271,6 @@ def run(clips: list[tuple[str, bytes]], sizes: list[str], out_dir: Path,
                 eng._model = None  # 메모리 돌려주기 (다음 모델이 들어갈 자리)
                 gc.collect()
         log.info("받아쓰기 비교 %s: %d ms, 정확도 %d%% %s", size, res.avg_ms, res.accuracy_pct, res.failed)
-    write_csv(out_dir / "stt_benchmark.csv", clips, results)
     return results
 
 
@@ -193,13 +281,16 @@ def write_csv(path: Path, clips, results: list[Result]) -> None:
         with path.open("a", newline="", encoding="utf-8-sig") as fh:
             w = csv.writer(fh)
             if new:
-                w.writerow(["시각", "모델", "정답 문장", "받아쓴 글", "받아쓰기_ms", "글자오류율", "모델준비_초", "실패"])
+                w.writerow(["시각", "모델", "정답 문장", "받아쓴 글", "받아쓰기_ms", "글자오류율", "모델준비_초", "실패",
+                            "고친뒤_오류율", "빠르게"])
             for r in results:
                 if r.failed:
                     w.writerow([now, r.size, "", "", "", "", r.load_sec, r.failed])
                     continue
-                for (ref, _), text, ms, e in zip(clips, r.texts, r.ms, r.errors):
-                    w.writerow([now, r.size, ref, text, ms, round(e, 3), r.load_sec, ""])
+                fixed = r.fixed or [None] * len(r.errors)
+                for (ref, _), text, ms, e, fx in zip(clips, r.texts, r.ms, r.errors, fixed):
+                    w.writerow([now, r.size, ref_text(ref), text, ms, round(e, 3), r.load_sec, "",
+                                "" if fx is None else round(fx, 3), "예" if ref.startswith(FAST_PREFIX) else ""])
     except OSError:
         log.exception("비교 결과 저장 실패")
 
@@ -208,8 +299,9 @@ class Session:
     """문장을 하나씩 보여 주고 녹음을 모읍니다. assistant 가 소리 조각을 넘겨 줍니다."""
 
     def __init__(self, sentences: list[str] | None = None):
-        self.sentences = list(sentences or SENTENCES)
+        self.sentences = list(sentences or (SENTENCES + FAST_SENTENCES))
         self.clips: list[tuple[str, bytes]] = []
+        self.agc: list[bytes] = []
         self.asked_at = time.time()
         self.running = False   # 녹음을 다 받고 재는 중
 
@@ -226,12 +318,68 @@ class Session:
 
     def prompt(self) -> str:
         n = ORDINALS[self.index] if self.index < len(ORDINALS) else f"{self.index + 1}번째"
-        return f"{n} 문장이에요. {self.current()}"
+        cur = self.current()
+        if cur.startswith(FAST_PREFIX):
+            return f"{n} 문장은 평소보다 빠르게, 대충 말해 주세요. {ref_text(cur)}"
+        return f"{n} 문장이에요. {cur}"
 
-    def add(self, audio: bytes) -> bool:
-        """쓸 만한 녹음이면 받고 True."""
+    def add(self, audio: bytes, agc: bytes | None = None) -> bool:
+        """쓸 만한 녹음이면 받고 True. audio = 원래 소리, agc = 자동 음량을 거친 소리 (비교용)."""
         if len(audio) < int(16000 * 2 * MIN_AUDIO_SEC):
             return False
         self.clips.append((self.current(), audio))
+        self.agc.append(agc or audio)
         self.asked_at = time.time()
         return True
+
+
+def save_clips(out: Path, clips: list[tuple[str, bytes]], agc: list[bytes] | None = None) -> None:
+    """녹음과 정답을 이 PC 에 남김 (나중에 같은 녹음으로 다시 잴 수 있게)."""
+    out.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for i, (ref, audio) in enumerate(clips, 1):
+        save_wav(out / f"clip_{i}.wav", audio)
+        if agc and i <= len(agc) and agc[i - 1] != audio:
+            save_wav(out / f"clip_{i}_agc.wav", agc[i - 1])
+        lines.append(f"clip_{i}.wav\t{ref}")
+    (out / "clips.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def load_clips(folder: Path) -> tuple[list[tuple[str, bytes]], list[bytes]]:
+    clips, agc = [], []
+    for ln in (folder / "clips.tsv").read_text(encoding="utf-8").splitlines():
+        if "\t" not in ln:
+            continue
+        name, ref = ln.split("\t", 1)
+        with wave.open(str(folder / name), "rb") as w:
+            audio = w.readframes(w.getnframes())
+        clips.append((ref, audio))
+        a = folder / name.replace(".wav", "_agc.wav")
+        if a.exists():
+            with wave.open(str(a), "rb") as w:
+                agc.append(w.readframes(w.getnframes()))
+        else:
+            agc.append(audio)
+    return clips, agc
+
+
+def main(argv: list[str] | None = None) -> int:
+    """저장해 둔 녹음으로 다시 재기 (이 PC 의 무료 모델만):
+    python stt_bench.py <stt_bench 폴더> [모델 ...]"""
+    import sys
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        print(main.__doc__)
+        return 2
+    folder = Path(args[0])
+    sizes = args[1:] or candidates("small")
+    clips, _ = load_clips(folder)
+    res = run(clips, sizes, folder)
+    for r in res:
+        print(f"{r.size}\t{r.avg_ms} ms\t정확도 {r.accuracy_pct}%\t고친 뒤 {r.fixed_pct}%\t{r.failed}")
+    print(fast_gap(res, clips))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

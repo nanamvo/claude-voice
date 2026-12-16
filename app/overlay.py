@@ -104,7 +104,7 @@ class Overlay:
         self.settings = settings
         self.on_settings = on_settings
         self.save_settings = save_settings
-        self.on_tap = None   # 말하는 중·생각 중에 노치를 한 번 누르면 바로 멈춤
+        self.on_tap = None   # 말하는 중·생각 중·듣는 중에 노치를 한 번 누르면 바로 모두 멈춤
         self._q: queue.Queue = queue.Queue()
         self.state = "hidden"
         self.user_text = ""
@@ -418,7 +418,7 @@ class Overlay:
             return
         moved = self._drag[4]
         self._drag = None
-        if not moved and self.on_tap and self.state in ("speaking", "thinking"):
+        if not moved and self.on_tap and self.state in ("speaking", "thinking", "listening"):
             try:
                 self.on_tap()
             except Exception:  # noqa: BLE001

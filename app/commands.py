@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import re
+
+from colloquial import normalize_colloquial
 from dataclasses import dataclass, field
 
 from korean_time import korean_number, parse_reminder
@@ -369,7 +371,7 @@ def parse(text: str, learned: list[dict] | None = None) -> Intent:
 
 def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     raw = text
-    t = normalize(text)
+    t = normalize(normalize_colloquial(text))
     if not t:
         return Intent("empty")
     # 이름만 부른 경우 ('클로드', '클로드야') — 앱 열기가 아니라 대답만 하고 계속 들음

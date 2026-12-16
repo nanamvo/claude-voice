@@ -83,7 +83,8 @@ class DeepgramSTT:
         self._down_until = 0.0
         self._bad_key: str | None = None    # 틀린 키 (바뀌면 다시 시도)
         self._backoff = 20.0
-        self._no_terms = False              # keyterm 때문에 400 이 나면 힌트 없이
+        self._no_terms = False              # (예전 이름, 쓰지 않음)
+        self._term_cap = MAX_TERMS          # 힌트 때문에 400 이 나면 반씩 줄여 봄 (예전엔 영영 힌트 없이 보냈음)
         self._told: set[str] = set()
         self.last_ms = 0
         self.last_error = ""
@@ -147,15 +148,15 @@ class DeepgramSTT:
         if not self.usable() or not audio or len(audio) < RATE * 2 * 0.3:
             return None
         key = self.key()
-        terms = [] if self._no_terms else pick_terms(list(self._terms_getter() or []))
+        terms = pick_terms(list(self._terms_getter() or []))[:self._term_cap]
         body = wav_bytes(audio)
         t = time.time()
         try:
             with self._lock:
                 status, raw = self._request("POST", listen_path(terms, self.language, self.model), body, key)
                 if status == 400 and terms:
-                    log.warning("Deepgram 400 - 힌트 없이 다시 보냄")
-                    self._no_terms = True
+                    self._term_cap = len(terms) // 2
+                    log.warning("Deepgram 400 - 힌트를 %d개로 줄이고 이번엔 힌트 없이 다시 보냄", self._term_cap)
                     status, raw = self._request("POST", listen_path([], self.language, self.model), body, key)
         except (OSError, TimeoutError) as e:
             self._rest(min(self._backoff, 300), "network")

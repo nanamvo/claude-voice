@@ -55,7 +55,7 @@ def test_ignore_after_filler_shows_note_without_repeating_voice():
     a.awake_until = time.time() + 20
     a._chat("유튜브에서 노래 틀어 줘", True)
     assert a.said == []  # 소리로 같은 안내를 되풀이하지 않음
-    assert not a.awake
+    assert a.awake      # 한 번 흘려들어도 대화는 이어짐 (일방적으로 끊지 않음)
 
 
 def test_wake_word_speech_is_never_ignored():
@@ -82,7 +82,9 @@ def test_ignore_without_filler_in_follow_up_stays_silent():
     a.speaker.say_stream = lambda gen, **k: "".join(gen)
     a.awake_until = time.time() + 20
     a._chat("엄마 나 밥 먹을게", True)
-    assert a.said == [] and not a.awake
+    assert a.said == [] and a.awake       # 한 번은 그냥 듣고 있음
+    a._chat("응 이따 갈게", True)
+    assert a.said == [] and not a.awake   # 두 번 연달아 나한테 한 말이 아니면 조용히 끝냄
 
 
 def test_timeout_does_not_end_while_working():

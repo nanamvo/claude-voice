@@ -212,6 +212,13 @@ def main() -> None:
     auto.start()
     root.after(30000, idle_for_update)
 
+    # 어디서든 누르면 멈추는 단축키 (설정 stop_hotkey, 기본 Ctrl+Alt+Q)
+    try:
+        import hotkey
+        hotkey.start(str(settings.get("stop_hotkey", "ctrl+alt+q")), lambda: bot.stop_everything("단축키"))
+    except Exception:
+        log.exception("멈춤 단축키를 걸지 못했어요")
+
     # 작업 표시줄 오른쪽 아래(트레이) 아이콘
     try:
         import pystray
@@ -229,6 +236,7 @@ def main() -> None:
 
         menu = pystray.Menu(
             pystray.MenuItem("설정 열기", lambda i, it: open_settings(), default=True),
+            pystray.MenuItem("지금 멈추기 (말·작업 모두)", lambda i, it: bot.stop_everything("트레이")),
             pystray.MenuItem("팝업 창으로 보기", popup),
             pystray.MenuItem("잠시 쉬기 (마이크 끄기)", toggle_pause, checked=lambda it: bot.paused),
             pystray.MenuItem("기록 폴더 열기", open_logs),
