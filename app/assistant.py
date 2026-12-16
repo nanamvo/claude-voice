@@ -16,7 +16,9 @@ import aec
 import app_finder
 import computer_agent
 import correct
+import heard_log
 import history
+import live_vocab
 import kakao
 import learned as learned_store
 import notify
@@ -27,6 +29,7 @@ import screen_control as sc
 import stt_bench
 import supertonic_tts
 import voice_learn
+import win_track
 from audio import Listener, Segment
 from brain import Brain
 from commands import Intent, parse, play_ask
@@ -97,7 +100,19 @@ class NullUI:
 RULE_OK_WITHOUT_AI = ("recall", "again", "media", "volume", "memo_read", "memo_add", "time", "date", "undo")
 
 CORRECTABLE_PENDING = ("app_confirm", "steam_store", "game_choose", "youtube_ask", "youtube_next", "reminder_ask",
-                       "propose_learn")
+                       "propose_learn", "name_confirm")
+
+# 창을 새로 열 수 있는 일: 하기 전에 떠 있던 창을 찍어 두고, 새로 생긴 창을 '비서가 연 창'으로 기억
+OPENING_KINDS = {"youtube", "open_app", "open_site", "search", "shop", "open_folder", "open_recent_download"}
+# '새 창으로' 처럼 일부러 하나 더 열어 달라는 말
+NEW_WINDOW_WORDS = re.compile(r"(새\s*창|새로\s*(?:하나|켜|열어)|하나\s*더|또\s*(?:하나|켜|열어)|따로\s*(?:켜|열어)|두\s*개)")
+# '잘못 틀어진 것만 닫아줘', '방금 연 거 닫아', '새로 뜬 창 꺼' — 비서가 방금 연 창 하나만
+RECENT_CLOSE = re.compile(
+    r"(잘못|방금|아까|새로|나중에|마지막(?:에|으로)?|두\s*번째|늦게|막|실수로|엉뚱하게|엉뚱한)\s*"
+    r"(?:틀어진|틀어\s*진|튼|틀은|틀었던|열린|연|열었던|켜진|켠|켰던|뜬|생긴|나온|띄운|들어온)?\s*"
+    r"(?:(?:유튜브|영상|동영상|창|탭|거|것|애|놈|화면)\s*)*(?:만|하나만|하나)?\s*(?:좀\s*)?"
+    r"(?:닫아|꺼|없애|종료|치워)")
+ALL_WORDS = re.compile(r"(?:^|\s)(다|전부|모두|싹|싹\s*다|몽땅|둘\s*다|셋\s*다|세\s*개\s*다|두\s*개\s*다)(?:\s|$)")
 
 
 def _deepgram_key() -> str:
@@ -172,6 +187,8 @@ class Assistant:
                                      timeout=float(self.settings.get("deepgram_timeout_sec", 3.0)),
                                      on_switch=self._cloud_switched)
         self._terms: tuple[float, list[str]] = (0.0, [])
+        actions.reuse_youtube_window = bool(self.settings.get("youtube_reuse_window", True))
+        actions.on_app_search = self._click_search_result
         self._notice: str | None = None        # 다음 대답 뒤에 한 번 알려 줄 말
         self._cur_audio: bytes | None = None   # 지금 처리 중인 말의 녹음 (목소리 맞춤 학습용)
         self._last_heard: dict | None = None   # 방금 알아들은 말 (고쳐 말하기 대비)
@@ -492,23 +509,29 @@ class Assistant:
 
     def _transcribe(self, seg: Segment) -> str:
         audio = self._stt_audio(seg)
+        self._heard_meta = {"engine": "", "ms": 0, "sec": len(audio or b"") / 32000.0}
         if self.cloud and self.cloud.usable():
             t = time.time()
             text = self.cloud.transcribe(audio)
             self._last_engine = "deepgram" if text else ""
             if text:
+                ms = int((time.time() - t) * 1000)
+                self._heard_meta.update(engine="deepgram", ms=ms)
                 if self._timing is not None:
-                    self._timing["stt_ms"] = int((time.time() - t) * 1000)
+                    self._timing["stt_ms"] = ms
                     self._timing["stt"] = "deepgram"
                 return text
         self._last_engine = ""
         if self.stt:
             t = time.time()
             text = self.stt.transcribe(audio)
+            ms = int((time.time() - t) * 1000)
             if self._timing is not None:
-                self._timing["stt_ms"] = int((time.time() - t) * 1000)
+                self._timing["stt_ms"] = ms
             if text:
+                self._heard_meta.update(engine="whisper", ms=ms)
                 return text
+        self._heard_meta.update(engine="vosk")
         return seg.text
 
     def _fast_intent(self, text: str) -> Intent | None:
@@ -775,6 +798,9 @@ class Assistant:
             self._say("네, 들어갈게요.")
             self._end_conversation()
             return
+        if self._misheard_cmd(text):
+            self._after_reply()
+            return
         if self._fix_last(text, follow_up):
             self._after_reply()
             return
@@ -787,9 +813,25 @@ class Assistant:
         if link is not None and link.server_pending and getattr(self, "_remote", None) is None and self._ask_server(text):
             self._after_reply()     # 서버가 되물은 것(예: '언제 알려 드릴까요?')에 대한 대답
             return
+        name = live_vocab.teach_request(text)
+        if name:
+            self._note_turn("user", text)
+            new = live_vocab.teach(name)
+            self._terms = (0.0, [])     # 다음 말부터 받아쓰기 힌트에 바로 들어가게
+            self._say(f"'{name}' 기억했어요. 비슷하게 들려도 {name}{_euro(name)} 알아들을게요." if new
+                      else f"'{name}'은 이미 기억하고 있어요.")
+            self._after_reply()
+            return
         raw = text
         text, intent = self._corrected(text)
+        meta, self._heard_meta = getattr(self, "_heard_meta", None) or {}, None
         self._learn_repeat(raw, text, intent)
+        if self.settings.get("heard_log", True):
+            try:
+                heard_log.add(raw, text, self._heard_kind(intent), meta.get("engine", ""), meta.get("ms", 0),
+                              meta.get("sec", 0.0))
+            except Exception:  # noqa: BLE001
+                log.exception("들은 말 기록 실패")
         self._last_heard = {"text": raw, "audio": self._cur_audio, "kind": self._heard_kind(intent),
                             "at": time.time()}
         self._dispatch(text, intent, follow_up)
@@ -815,6 +857,11 @@ class Assistant:
         import commands as _cmds
         import intent_ai
         self._note_turn("user", text)
+        nt = normalize(text)
+        if RECENT_CLOSE.search(nt) and not re.search(r"(분|초|시간)\s*(?:뒤|후)", nt):
+            # '방금 연 거 닫아줘' 같은 말은 기억·대화로 새지 않고 늘 '비서가 연 창 하나만 닫기'로
+            self.run_intent(Intent("close_recent", {"name": self._close_name(text)}), text, follow_up)
+            return
         sure = intent.kind == "chat" or _cmds.is_sure(text, intent)
         if sure or not self.settings.get("intent_ai", True) or not self.brain.available \
                 or getattr(self, "_routing", False) or not intent_ai.ready(self.settings):
@@ -894,6 +941,12 @@ class Assistant:
         self._last_heard = None
         # '크롬 말고 엣지' / '그거 말고' 는 잘못 들은 게 아니라 마음을 바꾼 것 -> 배우지 않고 바꿔서 실행
         ch = re.match(r"^(.+?)\s*(?:말고|대신에?|아니고|아니라)\s*(.*)$", fix)
+        if ch and ch.group(1).strip() in ("그거", "그것", "이거", "저거", "그게") and ch.group(2).strip():
+            # '아니 그거 말고 윤가놈' — 가리키는 말 + 새 말: 방금 말 중 비슷한 부분을 잘못 들은 것으로 보고 바꿈
+            nw = re.sub(r"\s*(?:으로|로|이라고|라고)$", "", ch.group(2).strip())
+            _m, _pair = voice_learn.merge(lh["text"], nw)
+            if _pair:
+                fix, ch = nw, None
         if ch:
             old_w, new_w = ch.group(1).strip(), re.sub(r"\s*(?:으로|로)$", "", ch.group(2).strip())
             orig = lh["text"]
@@ -916,7 +969,12 @@ class Assistant:
         merged, pair = voice_learn.merge(lh["text"], fix)
         new = voice_learn.remember_pair(pair) if pair else False
         log.info("고쳐 말함: %r + %r -> %r (배움 %r)", lh["text"], fix, merged, pair)
+        try:
+            heard_log.mark_last(meant=merged, why="고쳐 말함")
+        except Exception:  # noqa: BLE001
+            pass
         if pair:
+            self._teach_if_name(pair[1])
             self._keep_sample(lh.get("audio"), merged)
         text2, intent = self._corrected(merged)
         self._last_heard = {"text": merged, "audio": None, "kind": self._heard_kind(intent), "at": time.time()}
@@ -925,6 +983,75 @@ class Assistant:
             self._say(f"다음부터 '{pair[1]}'{_euro(pair[1])} 알아들을게요.")
         self._ask_samples()
         return True
+
+    _MISHEARD = re.compile(r"^(?:아니\s*)?(?:방금|아까|지금)?\s*(?:내\s*말\s*)?(?:잘못|잘\s*못|틀리게|엉뚱하게|이상하게)\s*"
+                           r"(?:들었|알아들었|알아\s*들었|받아\s*적었|적었|알아먹었)(?:어|네|잖아|다|어요|네요|구나|나\s*봐)?$")
+
+    def _misheard_cmd(self, text: str) -> bool:
+        """'방금 잘못 들었어' — 방금 들은 말에 표시하고 다시 말해 달라고 함. 다시 말한 걸로 배우고 실행."""
+        t = normalize(text)
+        if not self._MISHEARD.match(t):
+            return False
+        lh = self._last_heard
+        try:
+            heard_log.mark_last(why="잘못 들었다고 하심")
+        except Exception:  # noqa: BLE001
+            pass
+        self.pending = {"type": "misheard", "orig": (lh or {}).get("text", "")}
+        self._say("죄송해요. 뭐라고 하셨는지 한 번만 다시 말씀해 주세요.")
+        return True
+
+    def _teach_if_name(self, word: str) -> None:
+        """고쳐 말한 말이 명령어가 아니라 이름 같으면 이름 단어장에도 넣음 (다음엔 비슷한 소리도 알아듣게)."""
+        w = (word or "").strip()
+        if not w or len(w.replace(" ", "")) < 2 or len(w) > 20 or len(w.split()) > 3:
+            return
+        if w in correct.COMMAND_WORDS or any(c in w for c in ("틀어", "켜", "꺼", "닫", "열어", "찾아", "해줘")):
+            return
+        try:
+            live_vocab.teach(w)
+            self._terms = (0.0, [])
+        except Exception:  # noqa: BLE001
+            log.exception("이름 기억 실패")
+
+    def _names_for_snap(self) -> list[str]:
+        extra = self._frequent_names() + self._recent_names()
+        extra += [str(c) for c in (self.settings.get("contacts") or {}).keys()] \
+            if isinstance(self.settings.get("contacts"), dict) else []
+        return live_vocab.gather(extra)
+
+    def _snap_name(self, phrase: str) -> dict | None:
+        """말한 이름이 아는 이름(가르친 이름·화면·검색·자주 부른 이름)과 소리가 비슷하면 그 이름으로."""
+        if not phrase or not self.settings.get("name_snap", True):
+            return None
+        try:
+            r = live_vocab.snap(phrase, self._names_for_snap())
+        except Exception:  # noqa: BLE001
+            log.exception("이름 맞추기 실패")
+            return None
+        if r:
+            log.info("이름 맞추기: %r -> %r (%.2f, 확실=%s)", r["heard"], r["name"], r["score"], r["sure"])
+        return r
+
+    def _snap_or_ask(self, kind: str, params: dict, key: str, text: str) -> dict | None:
+        """찾기·검색 말 속 이름을 아는 이름에 맞춤. 확실하면 고친 params, 애매하면 되묻고 None."""
+        q = params.get(key) or ""
+        if params.get("_named") or not q:
+            return params
+        r = self._snap_name(q)
+        if not r:
+            return params
+        fixed = dict(params, **{key: r["text"], "_named": True})
+        if not r["sure"]:
+            self.pending = {"type": "name_confirm", "name": r["name"], "heard": r["heard"], "text": text,
+                            "intent": Intent(kind, fixed), "orig": Intent(kind, dict(params, _named=True))}
+            self._say(f"'{r['name']}' 말씀이세요?")
+            return None
+        try:
+            heard_log.note_fix(r["heard"], r["name"])
+        except Exception:  # noqa: BLE001
+            pass
+        return fixed
 
     def _learn_repeat(self, raw: str, text: str, intent: Intent) -> None:
         """못 알아들은 뒤 바로 다시 말해서 명령이 됐으면 조용히 배움."""
@@ -939,8 +1066,13 @@ class Assistant:
         if not 0.5 <= s < 0.97:
             return
         pair = voice_learn.learn(lh["text"], text)
+        try:
+            heard_log.mark_last(meant=text, why="다시 말함")
+        except Exception:  # noqa: BLE001
+            pass
         if pair:
             log.info("다시 말한 것에서 배움: %r -> %r", *pair)
+            self._teach_if_name(pair[1])
             self._keep_sample(lh.get("audio"), text)
 
     def _keep_sample(self, audio: bytes | None, right: str) -> None:
@@ -979,6 +1111,10 @@ class Assistant:
         words = ["클로드"]
         try:
             words += voice_learn.hint_words(10)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            words += live_vocab.keyterms(15)    # 가르친 이름 + 유튜브 창·화면·검색에 보인 이름
         except Exception:  # noqa: BLE001
             pass
         # 흔한 낱말은 Deepgram 이 이미 잘 앎 (공식 안내: 흔한 말은 넣지 말 것) -> 이름 위주, 잘 틀리는 명령만 조금
@@ -1137,19 +1273,89 @@ class Assistant:
         self._remember("click_text", text, name, "", {})
         self._say(f"'{label}' 눌렀어요.")
 
-    def _play_youtube(self, q: str, text: str) -> None:
-        """틀기: 화면에 떠 있는 유튜브 제목을 먼저 보고, 없으면 찾아서 틂."""
+    def _youtube_screen_items(self) -> list:
+        """떠 있는 유튜브 창 글자 (이 PC 안에서 읽음). 이름 단어장에도 몇 분 넣어 둠 (채널 이름 등)."""
+        if not self.settings.get("youtube_screen_first", True):
+            return []
+        import screen_find
+        import winctl
+        w = winctl.youtube_window()
+        if not w:
+            return []
+        try:
+            items = screen_find.items_on_screen(w.hwnd)
+        except Exception:  # noqa: BLE001
+            log.exception("화면 글자 읽기 실패")
+            return []
+        live_vocab.remember_screen([i.name for i in items])
+        return items
+
+    def _play_youtube(self, q: str, text: str, named: bool = False) -> None:
+        """틀기: 화면에 떠 있는 유튜브 제목을 먼저 보고, 없으면 찾아서 틂.
+        말한 이름이 아는 이름과 소리만 비슷하면 그 이름으로 고치고, 애매하면 되물음."""
         hint = actions.spoken_title(text)
-        if self._play_from_screen(q, hint, text):
+        items = self._youtube_screen_items()
+        if not named:
+            r = self._snap_name(q)
+            if r and not r["sure"]:
+                self.pending = {"type": "name_confirm", "name": r["name"], "heard": r["heard"], "text": text,
+                                "intent": Intent("youtube", {"query": r["text"], "play": True, "_named": True}),
+                                "orig": Intent("youtube", {"query": q, "play": True, "_named": True})}
+                self._say(f"'{r['name']}' 말씀이세요?")
+                return
+            if r:
+                q = r["text"]
+                hint = hint.replace(r["heard"], r["name"]) if hint else hint
+                try:
+                    heard_log.note_fix(r["heard"], r["name"])
+                except Exception:  # noqa: BLE001
+                    pass
+        if self._play_from_screen(q, hint, text, items=items):
             return
         played = actions.youtube(q, play=True, hints=[hint] if hint and hint != q else None)
+        win_track.set_url(getattr(actions, "last_video", "") if played else "")
         self._remember("youtube", text, q, getattr(actions, "last_video", "") if played else "",
                        {"play": bool(played)})
+        if played and getattr(actions, "last_open_mode", "") == "app_search":
+            self._say(f"보시던 유튜브 창에서 {q} 틀게요.")
+            return      # 결과에서 제목을 누른 뒤에 확인함 (_click_search_result)
         self._say(f"{q} 틀어 드릴게요." if played else f"유튜브에서 {q} 찾았어요.")
         if played:
             self._verify_youtube_later(q, actions.last_video)
 
-    def _play_from_screen(self, query: str, hint: str, text: str) -> bool:
+    def _click_search_result(self, title: str, w) -> None:
+        """앱 창(주소창 없음)에서 유튜브 검색칸에 제목을 넣은 뒤, 결과에서 그 제목을 눌러 틂. 못 찾으면 사실대로."""
+        heard_at = (getattr(self, "_last_heard", None) or {}).get("at")
+
+        def run() -> None:
+            import screen_control
+            import screen_find
+            best = None
+            for _ in range(3):
+                time.sleep(1.5)
+                if self._stop.is_set():
+                    return
+                try:
+                    items = screen_find.items_on_screen(w.hwnd)
+                except Exception:  # noqa: BLE001
+                    items = []
+                best = screen_find.best_match(title, items, float(self.settings.get("screen_match_need", 0.72)))
+                if best:
+                    break
+            if (getattr(self, "_last_heard", None) or {}).get("at") != heard_at:
+                return      # 그사이 다른 말을 했으면 끼어들지 않음
+            if not best:
+                self._say("같은 유튜브 창에 검색 결과를 띄웠어요. 보고 싶은 영상 제목을 말씀해 주세요.")
+                return
+            import winctl
+            winctl.focus(w)
+            time.sleep(0.2)
+            screen_control.click(best.x, best.y)
+            self._verify_youtube_later(title, getattr(actions, "last_video", ""))
+
+        threading.Thread(target=run, daemon=True, name="yt-click").start()
+
+    def _play_from_screen(self, query: str, hint: str, text: str, items: list | None = None) -> bool:
         """눈: '…틀어줘'면 새로 찾기 전에, 지금 떠 있는 유튜브 창에 비슷한 제목이 있는지 먼저 봄 (이 PC 안에서만).
         있으면 그 창을 앞으로 가져와 그 제목을 누름. 없으면 False (원래대로 찾아서 틂)."""
         if not self.settings.get("youtube_screen_first", True):
@@ -1160,11 +1366,12 @@ class Assistant:
         w = winctl.youtube_window()
         if not w:
             return False
-        try:
-            items = screen_find.items_on_screen(w.hwnd)
-        except Exception:  # noqa: BLE001
-            log.exception("화면 글자 읽기 실패")
-            return False
+        if items is None:
+            try:
+                items = screen_find.items_on_screen(w.hwnd)
+            except Exception:  # noqa: BLE001
+                log.exception("화면 글자 읽기 실패")
+                return False
         best = None
         for said in [s for s in (hint, query) if s]:
             best = screen_find.best_match(said, items, float(self.settings.get("screen_match_need", 0.72)))
@@ -1199,6 +1406,11 @@ class Assistant:
                 if title:
                     break
             msg, pend = self._youtube_check_msg(query, url, w, title, expect_app)
+            if not pend:
+                win_track.poll()
+                dmsg, dpend = self._youtube_dupe()
+                if dpend:
+                    msg, pend = (msg + " " + dmsg).strip(), dpend
             # 그사이 다른 말을 했으면 끼어들지 않음 (기록만)
             if msg and (getattr(self, "_last_heard", None) or {}).get("at") == heard_at and not self.pending:
                 if pend:
@@ -1319,6 +1531,15 @@ class Assistant:
 
         if k == "empty":
             return
+        if k in OPENING_KINDS:
+            win_track.start(f"{k} {p.get('query') or p.get('name') or ''}".strip())
+        if k in ("close_app", "window") and (k == "close_app" or p.get("op") == "close") \
+                and not p.get("delay") and RECENT_CLOSE.search(normalize(text)):
+            self._close_recent(self._close_name(text), text)
+            return
+        if k == "close_recent":
+            self._close_recent(p.get("name", ""), text)
+            return
         if k == "wake_only":
             self._say("네, 말씀하세요.")
             return
@@ -1331,13 +1552,21 @@ class Assistant:
                 self._say(f"유튜브에서 '{q}' 찾아 볼까요?")
                 return
             if q and p.get("play"):
-                self._play_youtube(q, text)
+                self._play_youtube(q, text, named=bool(p.get("_named")))
             else:
+                if q:
+                    p = self._snap_or_ask("youtube", p, "query", text)
+                    if p is None:
+                        return
+                    q = p.get("query")
                 actions.youtube(q)
                 if q:
                     self._remember("youtube", text, q, "", {"play": False})
                 self._say(f"유튜브에서 {q} 찾았어요." if q else "유튜브 열었어요.")
         elif k == "search":
+            p = self._snap_or_ask("search", p, "query", text)
+            if p is None:
+                return
             actions.web_search(p["query"], p.get("engine", "google"))
             self._remember("search", text, p["query"], p.get("engine", "google"))
             where = p.get("engine")
@@ -1407,6 +1636,14 @@ class Assistant:
                     or re.search(r"클로드\s*(음성\s*)?비서", str(found[0]))):
                 # 비서 자신을 또 켜지 않음 (설정 창은 따로 '설정 열어 줘')
                 self._say("저는 이미 켜져 있어요. 말씀하세요.")
+            elif found and not NEW_WINDOW_WORDS.search(normalize(text)) and self._existing_window(p["name"], found):
+                # 이미 떠 있으면 새로 또 켜지 않고 그 창을 앞으로 (지훈 2026-12-16: 유튜브 창이 2개씩 뜸)
+                w = self._existing_window(p["name"], found)
+                if self._focus_checked(w):
+                    self._say(f"{p['name']}{_iga(p['name'])} 이미 켜져 있어서 앞으로 가져왔어요.")
+                else:
+                    self._say(f"{p['name']}{_iga(p['name'])} 이미 켜져 있는데 앞으로 못 가져왔어요. 작업 표시줄에서 한 번 눌러 주세요.")
+                self._remember("open_app", text, p["name"], str(found[1]))
             elif found:
                 ok = actions.launch(found[1])
                 if ok is not False:
@@ -1702,6 +1939,216 @@ class Assistant:
             actions.hotkey("ctrl", "shift", "t")
             time.sleep(0.1)
 
+    # ------------------------------------------------------------ 창 닫기: 하나만, 애매하면 되물음
+    _YT_NAMES = ("유튜브", "유투브", "youtube", "유튜브앱", "youtube앱", "유튜브어플", "영상", "동영상", "유튜브창")
+
+    def _is_yt_name(self, name: str) -> bool:
+        return re.sub(r"\(.*?\)|\s", "", name or "").lower() in self._YT_NAMES
+
+    def _yt_windows(self) -> list:
+        import winctl
+        return [w for w in winctl.windows() if w.exe in winctl.BROWSERS
+                and any(v in w.title.lower() for v in winctl.VIDEO_TITLES) and "youtube music" not in w.title.lower()]
+
+    def _find_close_targets(self, name: str) -> list:
+        import winctl
+        if self._is_yt_name(name):
+            return self._yt_windows()
+        return winctl.find(name, self.settings.get("apps", []))[0]
+
+    def _close_name(self, text: str) -> str:
+        """'잘못 틀어진 유튜브만 닫아줘' -> '유튜브' (닫을 대상 이름, 없으면 "")."""
+        drop = {"잘못", "방금", "아까", "새로", "나중에", "마지막", "마지막에", "마지막으로", "두", "번째", "두번째", "늦게", "막",
+                "실수로", "엉뚱하게", "엉뚱한", "틀어진", "틀어", "진", "튼", "틀은", "틀었던", "열린", "연", "열었던", "켜진", "켠",
+                "켰던", "뜬", "생긴", "나온", "띄운", "들어온", "거", "것", "거만", "것만", "창", "탭", "애", "놈", "화면", "만",
+                "하나만", "하나", "좀", "클로드", "그", "저", "이", "닫아", "닫아줘", "꺼", "꺼줘", "없애", "없애줘", "종료", "종료해",
+                "치워", "치워줘", "줘", "줄래", "주세요", "버려", "창만", "탭만", "애만", "그거", "저거", "이거", "아니",
+                "다", "전부", "모두", "싹", "몽땅", "둘", "셋", "개", "두개", "세개"}
+        out = []
+        for w in normalize(text).split():
+            if w in drop:
+                continue
+            w2 = re.sub(r"(만|은|는|을|를)$", "", w) if len(w) > 2 else w
+            if w2 and w2 not in drop:
+                out.append(w2)
+        name = " ".join(out).strip()
+        return "유튜브" if name in ("영상", "동영상", "유튜브영상") else name
+
+    def _win_label(self, w) -> str:
+        import winctl
+        if w.exe in winctl.BROWSERS and any(v in w.title.lower() for v in winctl.VIDEO_TITLES):
+            t = actions.youtube_title_of(w.title)
+            return f"'{t[:24]}' 유튜브" if t else "유튜브"
+        return winctl.describe(w) or w.exe.removesuffix(".exe")
+
+    def _close_one(self, w, name: str = "", mine=None) -> bool:
+        """창 하나만 닫음 (브라우저면 그 탭만). 되돌리기도 걸어 둠. 닫혔으면 True."""
+        import winctl
+        mine = mine or win_track.is_ours(w.hwnd)
+        label = self._win_label(w)
+        if w.exe in winctl.BROWSERS:
+            winctl.close_tab(w)
+            url = getattr(mine, "url", "") if mine else ""
+            if url:
+                def reopen(u=url):
+                    old = actions.reuse_youtube_window
+                    actions.reuse_youtube_window = False
+                    try:
+                        actions.open_youtube(u) if "youtube.com/" in u else actions.open_url(u)
+                    finally:
+                        actions.reuse_youtube_window = old
+                self._set_undo("닫은 창 다시 열기", reopen, "close")
+            else:
+                self._set_undo("닫은 탭 다시 열기", lambda: self._reopen_tabs([w]), "close")
+        else:
+            winctl.close(w)
+            if winctl.still_open([w]):
+                # 저장할지 묻는 창 같은 게 떠서 안 닫혔으면 사실대로 말함
+                self._say(f"{label}{_iga(label)} 저장할지 묻고 있어서 아직 안 닫혔어요. 화면에서 골라 주세요.")
+                return False
+            name_ = name or label
+            self._set_undo(f"{name_} 다시 켜기", lambda: self.run_intent(Intent("open_app", {"name": name_}),
+                                                                     name_ + " 켜줘", False), "close")
+        win_track.forget(w.hwnd)
+        self._say(f"방금 연 {label} 하나만 닫았어요." if mine else f"{label} 닫았어요.")
+        return True
+
+    def _close_candidates(self) -> list:
+        import winctl
+        out = []
+        for w in winctl.windows():
+            if w.exe in ("python.exe", "pythonw.exe") or not w.title.strip():
+                continue
+            out.append(w)
+        return out[:4]
+
+    def _ask_close_pick(self, wins: list, name: str = "") -> None:
+        wins = list(wins)[:4]
+        labels = [self._win_label(w) for w in wins]
+        mine = next((w for w in wins if win_track.is_ours(w.hwnd)), None)
+        listing = ", ".join(f"{i + 1}번 {lb}" for i, lb in enumerate(labels))
+        self.pending = {"type": "close_pick", "wins": wins, "labels": labels, "mine": mine.hwnd if mine else None}
+        self._extend()
+        what = f"{name} 창이" if name else "창이"
+        if mine:
+            self._say(f"{what} {len(wins)}개예요. 방금 제가 연 {self._win_label(mine)} 하나만 닫을까요? "
+                      f"다른 걸 닫으려면 번호로 말씀해 주세요. {listing}.")
+        else:
+            self._say(f"{what} {len(wins)}개예요. {listing}. 몇 번을 닫을까요?")
+
+    def _close_recent(self, name: str, text: str) -> None:
+        """'잘못 틀어진 것만 닫아줘': 비서가 가장 최근에 연 창 하나만. 모르면 되물음 (짐작해서 닫지 않음)."""
+        import winctl
+        mine = win_track.opened()
+        if name:
+            hit = {w.hwnd for w in self._find_close_targets(name)}
+            mine = [it for it in mine if it.hwnd in hit]
+        if mine:
+            it = mine[0]
+            live = {w.hwnd: w for w in winctl.windows()}
+            w = live.get(it.hwnd) or winctl.Win(it.hwnd, it.title, it.exe)
+            if self._close_one(w, name, mine=it):
+                self._remember("close_app", text, name or self._win_label(w))
+            return
+        cands = self._find_close_targets(name) if name else self._close_candidates()
+        if not cands:
+            self._say("방금 제가 연 창을 못 찾았어요. 닫을 창 이름을 말씀해 주세요.")
+            return
+        if len(cands) == 1:
+            self.pending = {"type": "close_pick", "wins": cands, "labels": [self._win_label(cands[0])], "mine": None}
+            self._extend()
+            self._say(f"방금 제가 연 창은 못 찾았어요. {self._win_label(cands[0])} 창을 닫을까요?")
+            return
+        self._ask_close_pick(cands, name)
+
+    _ORD = {"첫": 0, "처음": 0, "하나": 0, "1": 0, "두": 1, "둘": 1, "2": 1, "세": 2, "셋": 2, "3": 2,
+            "삼": 2, "네": 3, "넷": 3, "4": 3, "사": 3}
+
+    def _answer_close(self, pd: dict, text: str) -> bool:
+        import winctl
+        t = normalize(text)
+        wins = pd["wins"]
+        if pd["type"] == "close_many":
+            if is_yes(t) or re.search(r"(다\s*닫아|전부|모두|싹)", t):
+                for w in wins:
+                    winctl.close_tab(w) if w.exe in winctl.BROWSERS else winctl.close(w)
+                    win_track.forget(w.hwnd)
+                    time.sleep(0.1)
+                self._say(f"{len(wins)}개 다 닫았어요.")
+            else:
+                self._say("안 닫았어요.")
+            return True
+        if re.search(r"(취소|됐어|그만|닫지\s*마|놔둬|놔\s*둬|그냥\s*둬|그대로)", t):
+            self._say("안 닫았어요.")
+            return True
+        pick = None
+        m = re.search(r"(\d|첫|두|세|네|하나|둘|셋|넷|삼|사)\s*(?:번째|번|째)", t)
+        if m:
+            pick = self._ORD.get(m.group(1))
+        elif re.search(r"(맨\s*위|위에|처음|먼저)", t):
+            pick = 0
+        elif re.search(r"(방금|새로|나중|마지막|아래)", t):
+            mine = pd.get("mine")
+            pick = next((i for i, w in enumerate(wins) if w.hwnd == mine), len(wins) - 1)
+        elif ALL_WORDS.search(t):
+            self.pending = {"type": "close_many", "wins": wins}
+            self._say(f"{len(wins)}개를 다 닫을까요?")
+            return True
+        elif is_yes(t):
+            mine = pd.get("mine")
+            if mine:
+                pick = next((i for i, w in enumerate(wins) if w.hwnd == mine), None)
+            elif len(wins) == 1:
+                pick = 0
+        elif is_no(t):
+            self._say("안 닫았어요.")
+            return True
+        if pick is None:
+            best, sc = None, 0.0
+            for i, lb in enumerate(pd.get("labels") or []):
+                v = actions.title_score(text, lb)
+                if v > sc:
+                    best, sc = i, v
+            if best is not None and sc >= 0.6:
+                pick = best
+        if pick is None or not 0 <= pick < len(wins):
+            if is_yes(t):
+                self.pending = pd
+                self._say("몇 번을 닫을까요?")
+                return True
+            return False
+        self._close_one(wins[pick])
+        return True
+
+    def _existing_window(self, name: str, found) -> object | None:
+        """켜 달라는 앱이 이미 떠 있으면 그 창 (새로 또 켜지 않으려고)."""
+        import winctl
+        if self._is_yt_name(name) or re.sub(r"\s", "", str(found[0])).lower() in ("youtube", "유튜브"):
+            return winctl.youtube_window()
+        wins, in_browser = winctl.find(name, self.settings.get("apps", []))
+        if wins and not in_browser:
+            return wins[0]
+        t = os.path.basename(str(found[1]).strip('"')).lower()
+        if t.endswith(".exe"):
+            for w in winctl.windows():
+                if w.exe == t:
+                    return w
+        return None
+
+    def _youtube_dupe(self) -> tuple[str, dict | None]:
+        """틀고 나서 유튜브 창이 2개가 됐으면 (영상 두 개가 같이 나옴) 먼저 있던 창을 닫을지 물음."""
+        wins = self._yt_windows()
+        if len(wins) < 2:
+            return "", None
+        ours = [w for w in wins if win_track.is_ours(w.hwnd)]
+        old = [w for w in wins if not win_track.is_ours(w.hwnd)]
+        if not ours or not old:
+            return "", None
+        lb = self._win_label(old[0])
+        log.info("틀고 확인: 유튜브 창이 %d개 (새로 연 창 + 보던 창)", len(wins))
+        return (f"유튜브 창이 {len(wins)}개가 됐어요. 전에 보시던 {lb} 창을 닫을까요?",
+                {"type": "close_pick", "wins": [old[0]], "labels": [lb], "mine": None})
+
     def _pc_intent(self, k: str, p: dict, text: str, follow_up: bool) -> None:
         import winctl
         apps = self.settings.get("apps", [])
@@ -1715,28 +2162,22 @@ class Assistant:
             self._say(f"{_say_delay(p['delay'])} 뒤에 {name} 닫을게요.")
             return
         if k == "close_app":
-            wins, in_browser = winctl.find(p["name"], apps)
+            p = dict(p)
+            p["name"] = re.sub(r"\s*(?:싹\s*)?(?:다|전부|모두|몽땅|둘\s*다|셋\s*다|[두세]\s*개\s*다)$", "", p["name"]).strip() or p["name"]
+            wins = self._find_close_targets(p["name"])
             if not wins:
                 self._say(f"켜져 있는 {p['name']} 창을 못 찾았어요.")
                 return
-            if in_browser:
-                closed = wins[:3]
-                for w in closed:
-                    winctl.close_tab(w)
-                    time.sleep(0.15)
-                self._set_undo(f"{p['name']} 다시 열기", lambda: self._reopen_tabs(closed), "close")
-            else:
-                for w in wins[:6]:
-                    winctl.close(w)
-                if winctl.still_open(wins[:6]):
-                    # 저장할지 묻는 창 같은 게 떠서 안 닫혔으면 사실대로 말함
-                    self._say(f"{p['name']}{_iga(p['name'])} 저장할지 묻고 있어서 아직 안 닫혔어요. 화면에서 골라 주세요.")
-                    return
-                name_ = p["name"]
-                self._set_undo(f"{name_} 다시 켜기", lambda: self.run_intent(Intent("open_app", {"name": name_}),
-                                                                         name_ + " 켜줘", False), "close")
-            self._remember("close_app", text, p["name"])
-            self._say(f"{p['name']} 닫았어요.")
+            if len(wins) > 1:
+                # 여러 개를 한꺼번에 닫지 않음 (지훈 2026-12-16: 보던 것까지 다 꺼짐) — 다 닫으라고 해도 한 번 확인
+                if ALL_WORDS.search(normalize(text)):
+                    self.pending = {"type": "close_many", "wins": wins[:6], "name": p["name"]}
+                    self._say(f"{p['name']} 창 {len(wins[:6])}개를 다 닫을까요?")
+                else:
+                    self._ask_close_pick(wins, p["name"])
+                return
+            if self._close_one(wins[0], p["name"]):
+                self._remember("close_app", text, p["name"])
         elif k == "switch_window" and re.sub(r"\(.*?\)|\s", "", p["name"]).lower() in ("유튜브", "유투브", "youtube",
                                                                                          "유튜브앱", "youtube앱"):
             if not self._youtube_front():
@@ -2064,6 +2505,54 @@ class Assistant:
         if typ in ("rule_confirm", "clarify") and correction_rest(text):
             log.info("되물음에 고쳐 말함 -> 새 명령으로 다시 판단")
             return False
+        if typ == "misheard":
+            t = (text or "").strip()
+            if not t or is_no(t) or re.fullmatch(r"(됐어|괜찮아|취소|그만|아니야\s*됐어)", normalize(t)):
+                self._say("알겠어요.")
+                return True
+            orig = pd.get("orig") or ""
+            try:
+                heard_log.set_meant(t)
+            except Exception:  # noqa: BLE001
+                pass
+            if orig and self.settings.get("voice_learn", True):
+                pair = voice_learn.learn(orig, t)
+                if pair:
+                    log.info("잘못 들었다고 하신 뒤 다시 말한 것에서 배움: %r -> %r", *pair)
+                    self._teach_if_name(pair[1])
+            self._last_heard = None
+            self.handle_text(t, True)
+            return True
+        if typ == "name_confirm":
+            if is_yes(text) or re.search(r"(맞아|그래|어 그거|그거야|응)", normalize(text)):
+                live_vocab.teach(pd["name"])
+                voice_learn.remember_pair((pd["heard"], pd["name"]))
+                self._terms = (0.0, [])
+                self.run_intent(pd["intent"], pd["text"], True)
+                return True
+            if is_no(text) and not correction_rest(text):
+                live_vocab.reject(pd["heard"], pd["name"])    # 다음엔 이 맞춤을 묻지 않음
+                self.run_intent(pd["orig"], pd["text"], True)
+                return True
+            rest = (correction_rest(text) or "").strip()
+            rest = re.sub(r"\s*(?:이?라고|이?야|이에요|예요|요)$", "", rest).strip()
+            if rest and len(rest) <= 20 and len(rest.split()) <= 3:
+                # '아니 윤가놈' — 그 이름으로 배우고 바로 그걸로 함
+                if rest != pd["name"]:
+                    live_vocab.reject(pd["heard"], pd["name"])
+                live_vocab.teach(rest)
+                voice_learn.remember_pair((pd["heard"], rest))
+                self._terms = (0.0, [])
+                orig = pd["orig"]
+                params = dict(orig.params)
+                key = "query" if "query" in params else "name"
+                if params.get(key):
+                    params[key] = params[key].replace(pd["heard"], rest) if pd["heard"] in params[key] else rest
+                self.run_intent(Intent(orig.kind, params), pd["text"], True)
+                return True
+            return False
+        if typ in ("close_pick", "close_many"):
+            return self._answer_close(pd, text)
         if typ == "voice_samples_ok":
             held, self._held_sample = self._held_sample, None
             if is_yes(text) or is_no(text):

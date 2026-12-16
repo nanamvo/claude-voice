@@ -83,6 +83,7 @@ class DeepgramSTT:
         self._down_until = 0.0
         self._bad_key: str | None = None    # 틀린 키 (바뀌면 다시 시도)
         self._backoff = 20.0
+        self._net_fails = 0                 # 연달아 난 연결 실패 수 (한 번 끊겼다고 몇 분씩 쉬지 않음)
         self._no_terms = False              # (예전 이름, 쓰지 않음)
         self._term_cap = MAX_TERMS          # 힌트 때문에 400 이 나면 반씩 줄여 봄 (예전엔 영영 힌트 없이 보냈음)
         self._told: set[str] = set()
@@ -114,7 +115,12 @@ class DeepgramSTT:
                 log.exception("알림 실패")
 
     # ---------------------------------------------------------------- 요청
-    def _request(self, method: str, path: str, body: bytes | None, key: str, ctype: str = "audio/wav"):
+    def _wait_for(self, audio_sec: float) -> float:
+        """말이 길면 서버도 오래 걸림: 기다리는 시간을 말 길이에 맞춤 (짧으면 3초, 길어도 8초까지)."""
+        return min(8.0, max(self.timeout, 2.0 + 0.25 * max(0.0, audio_sec)))
+
+    def _request(self, method: str, path: str, body: bytes | None, key: str, ctype: str = "audio/wav",
+                 wait: float | None = None):
         headers = {"Authorization": "Token " + key, "Accept": "application/json"}
         if body is not None:
             headers["Content-Type"] = ctype
@@ -123,6 +129,10 @@ class DeepgramSTT:
                 self._conn = http.client.HTTPSConnection(HOST, timeout=self.timeout,
                                                          context=ssl.create_default_context())
             try:
+                if wait:
+                    self._conn.timeout = wait
+                    if self._conn.sock is not None:
+                        self._conn.sock.settimeout(wait)
                 self._conn.request(method, path, body=body, headers=headers)
                 r = self._conn.getresponse()
                 return r.status, r.read()
@@ -150,18 +160,26 @@ class DeepgramSTT:
         key = self.key()
         terms = pick_terms(list(self._terms_getter() or []))[:self._term_cap]
         body = wav_bytes(audio)
+        wait = self._wait_for(len(audio) / (RATE * 2))
         t = time.time()
         try:
             with self._lock:
-                status, raw = self._request("POST", listen_path(terms, self.language, self.model), body, key)
+                status, raw = self._request("POST", listen_path(terms, self.language, self.model), body, key,
+                                            wait=wait)
                 if status == 400 and terms:
                     self._term_cap = len(terms) // 2
                     log.warning("Deepgram 400 - 힌트를 %d개로 줄이고 이번엔 힌트 없이 다시 보냄", self._term_cap)
-                    status, raw = self._request("POST", listen_path([], self.language, self.model), body, key)
+                    status, raw = self._request("POST", listen_path([], self.language, self.model), body, key,
+                                                wait=wait)
         except (OSError, TimeoutError) as e:
-            self._rest(min(self._backoff, 300), "network")
-            self._backoff = min(self._backoff * 2, 300)
-            log.warning("Deepgram 연결 실패: %s", type(e).__name__)
+            # 한 번 늦거나 끊긴 걸로 몇 분씩 PC 받아쓰기(정확도 낮음)로 빠지지 않음:
+            # 이번 말만 PC 로 받아쓰고, 3번 연달아 실패할 때만 잠깐 쉼
+            self._net_fails += 1
+            self.last_error = "network"
+            if self._net_fails >= 3:
+                self._rest(min(self._backoff, 120), "network")
+                self._backoff = min(self._backoff * 2, 120)
+            log.warning("Deepgram 연결 실패(%d번째, %.1f초 기다림): %s", self._net_fails, wait, type(e).__name__)
             return None
         self.last_ms = int((time.time() - t) * 1000)
         if status in (401, 403):
@@ -178,7 +196,7 @@ class DeepgramSTT:
             self._rest(min(self._backoff, 300), f"http {status}")
             self._backoff = min(self._backoff * 2, 300)
             return None
-        self._backoff, self.last_error = 20.0, ""
+        self._backoff, self.last_error, self._net_fails = 20.0, "", 0
         try:
             text = transcript_of(json.loads(raw.decode("utf-8")))
         except ValueError:

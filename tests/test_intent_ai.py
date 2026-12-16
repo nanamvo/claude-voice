@@ -311,7 +311,9 @@ def test_quick_phrases():
         a.handle_segment(seg("고마워"))
         assert a.said[-1] in ("천만에요.", "별말씀을요.", "언제든지요.", "도움이 됐다니 다행이에요.")
         a.handle_segment(seg("뉴진스 노래 틀어줘"))
-        assert any(x[0] == "open_url" and "youtube" in x[1] for x in actions.performed)
+        # 이미 유튜브 탭이 떠 있으니 새 창 대신 그 탭에서 엶 (2026-12-16 영상 2개 뜨던 문제)
+        assert any(x[0] == "yt_reuse_tab" and "youtube" in x[2] for x in actions.performed)
+        assert not any(x[0] == "open_url" for x in actions.performed)
     finally:
         winctl.FAKE_WINDOWS = None
 

@@ -1367,6 +1367,20 @@ class SettingsWindow:
         self._btn(r, "고친 말·녹음 모두 지우기", self._forget_voice).pack(anchor="w", pady=(4, 0))
         self._voice_stats()
 
+        r = self._row(t, "잘못 들은 말 (이 PC 안에만 저장)",
+                      "비서가 들은 말을 최근 150개까지 적어 둬요. 잘못 알아들었으면 '방금 잘못 들었어'라고 말해 주세요. "
+                      "'윤가놈 기억해'처럼 이름을 가르치면 소리가 비슷하게 들려도 그 이름으로 알아들어요. "
+                      "'복사'를 누르면 기록을 붙여 넣을 수 있게 복사해요. 저절로 어디로도 보내지 않아요.")
+        self.v_heard = tk.BooleanVar(value=bool(self.s.get("heard_log", True)))
+        self._check(r, "들은 말 적어 두기", self.v_heard).pack(anchor="w")
+        self.l_heard = ttk.Label(r, text="", style="Sub.TLabel", wraplength=self.px(520))
+        self.l_heard.pack(anchor="w", pady=(4, 0))
+        hrow = ttk.Frame(r)
+        hrow.pack(anchor="w", pady=(4, 0))
+        self._btn(hrow, "복사", self._heard_copy).pack(side="left")
+        self._btn(hrow, "기록 지우기", self._heard_clear).pack(side="left", padx=self.px(8))
+        self._heard_stats()
+
     # ---------- 어디서든 (클로드 서버) ----------
     def _tab_server(self, nb):
         import fallback_ai as fb
@@ -1571,6 +1585,29 @@ class SettingsWindow:
             self.l_vl.configure(text=f"기억한 고친 말 {pairs}개 · 모은 녹음 {n}개 ({int(sec // 60)}분 {int(sec % 60)}초)")
         except Exception:  # noqa: BLE001
             self.l_vl.configure(text="")
+
+    def _heard_stats(self):
+        try:
+            import heard_log
+            import live_vocab
+            n = len(live_vocab.taught())
+            self.l_heard.configure(text=heard_log.summary() + (f" 가르친 이름 {n}개." if n else ""))
+        except Exception:  # noqa: BLE001
+            self.l_heard.configure(text="")
+
+    def _heard_copy(self):
+        import heard_log
+        self.clipboard_clear()
+        self.clipboard_append(heard_log.report())
+        self.update()
+        self.l_heard.configure(text="복사했어요. 채팅에 붙여 넣으면 무엇을 어떻게 들었는지 볼 수 있어요.")
+
+    def _heard_clear(self):
+        if not messagebox.askyesno("잘못 들은 말", "들은 말 기록을 모두 지울까요? 되돌릴 수 없어요."):
+            return
+        import heard_log
+        heard_log.clear()
+        self._heard_stats()
 
     def _forget_voice(self):
         if not messagebox.askyesno("목소리 맞춤 학습", "기억한 고친 말과 모은 녹음을 모두 지울까요? 되돌릴 수 없어요."):
@@ -1807,6 +1844,7 @@ class SettingsWindow:
                 except Exception as e:  # noqa: BLE001
                     messagebox.showerror("서버 열쇠", f"열쇠를 저장하지 못했어요.\n{e}")
         s["voice_learn"] = bool(self.v_vlearn.get())
+        s["heard_log"] = bool(self.v_heard.get())
         if self.v_vsamples.get():
             s["voice_samples"] = True
         elif s.get("voice_samples") is True:

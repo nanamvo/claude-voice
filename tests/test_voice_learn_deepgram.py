@@ -147,8 +147,9 @@ class FakeDG(stt_deepgram.DeepgramSTT):
         super().__init__(lambda: self._k, lambda: ["유희왕 마스터 듀얼"], **kw)
         self.replies, self.paths = list(replies), []
 
-    def _request(self, method, path, body, key, ctype="audio/wav"):
+    def _request(self, method, path, body, key, ctype="audio/wav", wait=None):
         self.paths.append(path)
+        self.waits = getattr(self, "waits", []) + [wait]
         r = self.replies.pop(0)
         if isinstance(r, Exception):
             raise r
@@ -174,9 +175,16 @@ def test_deepgram_transcribe_and_fallback_rules(caplog):
     assert dg2.transcribe(AUDIO) is None and not dg2.usable() and told[-1] == "key"
     dg2._k = "new-key"
     assert dg2.usable()
-    # 인터넷 문제: 잠시 쉼
-    dg3 = FakeDG([OSError("offline")])
-    assert dg3.transcribe(AUDIO) is None and not dg3.usable()
+    # 인터넷 문제: 한 번 늦은 걸로는 쉬지 않음 (이번 말만 PC 로), 3번 연달아면 잠시 쉼
+    dg3 = FakeDG([OSError("offline"), TimeoutError(), _ok("다시 됨"), OSError("a"), OSError("b"), OSError("c")])
+    assert dg3.transcribe(AUDIO) is None and dg3.usable()
+    assert dg3.transcribe(AUDIO) is None and dg3.usable()
+    assert dg3.transcribe(AUDIO) == "다시 됨" and dg3._net_fails == 0
+    for _ in range(3):
+        assert dg3.transcribe(AUDIO) is None
+    assert not dg3.usable()
+    # 긴 말일수록 더 기다림 (짧으면 3초, 길어도 8초)
+    assert dg3._wait_for(1.0) == 3.0 and dg3._wait_for(8.0) == 4.0 and dg3._wait_for(60) == 8.0
     # keyterm 때문에 400 이면 힌트 없이 다시
     dg4 = FakeDG([(400, {}), _ok("안녕")])
     assert dg4.transcribe(AUDIO) == "안녕" and "keyterm" not in dg4.paths[1] and dg4._term_cap < 40

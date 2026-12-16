@@ -46,6 +46,23 @@ def _yt_fetch(query: str, timeout: float) -> str:
         return r.read(1_500_000).decode("utf-8", "ignore")
 
 
+def parse_youtube_channels(html: str, limit: int = 12) -> list[str]:
+    """검색 결과 페이지 글자에서 채널 이름 목록 (받아쓰기가 이름을 틀렸을 때 맞추는 데 씀). 아무것도 실행하지 않음."""
+    import json as _json
+    out: list[str] = []
+    for m in re.finditer(r'"(?:ownerText|longBylineText|shortBylineText)":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"', html or ""):
+        try:
+            name = _json.loads('"' + m.group(1) + '"')
+        except ValueError:
+            name = m.group(1)
+        name = " ".join(name.split())
+        if name and name not in out and len(name) <= 30:
+            out.append(name)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def parse_youtube_results(html: str, limit: int = 8) -> list[tuple[str, str]]:
     """검색 결과 페이지 글자에서 (영상 id, 제목) 목록. 아무것도 실행하지 않음."""
     import json as _json
@@ -153,6 +170,13 @@ def first_youtube_video(query: str, timeout: float = 1.5, hints: list[str] | Non
         for r in parse_youtube_results(pages.get(q, "")):
             if all(r[0] != v for v, _ in results):
                 results.append(r)
+    global last_channels
+    chans: list[str] = []
+    for q in queries:
+        for c in parse_youtube_channels(pages.get(q, "")):
+            if c not in chans:
+                chans.append(c)
+    last_channels = chans[:15]
     vid = pick_youtube_video(query, results, hints)
     html = pages.get(query, "")
     if not vid:
@@ -162,7 +186,11 @@ def first_youtube_video(query: str, timeout: float = 1.5, hints: list[str] | Non
 
 
 last_video = ""   # 마지막으로 바로 튼 영상 주소 (최근 기록용)
-last_candidates: list[tuple[str, str]] = []   # 마지막 검색에서 맞는 순서로 고른 (영상 id, 제목) — '다음 후보'용
+last_candidates: list[tuple[str, str]] = []
+last_channels: list[str] = []   # 마지막 검색에서 본 채널 이름 (이름 단어장용)
+last_open_mode = ""   # 마지막 유튜브 열기 방식: tab(있던 탭) / app_search(있던 앱 창에서 검색) / focus / new
+reuse_youtube_window = True   # 유튜브 창이 이미 있으면 새 창을 열지 않고 그 창에서 (지훈 2026-12-16: 영상이 2개씩 뜸)
+on_app_search = None   # 앱 창에서 검색했을 때 제목을 눌러 줄 함수 (비서가 넣음)   # 마지막 검색에서 맞는 순서로 고른 (영상 id, 제목) — '다음 후보'용
 prefer_youtube_app = True   # 설치된 '유튜브 앱'(크롬/엣지 앱 창)이 있으면 거기서 틀기 (지훈 2026-12-14)
 _yt_app: list | None = None
 _yt_app_checked = 0.0
@@ -213,8 +241,71 @@ def youtube_app_cmd(refresh_sec: float = 600) -> list | None:
     return found
 
 
-def open_youtube(url: str) -> None:
-    """유튜브 주소를 유튜브 앱 창에서 (앱이 없거나 실패하면 기본 브라우저)."""
+def _title_for(url: str) -> str:
+    vid = re.search(r"[?&]v=([\w-]{11})", url)
+    if vid:
+        for v, t in last_candidates:
+            if v == vid.group(1):
+                return t
+        return ""
+    q = re.search(r"[?&]search_query=([^&]+)", url)
+    return urllib.parse.unquote_plus(q.group(1)) if q else ""
+
+
+def _reuse_youtube(url: str, title: str = "") -> bool:
+    """이미 떠 있는 유튜브 창에서 엶 (새 창을 또 열지 않음). 했으면 True.
+    크롬 탭이면 주소창에 주소를, 앱 창(주소창 없음)이면 유튜브 검색칸('/')에 제목을 넣고 결과에서 그 제목을 누름."""
+    global last_open_mode
+    try:
+        import winctl
+        w = winctl.youtube_window()
+    except Exception:  # noqa: BLE001
+        return False
+    if not w:
+        return False
+    import winctl
+    winctl.focus(w)
+    time.sleep(0.2)
+    is_home = bool(re.match(r"^https://www\.youtube\.com/?$", url))
+    if is_home:
+        last_open_mode = "focus"
+        _record("yt_reuse_focus", w.title)
+        return True
+    if winctl._BROWSER_TAIL.search(w.title):
+        last_open_mode = "tab"
+        _record("yt_reuse_tab", w.title, url)
+        hotkey("ctrl", "l")
+        time.sleep(0.1)
+        type_text(url)
+        press("enter")
+        return True
+    text = (title or _title_for(url)).strip()
+    if not text:
+        return False
+    last_open_mode = "app_search"
+    _record("yt_reuse_search", w.title, text)
+    press("esc")          # 전체 화면이면 풂 (아니면 아무 일 없음)
+    time.sleep(0.1)
+    press("/")            # 유튜브 단축키: 검색칸으로
+    time.sleep(0.25)
+    hotkey("ctrl", "a")
+    type_text(text[:100])
+    press("enter")
+    if on_app_search and "v=" in url:
+        try:
+            on_app_search(text, w)
+        except Exception:  # noqa: BLE001
+            log.exception("검색 결과에서 제목 누르기 실패")
+    return True
+
+
+def open_youtube(url: str, title: str = "") -> None:
+    """유튜브 주소를 엶. 유튜브 창이 이미 있으면 그 창에서 (새 창 안 만듦).
+    없으면 유튜브 앱 창에서 (앱이 없거나 실패하면 기본 브라우저)."""
+    global last_open_mode
+    if reuse_youtube_window and re.match(r"^https://www\.youtube\.com/", url) and _reuse_youtube(url, title):
+        return
+    last_open_mode = "new"
     cmd = youtube_app_cmd() if prefer_youtube_app else None
     if cmd and re.match(r"^https://www\.youtube\.com/", url):
         _record("open_youtube_app", url)
@@ -590,7 +681,7 @@ VK = {
     "f6": 0x75, "f7": 0x76, "f8": 0x77, "f9": 0x78, "f10": 0x79, "f11": 0x7A, "f12": 0x7B,
     "volume_mute": 0xAD, "volume_down": 0xAE, "volume_up": 0xAF, "media_next": 0xB0,
     "media_prev": 0xB1, "media_stop": 0xB2, "media_play_pause": 0xB3,
-    ".": 0xBE, ",": 0xBC, "=": 0xBB, "plus": 0xBB, "-": 0xBD, "minus": 0xBD,
+    ".": 0xBE, ",": 0xBC, "=": 0xBB, "plus": 0xBB, "-": 0xBD, "minus": 0xBD, "/": 0xBF, "slash": 0xBF,
 }
 _EXTENDED = {0x2E, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28, 0x5B,
              0xAD, 0xAE, 0xAF, 0xB0, 0xB1, 0xB2, 0xB3}
