@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.16.89",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.89.zip",
-  "notes": "Oracle 무료 서버 준비: 설정의 '준비 글 복사'와 'Oracle 서버 연결' 버튼, 서명된 버전만 까는 서버 설치기",
-  "sha256": "88748347041f69876315101f21b82f9b0cc0904e52b036fd142e4966546a6f68",
-  "size": 1153800,
-  "sig": "242SGqPCTPZHhx3x8p9PLwOsWYjAg3L/BaOGptcLs/M+9poGgm2pr3/pHPsSc4UTXIMbiKVbdOwUTQvVbKm7AQ=="
+  "version": "2026.12.16.91",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.91.zip",
+  "notes": "말 알아듣기·창 다루기를 종류째로 고침: 소리 비슷한 이름은 아는 이름으로(애매하면 되물음), '윤가놈 기억해'로 이름 가르치기, 떠 있는 유튜브 창 다시 쓰기, 닫기는 하나만(여럿이면 되물음), '방금 잘못 들었어'와 설정의 '잘못 들은 말' 복사, Deepgram 이 한 번 늦어도 계속 쓰기",
+  "sha256": "d090c5458a924b3c92c013cbbab952f4b3baa6d268fb4c79f54a227dd14b9402",
+  "size": 1172781,
+  "sig": "ZyPYcvGT+Fo+ZPC6eAX66wAYhiTl4VJkn31GEh74mbhkjs6VadBCD158aPaT8/e6UpyBfF8PpcWoqHDGicJ0CQ=="
 }
