@@ -1,6 +1,7 @@
 """서버(두뇌·허브) 시험: 바깥 서비스(받아쓰기·목소리·AI)는 가짜로 바꿔서 돌립니다."""
 import asyncio
 import json
+import time
 import os
 import sys
 import tempfile
@@ -1176,3 +1177,80 @@ def test_bare_small_hours_mean_afternoon():
     assert parse_reminder("9시에 알려 줘", eve).due == datetime(2026, 12, 16, 21, 0)
     assert parse_reminder("내일 2시에 알려 줘", eve).due == datetime(2026, 12, 17, 14, 0)
     assert parse_reminder("7시에 알려 줘", morn).due == datetime(2026, 12, 16, 19, 0)
+
+
+def test_stop_mid_answer_frees_server_right_away(hubmod):
+    """대답 중에 '그만'(끼어들기·누르기)하면 남은 대답 만들기를 바로 멈추고, 다음 말을 기다리지 않고 받음."""
+    import threading
+    first_said, pulled = threading.Event(), []
+
+    def stream(system, msgs):
+        if "두 번째" in msgs[-1]["content"]:
+            yield "네, 두 번째 대답이에요."
+            return
+        yield "첫 문장은 이거예요. "
+        for i in range(200):           # 끊지 않으면 한참 더 나옴
+            first_said.wait(5)
+            pulled.append(i)
+            yield f"{i}번째 군말이 계속돼요. "
+            import time as _t
+            _t.sleep(0.01)
+
+    async def go():
+        h, _ = make(hubmod)
+        h.brain.ask_stream = stream
+        h.brain.ask_ai = lambda s, m: "안 씀"
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "첫 번째 질문"}))
+            await _until(ws, "reply")
+            first_said.set()
+            await asyncio.sleep(0.05)
+            await ws.send_str(json.dumps({"t": "stop"}))
+            got = await _until(ws, "stopped", limit=400)
+            await ws.send_str(json.dumps({"t": "say", "text": "두 번째 질문"}))
+            t0 = time.monotonic()
+            got = await _until(ws, "idle", limit=400)
+            assert time.monotonic() - t0 < 2
+            texts = replies(got)
+            assert texts[-1] == "네, 두 번째 대답이에요."
+            assert len(pulled) < 100                       # 첫 대답은 끝까지 안 만들고 멈춤
+            assert sum(1 for m in got if m["t"] == "idle") == 1   # 끊긴 대답은 끝 신호도 안 보냄
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_new_speech_cuts_old_answer(hubmod):
+    """대답 중에 말을 시작(audio_start)하면 하던 대답은 끊김."""
+    import threading
+    go_on = threading.Event()
+
+    def stream(system, msgs):
+        yield "첫 문장이에요. "
+        go_on.wait(5)
+        yield "이건 안 나가야 해요."
+
+    async def go():
+        h, _ = make(hubmod)
+        h.brain.ask_stream = stream
+        h.live = None
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "아무 얘기나 해 줘"}))
+            await _until(ws, "reply")
+            await ws.send_str(json.dumps({"t": "audio_start", "mime": "audio/webm"}))
+            await asyncio.sleep(0.05)
+            go_on.set()
+            await ws.send_bytes("메모 뭐 있어".encode() + b"\x00" * 900)
+            await ws.send_str(json.dumps({"t": "audio_end"}))
+            got = await _until(ws, "idle")
+            assert "이건 안 나가야 해요." not in replies(got)
+            assert [m["text"] for m in got if m["t"] == "heard"] == ["메모 뭐 있어"]
+        finally:
+            await c.close()
+    run(go())

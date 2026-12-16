@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -131,9 +132,12 @@ class Hub:
             return []
         return [(f"{rid}.{i}", p, asyncio.create_task(self.tts(p))) for i, p in enumerate(split_sentences(text))]
 
-    async def _say_finish(self, ws, items: list) -> None:
-        """만든 목소리를 순서대로 보냄."""
+    async def _say_finish(self, ws, items: list, stop: threading.Event | None = None) -> None:
+        """만든 목소리를 순서대로 보냄. 끊겼으면(stop) 남은 건 안 보냄."""
         for vid, part, job in items:
+            if stop is not None and stop.is_set():
+                job.cancel()
+                continue
             try:
                 mp3 = await job
                 await self.send(ws, {"t": "voice", "id": vid, "mp3": base64.b64encode(mp3).decode()})
@@ -198,7 +202,27 @@ class Hub:
                           if n == 1 else f"연결이 끊긴 동안 알림이 {n}개 있었어요.")
 
     # ------------------------------------------------------------ 들은 말 처리
-    async def handle_text(self, ws, text: str, unsure: list[str] | None = None) -> None:
+    def _spawn(self, ws, text: str, unsure: list[str] | None = None) -> None:
+        """대답은 따로 돌림: 대답하는 동안에도 '그만'·다음 말을 바로 받게. 새 말이 오면 하던 대답은 끊음."""
+        info = self.clients.get(ws)
+        if info is None:
+            return
+        self._stop_job(info)
+        stop = threading.Event()
+        info["stop"] = stop
+        info["job"] = asyncio.create_task(self.handle_text(ws, text, unsure, stop))
+
+    @staticmethod
+    def _stop_job(info: dict) -> bool:
+        st, job = info.get("stop"), info.get("job")
+        if st is not None and job is not None and not job.done():
+            st.set()
+            return True
+        return False
+
+    async def handle_text(self, ws, text: str, unsure: list[str] | None = None,
+                          stop: threading.Event | None = None) -> None:
+        stop = stop or threading.Event()
         unsure = [w for w in (unsure or []) if w in text]
         await self.send(ws, {"t": "heard", "text": text, "unsure": unsure})
         loop = asyncio.get_running_loop()
@@ -212,11 +236,12 @@ class Hub:
 
             async def deliver():
                 while (items := await order.get()) is not None:
-                    await self._say_finish(ws, items)
+                    await self._say_finish(ws, items, stop)
             sender = asyncio.create_task(deliver())
             try:
                 while (s := await parts.get()) is not None:
-                    order.put_nowait(await self._say_start(ws, s, voice=voice, group=group))
+                    if not stop.is_set():
+                        order.put_nowait(await self._say_start(ws, s, voice=voice, group=group))
             finally:
                 order.put_nowait(None)
                 await sender
@@ -224,7 +249,7 @@ class Hub:
         on_part = lambda s: loop.call_soon_threadsafe(parts.put_nowait, s)  # noqa: E731
         try:
             async with self.lock:
-                res = await loop.run_in_executor(None, lambda: self.brain.handle(text, on_part, unsure=unsure))
+                res = await loop.run_in_executor(None, lambda: self.brain.handle(text, on_part, unsure=unsure, stop=stop))
         finally:
             parts.put_nowait(None)
             await speaker
@@ -236,9 +261,13 @@ class Hub:
                 res.say.extend(said or ["했어요."])
             convo_memory.add("user", text)               # PC 가 한 일도 서버 대화 기록에
             convo_memory.add("assistant", " ".join(res.say))
+        if stop.is_set():
+            log.info("대답 중간에 끊음")
+            return              # 끊긴 대답은 남은 말도, 끝 신호도 안 보냄 (앱은 이미 다음 말을 듣는 중)
         for line in res.say:
-            await self.say_to(ws, line, voice=voice)
-        await self.send(ws, {"t": "idle", "listen_again": bool(res.pending), "end": res.end, "wait": res.wait})
+            await self._say_finish(ws, await self._say_start(ws, line, voice), stop)
+        if not stop.is_set():
+            await self.send(ws, {"t": "idle", "listen_again": bool(res.pending), "end": res.end, "wait": res.wait})
         if self.pc is not None and not res.to_pc:     # 휴대폰에서 나눈 말을 집 PC 도 알게 (이어서 대화)
             await self.send(self.pc, {"t": "turns", "items": [
                 {"who": "user", "text": text[:200]},
@@ -295,6 +324,7 @@ class Hub:
                     await self.on_binary(ws, msg.data)
         finally:
             gone = self.clients.pop(ws, None) or {}
+            self._stop_job(gone)
             if gone.get("live"):
                 await gone["live"].close()
             if self.pc is ws:
@@ -313,10 +343,14 @@ class Hub:
         if t == "say" and info.get("role") == "web":
             text = str(m.get("text", "")).strip()[:500]
             if text:
-                await self.handle_text(ws, text)
+                self._spawn(ws, text)
+        elif t == "stop" and info.get("role") == "web":
+            if self._stop_job(info):
+                await self.send(ws, {"t": "stopped"})
         elif t == "audio":
             info["mime"] = str(m.get("mime", "audio/webm"))[:60]
         elif t == "audio_start" and info.get("role") == "web":
+            self._stop_job(info)        # 대답 중에 말을 시작하면 하던 대답은 끊음
             await self._live_start(ws, info, str(m.get("mime", "audio/webm"))[:60])
         elif t == "audio_end" and info.get("role") == "web":
             await self._live_end(ws, info)
@@ -436,7 +470,7 @@ class Hub:
             await self.send(ws, {"t": "heard", "text": ""})
             await self.send(ws, {"t": "idle"})
             return
-        await self.handle_text(ws, text, unsure)
+        self._spawn(ws, text, unsure)
 
     # ------------------------------------------------------------ 키 설정 (토큰 필요)
     def _authed(self, request: web.Request) -> bool:

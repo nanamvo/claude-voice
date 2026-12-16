@@ -117,15 +117,17 @@ class Brain:
         return list(dict.fromkeys(words[:limit] + self.names))
 
     # -------------------------------------------------------------- 진입점
-    def handle(self, heard: str, on_part=None, remember: bool = True, unsure: list[str] | None = None) -> Result:
+    def handle(self, heard: str, on_part=None, remember: bool = True, unsure: list[str] | None = None,
+               stop=None) -> Result:
         """on_part(문장): 대답 AI 를 흘려 받을 때 문장이 끝나는 대로 부름 (그 문장은 r.say 에 안 넣고 r.streamed 에).
         remember=False: 대화 기록은 부른 쪽이 따로 남김 (집 PC 는 자기가 한 말을 'turn'으로 알려 줌)."""
         self._on_part, self._keep = on_part, remember
         self._unsure = [w for w in (unsure or []) if w]
+        self._stop = stop         # threading.Event: 지훈이 대답 중간에 끊으면 AI 받기도 멈춤
         try:
             return self._handle(heard)
         finally:
-            self._on_part, self._keep, self._unsure = None, True, []
+            self._on_part, self._keep, self._unsure, self._stop = None, True, [], None
 
     def _handle(self, heard: str) -> Result:
         text = local_fix(heard or "", self.names).strip()
@@ -410,7 +412,14 @@ class Brain:
     def _stream_answer(self, system, msgs, r: Result) -> bool:
         """조각을 모아 문장이 끝날 때마다 on_part. 받은 게 있으면 True."""
         buf = ""
-        for piece in self.ask_stream(system, msgs):
+        gen = self.ask_stream(system, msgs)
+        for piece in gen:
+            if getattr(self, "_stop", None) is not None and self._stop.is_set():
+                close = getattr(gen, "close", None)
+                if close:
+                    close()
+                r.streamed.append("(끊김)")    # 대화 기록에 끊긴 걸 남김 (다음 말에서 이어 가게)
+                return True
             buf += piece
             while True:
                 m = _SENT_END.search(buf)

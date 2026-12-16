@@ -213,6 +213,8 @@
     }, 50);
   }
   function stopTalking() {
+    // 대답하는 중(생각·말하기)에 멈추면 서버에도 알려서 남은 대답 만들기를 바로 그만두게
+    if (state === "speaking" || state === "thinking") send({ t: "stop" });
     queue = [];
     if (player) { player.pause(); player.removeAttribute("src"); }
     if (window.speechSynthesis) speechSynthesis.cancel();

@@ -1,5 +1,5 @@
 // 앱 껍데기만 저장해 둡니다 (대화·메모는 저장하지 않음).
-const CACHE = "claude-shell-v6";
+const CACHE = "claude-shell-v7";
 const SHELL = ["/", "/static/app.css", "/static/app.js", "/static/icon-192.png", "/manifest.webmanifest"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
