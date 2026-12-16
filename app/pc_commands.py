@@ -266,6 +266,12 @@ def parse_video(t: str):
         n = max(1, min(30, round(_secs(m.group(1), m.group(2)) / 10)))
         return "yt_key", {"keys": ["j" if back else "l"], "times": n,
                           "say": f"{n * 10}초 {'뒤로' if back else '앞으로'} 갔어요."}
+    m = re.fullmatch(r"(?:영상\s*)?(앞으로|뒤로)\s*(\d+|[가-힣]{1,2})\s*(초|분)\s*(?:만)?\s*(?:가|가\s*줘|감아|감아\s*줘|돌려|돌려\s*줘|넘겨|넘겨\s*줘|해|해\s*줘)?\s*(줘|요)?", t)
+    if m:   # '앞으로 10초', '뒤로 30초만 돌려' 처럼 방향을 먼저 말해도
+        back = m.group(1) == "뒤로"
+        n = max(1, min(30, round(_secs(m.group(2), m.group(3)) / 10)))
+        return "yt_key", {"keys": ["j" if back else "l"], "times": n,
+                          "say": f"{n * 10}초 {'뒤로' if back else '앞으로'} 갔어요."}
     if re.fullmatch(r"(영상\s*)?(처음부터|맨\s*처음부터)\s*(다시)?\s*(틀어|봐|재생)?" + _TAIL, t):
         return "yt_key", {"keys": ["0"], "times": 1, "say": "처음부터 틀었어요."}
     if re.fullmatch(r"(영상\s*)?자막\s*(좀\s*)?(켜|꺼|보여|없애|띄워)" + _TAIL, t):

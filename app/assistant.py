@@ -5,6 +5,7 @@ import csv
 import json
 import re
 import logging
+import os
 import queue
 import threading
 import time
@@ -113,6 +114,15 @@ def _euro(word: str) -> str:
 class Assistant:
     def __init__(self, ui=None, settings: dict | None = None, start_audio: bool = True):
         self.settings = settings or load_settings()
+        # 듣기 값 자동 맞춤 (민감도·말 끝 시간·호출어 기준을 쓰면서 스스로 맞춤). 끄면 설정 창 값 그대로.
+        self.tune = None
+        if self.settings.get("auto_tune", True):
+            try:
+                import autotune
+                self.tune = autotune.AutoTune()
+                log.info("듣기 값 자동 맞춤 켬: %s", self.tune.summary())
+            except Exception:  # noqa: BLE001
+                log.exception("듣기 값 자동 맞춤을 못 켬, 설정 값 그대로 씀")
         self.ui = ui or NullUI()
         actions.set_extra_sites(self.settings.get("sites"))
         actions.prefer_youtube_app = bool(self.settings.get("youtube_app", True))
@@ -181,15 +191,17 @@ class Assistant:
                                 self.settings.get("filler_phrase") or "잠시만요"],), daemon=True).start()
         if self.start_audio:
             model = models_dir() / "vosk-model-small-ko-0.22"
+            auto = self.tune is not None
             self.listener = Listener(str(model), self._q.put, self._on_partial,
                                      device=self.settings.get("mic_device"), is_muted=self._muted,
-                                     end_silence=float(self.settings.get("end_silence_sec", 0.8)),
+                                     end_silence=0.8 if auto else float(self.settings.get("end_silence_sec", 0.8)),
                                      on_barge=self._on_barge,
                                      sensitivity=float(self.settings.get("mic_sensitivity", 0.6)),
                                      want_all=lambda: self.awake,
                                      wake_words=self._wake_words(),
-                                     more_silence=float(self.settings.get("more_silence_sec", 1.4)),
-                                     speech_gate=bool(self.settings.get("silero_vad", True)))
+                                     more_silence=1.4 if auto else float(self.settings.get("more_silence_sec", 1.4)),
+                                     speech_gate=bool(self.settings.get("silero_vad", True)),
+                                     tune=self.tune)
             self.listener.start()
             self._setup_aec()
             self._setup_supertonic()
@@ -257,6 +269,9 @@ class Assistant:
         return self.settings.get("wake_words") or ["클로드"]
 
     def _threshold(self):
+        tune = getattr(self, "tune", None)
+        if tune is not None:
+            return tune.wake_confirm_threshold(0.75)   # 자동: 놓치면 조금 너그럽게, 잘못 깨면 조금 엄격하게
         return float(self.settings.get("wake_sensitivity", 0.75))
 
     # ------------------------------------------------------------ 웹캠 손동작 등 다른 입력
@@ -515,8 +530,13 @@ class Assistant:
             if not w and getattr(seg, "wake_hit", False):
                 w = self._wake_rescue(seg)
             if not w:
+                if getattr(self, "tune", None) is not None and find_wake(seg.text, self._wake_words(),
+                                                                         self._threshold() - 0.12):
+                    self.tune.near_miss()
                 self._hide() if not self.pending else None
                 return
+            if getattr(self, "tune", None) is not None:
+                self.tune.woke()
             self._note_window()
             self.ui.show("listening")
             self._extend()
@@ -601,9 +621,14 @@ class Assistant:
             return False
         if not normalize(text):
             return False
-        if find_wake(text, self._wake_words(), float(self.settings.get("wake_confirm_threshold", 0.75)), loose=False):
+        thr = float(self.settings.get("wake_confirm_threshold", 0.75))
+        if getattr(self, "tune", None) is not None:
+            thr = self.tune.wake_confirm_threshold(0.75)
+        if find_wake(text, self._wake_words(), thr, loose=False):
             return False
         log.info("잘못 깨어난 것 같아 무시: vosk=%r 받아쓰기=%r", seg.text, text)
+        if getattr(self, "tune", None) is not None:
+            self.tune.false_wake()
         self._timing = None
         self.awake_until = 0
         self._hide() if not self.pending else None
@@ -696,8 +721,14 @@ class Assistant:
             text = self.stt.transcribe(self._stt_audio(seg)) or ""
         except Exception:  # noqa: BLE001
             return None
-        w = find_wake(text, self._wake_words(), float(self.settings.get("wake_rescue_threshold", 0.7)))
+        thr = float(self.settings.get("wake_rescue_threshold", 0.7))
+        tune = getattr(self, "tune", None)
+        if tune is not None:
+            thr = tune.wake_rescue_threshold(0.7)
+        w = find_wake(text, self._wake_words(), thr)
         log.info("호출어 귀가 들음: vosk=%r pc=%r -> %s", seg.text, text, "호출" if w else "무시")
+        if tune is not None and not w and find_wake(text, self._wake_words(), thr - 0.12):
+            tune.near_miss()
         if w:
             self._rescued = text
         return w
@@ -917,9 +948,29 @@ class Assistant:
         except Exception:  # noqa: BLE001
             pass
         # 흔한 낱말은 Deepgram 이 이미 잘 앎 (공식 안내: 흔한 말은 넣지 말 것) -> 이름 위주, 잘 틀리는 명령만 조금
-        words += self._recent_names() + self._vocab()[:30] + list(correct.TRICKY_WORDS)
+        words += self._recent_names() + self._frequent_names() + list(correct.TRICKY_WORDS) + self._vocab()[:30]
+        words = list(dict.fromkeys(w for w in words if w))[:50]   # 겹친 건 빼고, 너무 많으면 효과가 떨어져서 50개까지 (Deepgram 안내 20~50)
         self._terms = (time.time(), words)
         return words
+
+    def _frequent_names(self, limit: int = 12) -> list[str]:
+        """자주 부른 이름 (게임·앱·사이트·유튜버·영상 검색어): 두 번 넘게 부른 것만, 많이 부른 순.
+        설정할 필요 없이 쓰는 동안 저절로 받아쓰기 힌트가 됨 (기록 남기기를 끄면 안 씀)."""
+        if not history.enabled(self.settings):
+            return []
+        counts: dict[str, int] = {}
+        try:
+            for d in history.items()[-300:]:
+                if not isinstance(d, dict) or d.get("kind") not in ("youtube", "open_app", "open_site", "search",
+                                                                     "switch_window", "game_choose"):
+                    continue
+                q = " ".join(str(d.get("title") or "").split())
+                if 2 <= len(q) <= 20 and "/" not in q and "://" not in q:
+                    counts[q] = counts.get(q, 0) + 1
+        except Exception:  # noqa: BLE001
+            return []
+        ranked = sorted((n for n, c in counts.items() if c >= 2), key=lambda n: -counts[n])
+        return ranked[:limit]
 
     def _recent_names(self) -> list[str]:
         """최근에 틀었던 영상 제목·찾은 말 (그 영상 다시 같은 이어 말할 때 고유명사를 잘 듣게)."""
@@ -1066,6 +1117,67 @@ class Assistant:
 
         threading.Thread(target=run, daemon=True).start()
 
+    # ------------------------------------------------------------ 하고 나서 화면으로 확인 (눈)
+    def _focus_checked(self, w) -> bool:
+        """창을 앞으로 가져오고, 정말 앞에 왔는지 보고, 아니면 한 번 더 해 봄."""
+        import winctl
+        for _ in range(2):
+            winctl.focus(w)
+            time.sleep(0.25)
+            fg = winctl.foreground()
+            if fg is None or getattr(fg, "hwnd", None) == w.hwnd:
+                return True     # 확인할 수 없으면(시험·다른 OS) 된 것으로 봄
+            log.info("창 바꾸기 확인: 앞에 다른 창 (%s), 한 번 더", winctl.describe(fg))
+        return False
+
+    def _check_opened(self, name: str, target: str, wait: float = 12.0, poll: float = 0.5) -> str:
+        """켠 프로그램 창이 정말 떴는지 봄. 안 떴고 프로그램도 안 돌고 있으면 한 번만 다시 켬.
+        돌려주는 값: 'ok' / 'retried_ok' / 'running' (돌고는 있는데 창이 안 보임) / 'failed' / 'skip'."""
+        import app_finder
+        import winctl
+        t = str(target or "")
+        if (not self.settings.get("verify_after_open", True) or app_finder.is_game_target(t)
+                or t.startswith("curseforge-instance:") or "://" in t):
+            return "skip"   # 게임·런처·사이트는 창 이름이 제각각이라 보지 않음
+        apps = self.settings.get("apps", [])
+
+        def seen(limit: float) -> bool:
+            end = time.time() + limit
+            while time.time() < end and not self._stop.is_set():
+                if winctl.find(name, apps)[0]:
+                    return True
+                time.sleep(poll)
+            return bool(winctl.find(name, apps)[0])
+
+        if seen(wait):
+            log.info("켜고 확인: %s 창 뜸", name)
+            return "ok"
+        if actions.process_running(t):
+            log.info("켜고 확인: %s 창은 안 보이지만 프로그램은 돌고 있음 (트레이 등)", name)
+            return "running"
+        log.info("켜고 확인: %s 창이 안 떠서 한 번 더 켬", name)
+        actions.launch(t)
+        if seen(wait):
+            return "retried_ok"
+        return "failed"
+
+    def _verify_open_later(self, name: str, target: str) -> None:
+        if os.environ.get("CLAUDE_VOICE_DRYRUN") == "1":
+            return   # 시험 실행에서는 창이 안 뜨니 보지 않음 (_check_opened 는 시험에서 직접 부름)
+        heard_at = (getattr(self, "_last_heard", None) or {}).get("at")
+
+        def run() -> None:
+            r = self._check_opened(name, target)
+            # 그사이 다른 말을 했으면 끼어들지 않음
+            if (getattr(self, "_last_heard", None) or {}).get("at") != heard_at or self.pending:
+                return
+            if r == "retried_ok":
+                self._say(f"{name}{_iga(name)} 처음엔 안 떠서 한 번 더 켰더니 떴어요.")
+            elif r == "failed":
+                self._say(f"{name}{_iga(name)} 두 번 켜 봤는데 창이 안 떠요. 화면을 한번 봐 주세요.")
+
+        threading.Thread(target=run, daemon=True, name="open-check").start()
+
     def _youtube_check_msg(self, query: str, url: str, w, title: str, expect_app: bool) -> tuple[str, dict | None]:
         """확인 결과로 할 말 (괜찮으면 "")과, 다른 영상 같을 때 걸어 둘 '다음 후보' 대기."""
         import winctl
@@ -1200,6 +1312,8 @@ class Assistant:
                     self._remember("open_app", text, p["name"], str(found[1]))
                 self._say(self._launch_said(p["name"], found[1], ok))
                 self._quiet_if_game(found[1])
+                if ok is not False:
+                    self._verify_open_later(p["name"], str(found[1]))
             elif url:
                 actions.open_url(url)
                 self._remember("open_site", text, p["name"], url)
@@ -1511,8 +1625,10 @@ class Assistant:
         elif k == "switch_window":
             wins, _ = winctl.find(p["name"], apps)
             if wins:
-                winctl.focus(wins[0])
-                self._say(f"{p['name']}{_euro(p['name'])} 바꿨어요.")
+                if self._focus_checked(wins[0]):
+                    self._say(f"{p['name']}{_euro(p['name'])} 바꿨어요.")
+                else:
+                    self._say(f"{p['name']} 창을 앞으로 못 가져왔어요. 작업 표시줄에서 한 번 눌러 주세요.")
             elif actions.find_app(p["name"], apps):
                 self.run_intent(Intent("open_app", {"name": p["name"]}), text, follow_up)
             elif getattr(self, "_routing", False) or not self._ai_route(text, follow_up, force=True):

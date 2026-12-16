@@ -1,0 +1,57 @@
+# 받아쓰기가 실제로 이렇게 적는 말 (빨리·뭉개 말할 때) | 바로잡은 뒤 골라야 할 일
+1시 정지|media
+일시 정지해|media
+1 시 정지 해줘|media
+유투브 멈쳐|media
+유튜브 멈쳐 줘|media
+유튜브 정지|media
+영상 멈춰|media
+잠깐 멈춰봐|media
+다시 재생|media
+다시재생해|media
+다음꼭|media
+다음 꼭 틀어|media
+담곡|media
+담 곡 ㄱㄱ|media
+이전꼭|media
+2 전 곡|media
+다음 영상|media
+볼룸 키워|volume
+불륨 좀 낮춰|volume
+소리 쫌 줄여|volume
+소리 쬐끔만 줄여|volume
+소리 안들려|volume
+음소 거|volume
+음소거 풀어|volume
+볼륨 30으로|volume
+소리 20으로 줄여|volume
+볼륨 반으로|volume
+캡쳐 해줘|hotkey
+스크샷|hotkey
+화면 캡쳐|hotkey
+새로 고칠|hotkey
+새로고침 해|hotkey
+크롱 켜줘|open_app
+메모 짱 열어|open_app
+디코 켜줘|open_app
+카톡 켜줘|open_app
+크롬 꺼져|close_app
+유튜브 꺼져|close_app
+낼 아침 7시에 깨워줘|reminder
+담주 월요일 9시 알려줘|reminder
+10분 있다가 알려줘|reminder
+몇시야|time
+몇 시임|time
+오늘 몇일이야|date
+몇일이지|date
+오늘 무슨 요일|date
+낼 몇일이야|calc
+크리스마스까지 몇일 남았어|calc
+2배석|yt_speed
+2배속|yt_speed
+1.5 배속|yt_speed
+앞으로 10초|yt_key
+뒤로 30초만|yt_key
+10초 뒤로|yt_key
+처음부터 다시|yt_key
+자막 켜|yt_key

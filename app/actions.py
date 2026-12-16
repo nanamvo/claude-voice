@@ -506,6 +506,21 @@ def find_app(spoken: str, apps: list[dict], index: list[tuple[str, str]] | None 
     return None
 
 
+def process_running(target: str) -> bool:
+    """그 프로그램(exe)이 이미 돌고 있는지. 모르면 True (같은 걸 두 번 켜지 않게 안전한 쪽)."""
+    exe = os.path.basename(str(target or "").strip('"')).lower()
+    if not exe.endswith(".exe"):
+        return True
+    if not IS_WIN:
+        return False
+    try:
+        out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe}", "/NH"], capture_output=True,
+                             text=True, timeout=4, creationflags=0x08000000).stdout.lower()
+        return exe in out
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def launch(target: str) -> bool:
     """켜기. CurseForge 인스턴스는 바로 실행하는 공식 방법이 없어서 CurseForge 를 엽니다.
     켤 것을 못 찾으면 False."""

@@ -19,7 +19,7 @@ RULES: list[tuple[str, str]] = [
     (r"(?:1|일)\s?시\s?(?:정지|전지|정치)", "일시정지"),
     (r"(?:1|일)\s?시\s?(?:중지|중치)", "일시중지"),
     (r"유투브|유트브|유튜부|유뷰브|유튭|유 튜브", "유튜브"),
-    (r"(?:2|이)\s?전\s?곡", "이전 곡"),
+    (r"(?:2|이)\s?전\s?(?:곡|꼭)", "이전 곡"),
     (r"다음\s?꼭", "다음 곡"),
     (r"음소\s거", "음소거"),
     (r"캡쳐", "캡처"),
@@ -72,8 +72,8 @@ def rule_fix(text: str) -> str:
 
 
 def _snap_word(tok: str, words: list[str], need: float) -> str:
-    if len(tok) < 3 or tok in words:
-        return tok
+    if len(tok) < 3 or tok in words or re.search(r"\d", tok) or any(w in tok for w in words if len(w) >= 2):
+        return tok      # 숫자가 든 말('2배속')이나 이미 명령 낱말을 품은 말은 건드리지 않음
     best, score = tok, need
     for w in words:
         if abs(len(w) - len(tok)) > 1:

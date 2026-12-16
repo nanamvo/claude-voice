@@ -37,6 +37,10 @@ class AutoGain:
         self.speech = 0.0                            # 최근 말소리 크기 (키우기 전)
         self.gain = 1.0
 
+    def set_sensitivity(self, sensitivity: float) -> None:
+        self.sens = max(0.0, min(1.0, float(sensitivity)))
+        self.max_gain = 1.0 + 5.0 * self.sens
+
     def voiced(self, rms: float, noise: float) -> bool:
         """키우기 전 소리 크기로 '사람 말'인지 판단 (민감도가 클수록 작은 소리도)."""
         k = 2.5 - 0.8 * self.sens                    # 0.6 → 잡음의 2배
@@ -272,7 +276,7 @@ class Listener(threading.Thread):
 
     def __init__(self, model_path: str, on_segment, on_partial=None, device=None, is_muted=None,
                  end_silence: float = 0.8, on_barge=None, sensitivity: float = 0.6,
-                 want_all=None, wake_words=None, more_silence: float = 1.4, speech_gate: bool = True):
+                 want_all=None, wake_words=None, more_silence: float = 1.4, speech_gate: bool = True, tune=None):
         super().__init__(daemon=True, name="listener")
         self.model_path = model_path
         self.on_segment = on_segment
@@ -300,6 +304,9 @@ class Listener(threading.Thread):
         # 끝말이 '유튜브에서', '그 뭐냐' 처럼 덜 끝났으면 이만큼 기다림
         self.more_silence = max(end_silence, more_silence)
         self.use_speech_gate = speech_gate
+        self.tune = tune           # 듣기 값 자동 맞춤 (autotune.AutoTune), 없으면 위 값 그대로
+        if tune is not None:
+            self.agc.set_sensitivity(tune.sensitivity())
 
     def _callback(self, indata, frames, time_info, status):
         try:
@@ -353,9 +360,11 @@ class Listener(threading.Thread):
         seg_last_voice = 0.0
         last_partial = ""
         held: list[str] = []  # Vosk 가 먼저 끊은 조각 (아직 말이 이어질 수 있음)
+        gaps: list[float] = []  # 문장 안에서 쉰 길이 (자동 맞춤이 배움)
+        voice_start = 0.0
 
         def emit(text: str, force: bool = False):
-            nonlocal in_speech, last_partial, wake_hit, voiced_blocks
+            nonlocal in_speech, last_partial, wake_hit, voiced_blocks, voice_start
             parts = [t for t in held + [text] if t]
             held.clear()
             text = " ".join(parts)
@@ -364,6 +373,17 @@ class Listener(threading.Thread):
             rawbuf.clear()
             pre_raw.clear()
             hit = wake_hit
+            tune = self.tune
+            if tune is not None and (text or force) and (hit or self.want_all()):
+                # 나한테 한 말일 때만 배움 (영상 소리·옆 사람 말로 값이 흔들리지 않게)
+                try:
+                    tune.note_segment(list(gaps), voice_start or seg_start, time.time())
+                    tune.note_levels(self.agc.speech, self._noise)
+                    self.agc.set_sensitivity(tune.sensitivity())
+                    tune.save()
+                except Exception:  # noqa: BLE001
+                    log.exception("자동 맞춤 실패")
+            gaps.clear()
             conf = sum(confs) / len(confs) if confs else 1.0
             confs.clear()
             buf.clear()
@@ -372,6 +392,7 @@ class Listener(threading.Thread):
             last_partial = ""
             wake_hit = False
             voiced_blocks = 0
+            voice_start = 0.0
             if text or (force and audio):
                 self.on_segment(Segment(text, audio, seg_start, time.time(), seg_last_voice or time.time(),
                                         conf=conf, wake_hit=hit, raw=raw_audio))
@@ -443,6 +464,10 @@ class Listener(threading.Thread):
                             barge.reset()
                             was_muted = False
                         if voiced:
+                            if in_speech and seg_last_voice:
+                                g = now - seg_last_voice - BLOCK / RATE
+                                if g >= 0.12:
+                                    gaps.append(g)
                             self.last_voice = now
                             seg_last_voice = now
                             if in_speech:
@@ -456,6 +481,8 @@ class Listener(threading.Thread):
                         if not in_speech:
                             if voiced:
                                 in_speech = True
+                                voice_start = now
+                                gaps.clear()
                                 seg_start = now - BLOCK / RATE * len(pre)
                                 buf.extend(b"".join(pre))
                                 rawbuf.extend(b"".join(pre_raw))
@@ -489,7 +516,11 @@ class Listener(threading.Thread):
                         # Vosk 가 못 알아들었어도, 대화 중이거나 호출어 귀가 '클로드'를 들었으면 넘김
                         speechy = voiced_blocks * BLOCK / RATE >= 0.35
                         force = speechy and (wake_hit or self.want_all())
-                        wait = self.more_silence if wants_more(" ".join(held + [last_partial])) else self.end_silence
+                        if self.tune is not None:
+                            end_s, more_s = self.tune.end_silence(self.end_silence), self.tune.more_silence(self.more_silence)
+                        else:
+                            end_s, more_s = self.end_silence, self.more_silence
+                        wait = more_s if wants_more(" ".join(held + [last_partial])) else end_s
                         if (last_partial or held or force) and in_speech and silent_for >= wait:
                             tail = take(rec.FinalResult()) or last_partial
                             emit(tail, force=force)

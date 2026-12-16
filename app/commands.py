@@ -562,7 +562,7 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
 
     # 7) 볼륨
     if _has(t, "볼륨", "소리", "음량", "사운드"):
-        m = re.search(r"(\d+|[가-힣]+)\s*(?:퍼센트|%)?\s*(?:으로|로)\s*(?:맞춰|해|바꿔|설정)", t)
+        m = re.search(r"(\d+|[가-힣]+)\s*(?:퍼센트|%)?\s*(?:으로|로)\s*(?:맞춰|해|바꿔|설정|줄여|올려|내려|키워|$)", t)
         if m:
             n = korean_number(m.group(1))
             if n is not None:

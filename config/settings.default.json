@@ -7,6 +7,7 @@
   "wake_reply": "네",
   "conversation_timeout_sec": 25,
   "end_silence_sec": 0.8,
+  "auto_tune": true,
   "end_phrases": [
     "오케이 됐어",
     "됐어",

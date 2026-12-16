@@ -345,3 +345,239 @@ def test_confusable_pairs_go_to_ai_hint_not_rewrite():
     assert "부거/버거" in correct.ai_prompt("님도 하셈 부거 나옴", [])
     # 제목에 쓰인 '부거'를 규칙으로 함부로 바꾸지 않음
     assert "부거" in correct.local_fix("님도 하셈 부거 나옴", [])
+
+
+# ------------------------------------------------------------------ v.63 하고 나서 확인 (눈)
+def test_open_check_ok_when_window_appears(monkeypatch):
+    a = _a()
+    monkeypatch.setattr(winctl, "find", lambda n, apps=None: ([winctl.Win(5, "메모장", "notepad.exe")], False))
+    assert a._check_opened("메모장", r"C:\Windows\notepad.exe", wait=0.2, poll=0.05) == "ok"
+
+
+def test_open_check_retries_once_when_nothing_opened(monkeypatch):
+    a = _a()
+    opened = []
+    launches = []
+    monkeypatch.setattr(winctl, "find", lambda n, apps=None: (list(opened), False))
+    monkeypatch.setattr(actions, "process_running", lambda t: False)
+    monkeypatch.setattr(actions, "launch", lambda t: launches.append(t) or opened.append(winctl.Win(5, "메모장", "notepad.exe")))
+    assert a._check_opened("메모장", r"C:\Windows\notepad.exe", wait=0.2, poll=0.05) == "retried_ok"
+    assert len(launches) == 1
+
+
+def test_open_check_does_not_relaunch_running_program(monkeypatch):
+    """트레이로만 켜지는 프로그램(디스코드 등)을 두 번 켜지 않음."""
+    a = _a()
+    launches = []
+    monkeypatch.setattr(winctl, "find", lambda n, apps=None: ([], False))
+    monkeypatch.setattr(actions, "process_running", lambda t: True)
+    monkeypatch.setattr(actions, "launch", lambda t: launches.append(t))
+    assert a._check_opened("디스코드", r"C:\x\Discord.exe", wait=0.1, poll=0.05) == "running"
+    assert launches == []
+
+
+def test_open_check_skips_games_and_sites():
+    a = _a()
+    assert a._check_opened("크롬", "https://x.com", wait=0.1) == "skip"
+    assert a._check_opened("더지랜드", "curseforge-instance:더지랜드", wait=0.1) == "skip"
+
+
+def test_switch_window_retries_focus_and_admits_failure(monkeypatch):
+    a = _a()
+    target = winctl.Win(9, "카카오톡", "kakaotalk.exe")
+    other = winctl.Win(3, "크롬", "chrome.exe")
+    tries = []
+    monkeypatch.setattr(winctl, "find", lambda n, apps=None: ([target], False))
+    monkeypatch.setattr(winctl, "focus", lambda w: tries.append(w.hwnd) or True)
+    monkeypatch.setattr(winctl, "foreground", lambda: other)
+    from commands import Intent
+    a.run_intent(Intent("switch_window", {"name": "카카오톡"}), "카톡으로 바꿔줘", False)
+    assert tries == [9, 9]
+    assert "못 가져왔어요" in a.said[-1]
+    monkeypatch.setattr(winctl, "foreground", lambda: target)
+    a.run_intent(Intent("switch_window", {"name": "카카오톡"}), "카톡으로 바꿔줘", False)
+    assert "바꿨어요" in a.said[-1]
+
+
+# ------------------------------------------------------------------ v.63 듣기 값 자동 맞춤
+def _tune(tmp_path):
+    import autotune
+    return autotune.AutoTune(path=tmp_path / "autotune.json")
+
+
+def test_autotune_learns_pauses_and_bumps_when_cut(tmp_path):
+    t = _tune(tmp_path)
+    assert t.end_silence() == 0.8
+    now = 1000.0
+    for i in range(10):    # 문장 안에서 0.5초쯤 쉬는 사람
+        t.note_segment([0.45, 0.5, 0.55], now + i * 10, now + i * 10 + 3)
+    learned = t.end_silence()
+    assert 0.7 <= learned <= 0.8
+    # 넘기자마자 0.3초 만에 말이 이어짐 = 잘림 -> 더 기다림
+    t.note_segment([], now + 93.3, now + 95)
+    assert t.end_silence() > learned
+    t.save(force=True)
+    again = _tune(tmp_path)
+    assert again.end_silence() == t.end_silence()
+
+
+def test_autotune_sensitivity_follows_room_and_false_wakes(tmp_path):
+    t = _tune(tmp_path)
+    for _ in range(40):
+        t.note_levels(600, 300)          # 시끄러운 방에서 작게 말함 (2배)
+    quiet_voice = t.sensitivity()
+    t2 = _tune(tmp_path)
+    for _ in range(40):
+        t2.note_levels(1800, 300)        # 보통 방, 보통 크기 (6배)
+    assert quiet_voice > t2.sensitivity()
+    before = t2.sensitivity()
+    t2.false_wake()
+    t2.false_wake()
+    assert t2.sensitivity() < before
+
+
+def test_autotune_wake_threshold_never_lets_cloud_in(tmp_path):
+    from text_utils import find_wake
+    t = _tune(tmp_path)
+    for _ in range(5):
+        t.near_miss()
+        t.woke()
+    thr = t.wake_confirm_threshold(0.75)
+    assert thr < 0.75 and thr >= 0.7
+    assert not find_wake("클라우드 저장 공간", ["클로드"], thr, loose=False)
+    t.false_wake()
+    t.false_wake()
+    t.false_wake()
+    assert t.wake_rescue_threshold(0.7) > 0.7
+
+
+def test_assistant_uses_autotune_by_default_and_settings_when_off():
+    a = _a()
+    assert a.tune is not None
+    a.settings["wake_sensitivity"] = 0.9
+    assert a._threshold() <= 0.82          # 자동이면 설정 창 값 무시
+    s = load_settings()
+    s["auto_tune"] = False
+    s["stt_engine"] = "vosk"
+    s["wake_sensitivity"] = 0.9
+    b = Assistant(settings=s, start_audio=False)
+    assert b.tune is None and b._threshold() == 0.9
+
+
+def test_listener_uses_tuned_end_silence(tmp_path):
+    t = _tune(tmp_path)
+    t.bump = 0.3
+    lis = audio.Listener("x", lambda s: None, tune=t)
+    assert lis.tune is t and t.end_silence(lis.end_silence) == 1.1
+
+
+def test_frequent_names_become_hints_without_setup(monkeypatch):
+    import history
+    a = _a()
+    items = [{"kind": "youtube", "title": "님도 하셈", "at": "2026-12-16T10:00:00"},
+             {"kind": "youtube", "title": "님도 하셈", "at": "2026-12-16T11:00:00"},
+             {"kind": "open_app", "title": "더지랜드", "at": "2026-12-16T11:00:00"},
+             {"kind": "open_app", "title": "더지랜드", "at": "2026-12-16T12:00:00"},
+             {"kind": "open_app", "title": "더지랜드", "at": "2026-12-16T13:00:00"},
+             {"kind": "search", "title": "한 번만 찾은 것", "at": "2026-12-16T13:00:00"},
+             {"kind": "chat", "title": "잡담", "at": "2026-12-16T13:00:00"}]
+    monkeypatch.setattr(history, "items", lambda: items)
+    monkeypatch.setattr(history, "enabled", lambda s: True)
+    assert a._frequent_names() == ["더지랜드", "님도 하셈"]
+    a._terms = (0, [])
+    terms = a._stt_terms()
+    assert "더지랜드" in terms and len(terms) <= 50 and len(terms) == len(set(terms))
+    monkeypatch.setattr(history, "enabled", lambda s: False)
+    assert a._frequent_names() == []
+
+
+# ------------------------------------------------------------------ v.63: 여러 번 주고받는 대화 재생 시험
+class _ScriptBrain:
+    """정해 둔 대답을 차례로 주는 가짜 AI. (대답, 표시) 묶음."""
+    available = True
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.cancel = threading.Event()
+        self.seen = []
+
+    def chat_stream(self, text, follow_up, state, context=""):
+        self.seen.append((text, follow_up))
+        reply, act = self.script.pop(0)
+        state["action"] = act
+        return iter([reply] if reply else [])
+
+    def reset(self):
+        pass
+
+
+def _talker(script):
+    a = _a()
+    a.brain = _ScriptBrain(script)
+    a.speaker.say_stream = lambda gen, **k: a.said.append("".join(gen)) or a.said[-1]
+    a.speaker.filler_said = False
+    a.awake_until = time.time() + 20
+    return a
+
+
+def test_five_turn_conversation_stays_open():
+    """질문 -> '그럼 내일은?' -> '왜?' -> '아 그렇구나' -> '고마워': 매번 앞 대화를 이어서 받음."""
+    a = _talker([("오늘은 맑아요.", "none"), ("내일은 비가 와요.", "none"),
+                 ("저기압이 들어와서요.", "none"), ("네, 우산 챙기세요.", "none")])
+    a._chat("오늘 날씨 어때", False)
+    for t in ["그럼 내일은?", "왜?", "아 그렇구나"]:
+        a.speaker.last_spoke_end = time.time()
+        assert not a._follow_up_blocked(t)
+        a._chat(t, True)
+        assert a.awake
+    assert [f for _, f in a.brain.seen] == [False, True, True, True]
+    assert len(a.said) == 4
+
+
+def test_ask_back_then_one_word_answer():
+    """비서가 되물으면 '서울' 한 마디 대답도 받아서 이어감 (일방적이지 않게)."""
+    a = _talker([("어느 지역 날씨를 알려 드릴까요?", "none"), ("서울은 지금 영하 2도예요.", "none")])
+    a._chat("날씨 알려줘", False)
+    a._last_reply = "어느 지역 날씨를 알려 드릴까요?"
+    a.speaker.last_spoke_end = time.time()
+    assert not a._follow_up_blocked("서울")
+    a._chat("서울", True)
+    assert a.brain.seen[-1] == ("서울", True) and "영하" in a.said[-1]
+
+
+def test_own_question_heard_back_is_not_answered():
+    a = _talker([])
+    a._last_reply = "어느 지역 날씨를 알려 드릴까요?"
+    a.speaker.last_spoke_end = time.time()
+    assert a._follow_up_blocked("어느 지역 날씨를 알려")
+
+
+def test_side_talk_once_keeps_listening_twice_ends():
+    """옆 사람과 한 말 한 번은 넘기고 계속 듣고, 두 번 연속이면 조용히 끝냄."""
+    a = _talker([("", "ignore"), ("", "ignore")])
+    a._chat("엄마 나 밥 먹고 갈게", True)
+    assert a.awake and not any(a.said)
+    a._chat("응 이따 봐", True)
+    assert not a.awake and not any(a.said)
+
+
+def test_reply_after_side_talk_resets_count():
+    a = _talker([("", "ignore"), ("네, 5시에 알려 드릴게요.", "none"), ("", "ignore")])
+    a._chat("엄마 잠깐만", True)
+    a._chat("5시에 알려줘", True)
+    a._chat("응 알았어", True)
+    assert a.awake            # 사이에 진짜 대화가 있었으니 한 번 넘긴 것만으로 끝내지 않음
+
+
+def test_called_turn_is_never_ignored():
+    """'클로드'라고 부르고 한 말을 AI 가 무시하려 하면 한 번 더 물어서 꼭 대답함."""
+    a = _talker([("", "ignore"), ("네, 지금 3시예요.", "none")])
+    a._chat("지금 몇 시야", False)
+    assert len(a.brain.seen) == 2 and "3시" in a.said[-1]
+
+
+def test_stop_resets_follow_up_turns():
+    a = _talker([])
+    a._follow_turns = 5
+    a.stop_everything("시험")
+    assert a._follow_turns == 0 and not a.awake

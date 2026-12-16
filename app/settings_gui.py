@@ -1112,6 +1112,14 @@ class SettingsWindow:
         self.cb_mic.configure(width=50)
         self.cb_mic.pack(anchor="w")
 
+        r = self._row(t, "듣기 자동 맞춤", "마이크 민감도, 말 끝을 기다리는 시간, 호출어 기준을 쓰면서 알아서 맞춰요. "
+                      "방이 시끄러운지, 얼마나 크게·빠르게 말하는지, 말이 중간에 잘렸는지를 보고 조금씩 고쳐요. "
+                      "숫자만 이 PC에 남기고 소리·글은 남기지 않아요. 끄면 아래에서 직접 정할 수 있어요.")
+        self.v_auto_tune = tk.BooleanVar(value=bool(self.s.get("auto_tune", True)))
+        self._check(r, "알아서 맞추기 (권장)", self.v_auto_tune).pack(anchor="w")
+        self.adv_listen = ttk.Frame(t)
+        self.adv_listen.pack(fill="x")
+        t_main, t = t, self.adv_listen
         r = self._row(t, "마이크 민감도", "높이면 마이크에서 멀리 떨어져 작게 말해도 알아서 소리를 키워서 들어요. "
                       "주변 소리에 자꾸 반응하면 조금 낮춰 주세요.")
         self.v_micsens = tk.DoubleVar(value=float(self.s.get("mic_sensitivity", 0.6)))
@@ -1137,7 +1145,17 @@ class SettingsWindow:
         Slider(row, 0.3, 2.0, self.v_endsil, self.px(300), self.px).pack(side="left", padx=8)
         ttk.Label(row, text="여유 있게", style="Sub.TLabel").pack(side="left")
 
+        t = t_main
         r = self._row(t, "대화 끝내는 시간", "아무 말 없이 이 시간이 지나면 대화를 끝내고 다시 기다려요.")
+        self._after_adv = t.pack_slaves()[-1]
+
+        def _show_adv(*_):
+            if self.v_auto_tune.get():
+                self.adv_listen.pack_forget()
+            else:
+                self.adv_listen.pack(fill="x", before=self._after_adv)
+        self.v_auto_tune.trace_add("write", _show_adv)
+        _show_adv()
         self.v_timeout = tk.IntVar(value=int(self.s.get("conversation_timeout_sec", 25)))
         row = ttk.Frame(r)
         row.pack(fill="x")
@@ -1589,6 +1607,7 @@ class SettingsWindow:
         s["mic_device"] = self._combo_value(self.cb_mic, self.mic_pairs)
         s["wake_sensitivity"] = round(float(self.v_sens.get()), 2)
         s["mic_sensitivity"] = round(float(self.v_micsens.get()), 2)
+        s["auto_tune"] = bool(self.v_auto_tune.get())
         s.pop("clap_wake", None)  # 박수로 부르기는 뺐음
         try:
             s["conversation_timeout_sec"] = max(10, min(90, int(self.v_timeout.get())))
