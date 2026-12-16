@@ -914,3 +914,19 @@ def test_server_clock_is_korean_time():
     assert out == "32400"
     for f in ("Dockerfile", "fly.toml"):
         assert "KST-9" in (SERVER / f).read_text(encoding="utf-8")
+
+
+def test_stt_hints_from_what_jihun_just_said(hubmod):
+    """방금 직접 말한 드문 낱말을 다음 받아쓰기 힌트로 (대답 글은 안 넣음)."""
+    import server_brain
+    import convo_memory
+    b = server_brain.Brain(lambda s, m: "네.")
+    b.names = ["디스코드"]
+    convo_memory.add("user", "님도 하셈 부거 나옴 영상 틀어줘")
+    convo_memory.add("assistant", "비밀정보영상 찾아볼게요")
+    convo_memory.add("user", "지금 유희왕 마스터듀얼 켜 줘")
+    t = b.stt_terms()
+    assert "유희왕" in t and "마스터듀얼" in t and "부거" in t and "디스코드" in t
+    assert t.index("유희왕") < t.index("부거") < t.index("디스코드")   # 최근 말 먼저, 이름은 뒤
+    assert "비밀정보영상" not in t and "지금" not in t and "틀어줘" not in t and "켜" not in t
+    assert len(t) == len(set(t))

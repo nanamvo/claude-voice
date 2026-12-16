@@ -77,6 +77,30 @@ class Brain:
         self.last_reply = ""
         self.pending: dict | None = None
 
+    # -------------------------------------------------------------- 받아쓰기 힌트
+    _JOSA = re.compile(r"(에서|으로|이랑|한테|하고|까지|부터|처럼|이나|을|를|이|가|은|는|도|에|로|만|랑|의|께)$")
+    _NOT_TERM = re.compile(r"(줘|줄래|해|해요|해라|어|아|야|요|냐|니|까|다|지|게|래|자|세요|주세요|할래|볼래|있어|없어|봐|켜|꺼|틀어)$")
+    _COMMON = {"지금", "오늘", "내일", "어제", "그거", "이거", "저거", "진짜", "정말", "어떻게", "언제", "어디",
+               "누구", "무슨", "그냥", "너무", "조금", "아까", "다시", "클로드", "그리고", "근데", "그래서"}
+
+    def stt_terms(self, sec: float = 900, limit: int = 15) -> list[str]:
+        """받아쓰기 힌트: 방금 지훈님이 직접 말한 낱말(이미 받아쓴 것) + 집 PC 가 알려 준 이름.
+        방금 말한 드문 이름("부거", 노래 제목)을 이어서 말할 때 같은 글자로 알아듣게.
+        대답 글이나 메모는 넣지 않음 (받아쓰기 쪽에 새로 보내는 정보가 없게)."""
+        words: list[str] = []
+        for who, t in reversed(convo_memory.recent(sec, 12)):
+            if who != "user":
+                continue
+            for w in re.findall(r"[가-힣A-Za-z0-9]{2,}", t):
+                w = self._JOSA.sub("", w) if len(w) > 2 else w
+                if len(w) < 2 or w in self._COMMON or self._NOT_TERM.search(w) or w.isdigit():
+                    continue
+                if w not in words:
+                    words.append(w)
+            if len(words) >= limit:
+                break
+        return list(dict.fromkeys(words[:limit] + self.names))
+
     # -------------------------------------------------------------- 진입점
     def handle(self, heard: str, on_part=None, remember: bool = True) -> Result:
         """on_part(문장): 대답 AI 를 흘려 받을 때 문장이 끝나는 대로 부름 (그 문장은 r.say 에 안 넣고 r.streamed 에).

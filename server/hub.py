@@ -356,7 +356,7 @@ class Hub:
 
         async def partial(text):
             await self.send(ws, {"t": "partial", "text": text})
-        live = self.live(self.http, mime, self.brain.names, partial)
+        live = self.live(self.http, mime, self.brain.stt_terms(), partial)
         try:
             await asyncio.wait_for(live.start(), 4)
             info["live"] = live
@@ -402,7 +402,7 @@ class Hub:
             await self._after_stt(ws, "")     # 너무 짧으면 그냥 듣기 끝 (화면이 '생각 중'에 멈추지 않게)
             return
         try:
-            text = await self.stt(data, info.get("mime") or "audio/webm", self.http, self.brain.names)
+            text = await self.stt(data, info.get("mime") or "audio/webm", self.http, self.brain.stt_terms())
         except Exception as e:  # noqa: BLE001
             log.warning("받아쓰기 실패: %s", e)
             await self.say_to(ws, "받아쓰기가 안 됐어요. 설정에서 받아쓰기 키를 확인해 주세요."
