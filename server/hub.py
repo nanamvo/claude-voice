@@ -79,7 +79,9 @@ def split_sentences(text: str, least: int = 14) -> list[str]:
 class Hub:
     def __init__(self, token: str, ai=None, stt=None, tts=None, stream=None, weather_fn=None, live=None):
         self.token = token
-        self._pair: dict[str, float] = {}      # 다른 기기 연결 번호 -> 만료 시각 (한 번에 하나, 5분, 한 번만)
+        self._pair: dict[str, float] = {}      # 다른 기기 연결 번호 -> 만료 시각 (5분, 한 번만, 최근 셋까지)
+        self._used_file_codes: set[str] = set()  # 서버 안에서 만든 번호(pair_codes.json) 중 이미 쓴 것
+        self.pc_health: dict = {}               # 집 PC 스스로 점검 결과 (버전·통과 여부·짧은 오류만)
         self._pair_fails: list[float] = []
         self.clients: dict[web.WebSocketResponse, dict] = {}
         self.pc: web.WebSocketResponse | None = None
@@ -383,6 +385,10 @@ class Hub:
             self.brain.names = words
             from config import save_json
             save_json("pc_names.json", words)   # PC 가 꺼져 있을 때도 이름을 잘 알아듣게 남겨 둠
+        elif t == "health" and info.get("role") == "pc":
+            self.pc_health = clean_health(m.get("h"))
+            from config import save_json
+            save_json("pc_health.json", self.pc_health)
         elif t == "ping":
             await self.send(ws, {"t": "pong"})
 
@@ -511,6 +517,10 @@ class Hub:
         items = await services.check_all(self.http, self.tts) if self.http else []
         items.append({"name": "집 PC", "ok": self.pc is not None,
                       "note": "연결돼 있어요" if self.pc is not None else "꺼져 있어요 (대화·메모·알림은 돼요)"})
+        ph = self.pc_health
+        if ph:
+            note = f"{ph.get('version', '?')} " + ("점검 통과" if ph.get("all_ok") else "점검: " + ", ".join(ph.get("errors") or []))
+            items.append({"name": "집 PC 점검", "ok": bool(ph.get("all_ok")), "note": note[:160]})
         kst = time.localtime().tm_gmtoff == 9 * 3600
         items.append({"name": "서버 시계", "ok": kst, "note": "한국 시간" if kst else "한국 시간이 아니에요"})
         return web.json_response({"items": items})
@@ -521,7 +531,11 @@ class Hub:
         """이미 연결된 기기에서 6자리 번호를 받음. 새 기기는 긴 열쇠 대신 이 번호를 넣음."""
         await self._need_auth(request)
         code = f"{secrets.randbelow(10 ** 6):06d}"
-        self._pair = {code: time.time() + self.PAIR_SEC}
+        now = time.time()
+        self._pair = {c: e for c, e in self._pair.items() if e > now}
+        while len(self._pair) >= 3:            # 한꺼번에 살아 있는 번호는 셋까지
+            self._pair.pop(min(self._pair, key=self._pair.get))
+        self._pair[code] = now + self.PAIR_SEC
         log.info("다른 기기 연결 번호를 만들었어요 (값은 기록하지 않음).")
         return web.json_response({"code": code, "sec": self.PAIR_SEC})
 
@@ -537,12 +551,31 @@ class Hub:
             code = ""
         exp = self._pair.get(code) if re.fullmatch(r"\d{6}", code) else None
         if exp and now < exp:
-            self._pair.clear()                  # 한 번 쓰면 끝
+            self._pair.pop(code, None)          # 한 번 쓰면 끝
             log.info("다른 기기가 연결 번호로 연결됐어요.")
+            return web.json_response({"token": self.token})
+        if re.fullmatch(r"\d{6}", code) and self._use_file_code(code, now):
+            log.info("서버에서 만든 연결 번호로 기기가 연결됐어요.")
             return web.json_response({"token": self.token})
         self._pair_fails.append(now)
         await asyncio.sleep(1.0)
         raise web.HTTPUnauthorized()
+
+    def _use_file_code(self, code: str, now: float) -> bool:
+        """서버 안에서(fly ssh 로) 만든 번호인지. 파일에는 번호 대신 해시만 있음. 한 번 쓰면 끝."""
+        h = code_hash(code)
+        if h in self._used_file_codes:
+            return False
+        codes = read_file_codes()
+        if codes.get(h, 0) <= now:
+            return False
+        self._used_file_codes.add(h)
+        codes.pop(h, None)
+        try:
+            write_file_codes(codes)
+        except OSError:
+            pass                                # 못 지워도 위에서 '쓴 번호'로 막음
+        return True
 
     # ------------------------------------------------------------ 앱이 닫혀 있어도 알림 (웹 푸시, 토큰 필요)
     @property
@@ -629,7 +662,71 @@ def make_app(hub: Hub) -> web.Application:
     return app
 
 
+FILE_CODE_SEC = 900
+
+
+def clean_health(h) -> dict:
+    """PC 점검 결과에서 정해 둔 칸만 남김 (버전·통과 여부·짧은 오류). 다른 내용은 받지 않음."""
+    if not isinstance(h, dict):
+        return {}
+    checks = h.get("checks") if isinstance(h.get("checks"), dict) else {}
+    return {"version": str(h.get("version", ""))[:40], "at": float(h.get("at") or 0),
+            "checks": {k: (None if checks.get(k) is None else bool(checks.get(k)))
+                       for k in ("start", "notch", "worker", "mic", "stt") if k in checks},
+            "critical_ok": bool(h.get("critical_ok")), "all_ok": bool(h.get("all_ok")),
+            "errors": [str(e)[:120] for e in (h.get("errors") or [])][:5]}
+
+
+def code_hash(code: str) -> str:
+    import hashlib
+    return hashlib.sha256(("claude-pair:" + code).encode()).hexdigest()
+
+
+def _codes_path() -> Path:
+    from config import data_dir
+    return data_dir() / "pair_codes.json"
+
+
+def read_file_codes() -> dict[str, float]:
+    try:
+        d = json.loads(_codes_path().read_text(encoding="utf-8"))
+        return {str(k): float(v) for k, v in d.items()} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_file_codes(codes: dict[str, float]) -> None:
+    p = _codes_path()
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(codes), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def new_file_code() -> str:
+    """서버 안에서 6자리 연결 번호를 만듦 (긴 접속 열쇠를 화면에 꺼내지 않으려고). 15분, 한 번만.
+    fly ssh console -C "python /srv/server/hub.py --new-code" 처럼 서버 안에서만 부름."""
+    now = time.time()
+    codes = {k: v for k, v in read_file_codes().items() if v > now}
+    while len(codes) >= 5:
+        codes.pop(min(codes, key=codes.get))
+    code = f"{secrets.randbelow(10 ** 6):06d}"
+    codes[code_hash(code)] = now + FILE_CODE_SEC
+    write_file_codes(codes)
+    p = _codes_path()
+    try:                                        # 관리자(root)로 만들었으면 서버(claude 계정)가 지울 수 있게
+        st = p.parent.stat()
+        if hasattr(os, "chown") and os.geteuid() == 0:
+            os.chown(p, st.st_uid, st.st_gid)
+        os.chmod(p, 0o600)
+    except (OSError, AttributeError):
+        pass
+    return code
+
+
 def main() -> None:
+    if "--new-code" in sys.argv:
+        print("CODE:" + new_file_code())
+        return
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     if time.localtime().tm_gmtoff != 9 * 3600:
         # 알림·"오후 3시" 같은 시간이 어긋나지 않게: 서버 시계는 한국 시간이어야 함

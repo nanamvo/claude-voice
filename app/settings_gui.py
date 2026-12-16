@@ -1372,8 +1372,8 @@ class SettingsWindow:
         import fallback_ai as fb
         t = self._page(nb, "어디서든")
         r = self._row(t, "클로드 서버에 붙기",
-                      "서버 주소와 접속 열쇠를 넣으면, 휴대폰·웹에서 부탁한 PC 일(유튜브, 창 열기 등)을 이 PC 가 받아서 해요. "
-                      "그때 대답은 PC 스피커가 아니라 부탁한 기기로 가요. 비워 두면 서버에 붙지 않아요. 다시 켜면 적용돼요.")
+                      "서버 주소와 연결 번호 6자리를 넣고 연결을 누르면, 휴대폰·웹에서 부탁한 PC 일(유튜브, 앱 켜기 등)을 "
+                      "이 PC 가 받아서 해요. 그때 대답은 부탁한 기기로 가요. 연결하면 1분 안에 저절로 붙어요.")
         row = ttk.Frame(r)
         row.pack(fill="x", pady=(4, 0))
         ttk.Label(row, text="서버 주소", style="Sub.TLabel").pack(side="left")
@@ -1381,7 +1381,16 @@ class SettingsWindow:
         self.e_srv.pack(side="left", padx=6)
         row = ttk.Frame(r)
         row.pack(fill="x", pady=(6, 0))
-        ttk.Label(row, text="접속 열쇠", style="Sub.TLabel").pack(side="left")
+        ttk.Label(row, text="연결 번호", style="Sub.TLabel").pack(side="left")
+        self.e_srvcode = self._entry(row, "", width=10)
+        self.e_srvcode.pack(side="left", padx=6)
+        self.b_srvjoin = ttk.Button(row, text="연결", command=self._join_server)
+        self.b_srvjoin.pack(side="left")
+        self.l_srvjoin = ttk.Label(r, text="", style="Sub.TLabel")
+        self.l_srvjoin.pack(anchor="w", pady=(4, 0))
+        row = ttk.Frame(r)
+        row.pack(fill="x", pady=(6, 0))
+        ttk.Label(row, text="(번호 대신) 접속 열쇠", style="Sub.TLabel").pack(side="left")
         self._srv_old = fb.api_key("CLAUDE_SERVER_TOKEN")
         self.e_srvtok = self._entry(row, self._srv_old, show="•", width=34)
         self.e_srvtok.pack(side="left", padx=6)
@@ -1395,6 +1404,45 @@ class SettingsWindow:
         self.l_pair = ttk.Label(row, text="", style="Sub.TLabel")
         self.l_pair.pack(side="left", padx=10)
         self._pair_job = None
+        r = self._row(t, "서버 처음 올리기 (Fly.io)",
+                      "Fly.io 가입과 결제 수단 등록, Fly.io 프로그램(flyctl) 설치를 마친 뒤 누르세요. 창이 열려서 로그인 확인, "
+                      "서버 올리기, 이 PC 연결까지 차례로 하고 휴대폰에 넣을 번호를 보여 줘요.")
+        self._btn(r, "서버 올리기", self._deploy_server).pack(anchor="w", pady=(4, 0))
+
+    def _join_server(self):
+        """서버 주소 + 6자리 번호로 연결 (열쇠는 .env 에만 저장, 화면에 안 보임)."""
+        import threading
+        import pair_pc
+        url, code = self.e_srv.get().strip(), self.e_srvcode.get().strip()
+        self.l_srvjoin.configure(text="연결하는 중…")
+        self.b_srvjoin.state(["disabled"])
+
+        def work():
+            ok, msg = pair_pc.connect(url, code)
+
+            def done():
+                self.b_srvjoin.state(["!disabled"])
+                self.l_srvjoin.configure(text=msg)
+                if ok:
+                    import server_link
+                    self.e_srvcode.delete(0, "end")
+                    self.e_srv.delete(0, "end")
+                    self.e_srv.insert(0, server_link.http_url(url if "://" in url else "https://" + url))
+            try:
+                self.after(0, done)
+            except Exception:  # noqa: BLE001
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def _deploy_server(self):
+        """installer\\서버_올리기.bat 을 새 창으로 엶 (지훈님이 직접 누른 때만)."""
+        import subprocess
+        from pathlib import Path
+        bat = Path(__file__).resolve().parent.parent / "installer" / "서버_올리기.bat"
+        if not bat.exists() or sys.platform != "win32":
+            messagebox.showinfo("서버 올리기", "서버 올리기 파일을 찾지 못했어요. 업데이트 뒤에 다시 눌러 주세요.")
+            return
+        subprocess.Popen(["cmd", "/c", "start", "", str(bat)], cwd=str(bat.parent))
 
     def _pair_code(self):
         """서버에서 6자리 연결 번호를 받아 보여 줌 (창이 멈추지 않게 따로 받음)."""

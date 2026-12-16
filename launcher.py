@@ -3,7 +3,7 @@
 바로가기와 자동 시작은 이 파일을 켭니다. 하는 일
 1. app/main.py 를 켜고 지켜봄
 2. 받아 둔 새 버전이 있으면 프로그램이 쉬는 동안 바꿔 넣음 (이전 버전은 backup 폴더에 보관)
-3. 새 버전이 1분 안에 죽으면 이전 버전으로 되돌림
+3. 새 버전이 1분 안에 죽거나, 스스로 점검(health.json)에서 꼭 필요한 것(노치·비서 일꾼)이 실패하면 이전 버전으로 되돌림
 이 파일은 새 버전의 app/launcher_next.py 로 비서가 켜질 때 바꿔 둡니다.
 """
 from __future__ import annotations
@@ -28,6 +28,9 @@ BLOCKED = BASE / "update_blocked.json"   # 바꿔 끼우지 못했을 때 이유
 SWAP = ("app", "config", "installer", "VERSION", "requirements.txt", "README_사용안내.md")
 EXIT_UPDATE, EXIT_RESTART = 3, 4
 TRIAL_SEC = 60
+HEALTH_WAIT = 90                          # 1분 시험이 끝나고도 점검 결과를 이만큼 더 기다림
+HEALTH = BASE / "health.json"
+EXIT_HEALTH = 99                          # 점검 실패로 시작기가 끈 경우 (되돌린 뒤 다시 켬)
 
 
 def note(msg: str) -> None:
@@ -172,11 +175,39 @@ def run_once(python: str, extra: list[str]) -> tuple[int, float]:
     trial_cleared = False
     while p.poll() is None:
         time.sleep(1)
-        if not trial_cleared and TRIAL.exists() and time.time() - start > TRIAL_SEC:
-            TRIAL.unlink(missing_ok=True)       # 1분 넘게 잘 돌면 합격
-            trial_cleared = True
+        if trial_cleared or not TRIAL.exists() or time.time() - start <= TRIAL_SEC:
+            continue
+        verdict = trial_health(start)
+        if verdict is None and time.time() - start <= TRIAL_SEC + HEALTH_WAIT:
+            continue                            # 점검 결과를 조금 더 기다림
+        if verdict is False:
+            note("새 버전 스스로 점검에서 노치나 비서 일꾼이 실패해서 이전 버전으로 되돌려요")
+            p.terminate()
+            try:
+                p.wait(15)
+            except subprocess.TimeoutExpired:
+                p.kill()
+            err.close()
+            rollback()
+            return EXIT_HEALTH, time.time() - start
+        TRIAL.unlink(missing_ok=True)           # 1분 넘게 잘 돌고 점검도 괜찮으면 합격 (점검이 없는 예전 판은 1분만)
+        trial_cleared = True
     err.close()
     return p.returncode, time.time() - start
+
+
+def trial_health(start: float) -> bool | None:
+    """이번에 켠 프로그램의 점검 결과: True 합격, False 꼭 필요한 것 실패, None 아직 없음."""
+    try:
+        h = json.loads(HEALTH.read_text(encoding="utf-8"))
+        trial = json.loads(TRIAL.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if float(h.get("at") or 0) < start - 5:
+        return None                              # 지난번 점검 결과
+    if trial.get("version") and h.get("version") not in (trial.get("version"), None):
+        return None
+    return bool(h.get("critical_ok"))
 
 
 def tell_user() -> None:
@@ -260,6 +291,8 @@ def main() -> None:
             continue
         if code == EXIT_RESTART:
             extra = ["--restart"]
+            continue
+        if code == EXIT_HEALTH:
             continue
         if code == 0:
             note(f"비서가 끄기로 꺼짐 (코드 0, {ran:.0f}초), 시작기도 끝냄")

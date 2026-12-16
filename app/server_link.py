@@ -69,8 +69,19 @@ def token() -> str:
         return os.environ.get("CLAUDE_SERVER_TOKEN", "").strip()
 
 
+_WHERE_RE = re.compile(r"^\s*(?:(?:우리\s*)?집\s*에?\s*있는\s*|집\s*)?(?:pc|피씨|피시|컴퓨터|컴|데스크탑|데스크톱)\s*(?:에서|으로|로|에)\s+(?:좀\s+)?",
+                       re.IGNORECASE)
+
+
+def strip_where(text: str) -> str:
+    """휴대폰에서 'PC에서 유튜브 켜 줘'처럼 말하면, PC 는 'PC에서' 를 빼고 들어야 이름을 제대로 찾음."""
+    t = _WHERE_RE.sub("", text or "", count=1).strip()
+    return t or (text or "").strip()
+
+
 def run_remote(bot, text: str, lock: threading.Lock) -> list[str]:
     """비서에게 글로 시키고, 말하려던 내용을 모아 돌려줌."""
+    text = strip_where(text)
     said: list[str] = []
     with lock:
         bot._remote = said
@@ -96,6 +107,7 @@ class Link:
         self._ws = None
         self._asks: dict[str, asyncio.Future] = {}
         self.server_pending = False     # 서버가 되물은 게 있으면 다음 말도 서버로
+        self._health: dict | None = None
 
     def ask(self, text: str) -> list[str] | None:
         """서버 기억으로 처리하고 할 말을 받음 (비서 스레드에서 부름). 연결이 없거나 늦으면 None → PC 가 직접."""
@@ -120,6 +132,17 @@ class Link:
             return None
         self.server_pending = bool(m.get("pending"))
         return [str(x) for x in (m.get("say") or [])][:6]
+
+    def send_health(self, h: dict) -> None:
+        """스스로 점검 결과(버전·통과 여부·짧은 오류)를 서버에 (붙으면 다시 보냄)."""
+        self._health = h
+        loop, ws = self._loop, self._ws
+        if not self.online or loop is None or ws is None or loop.is_closed():
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(ws.send_str(json.dumps({"t": "health", "h": h}, ensure_ascii=False)), loop)
+        except RuntimeError:
+            pass
 
     def share_turn(self, who: str, text: str) -> None:
         """PC 에서 나눈 한 마디를 서버 대화 기록에 (기다리지 않음)."""
@@ -188,6 +211,8 @@ class Link:
                                 self.online, wait = True, 2.0
                                 log.info("서버에 붙었어요")
                                 await self._send_terms(ws)
+                                if self._health:
+                                    await ws.send_str(json.dumps({"t": "health", "h": self._health}, ensure_ascii=False))
                             elif m.get("t") == "run":
                                 asyncio.create_task(self._run(ws, m))
                             elif m.get("t") == "turns":

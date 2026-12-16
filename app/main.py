@@ -166,14 +166,39 @@ def main() -> None:
     bot.start()
     # 클로드 서버에 '손님'으로 붙기 (설정에 서버 주소가 있을 때만. 휴대폰·웹에서 PC 조작을 부탁할 수 있게)
     link = None
-    if str(settings.get("server_url", "")).strip():
+
+    def try_link() -> None:
+        """서버 주소와 열쇠가 있으면 붙음. 설정 창에서 번호로 연결하면 다시 켜지 않아도 1분 안에 붙음."""
+        nonlocal link
+        if link is not None:
+            return
         try:
+            url = str(load_settings().get("server_url", "")).strip()
+            if not url:
+                return
             import server_link
-            link = server_link.Link(bot, settings["server_url"])
-            if link.start():
-                bot.link = link
+            if not server_link.token():
+                return
+            new = server_link.Link(bot, url)
+            if new.start():
+                link = new
+                bot.link = new
         except Exception:  # noqa: BLE001
             log.exception("서버 연결 준비 실패 (비서는 그대로 씀)")
+
+    def watch_link() -> None:
+        try_link()
+        if link is None:
+            root.after(60000, watch_link)
+
+    # 스스로 점검 (켜짐·노치·마이크·받아쓰기). 결과는 버전·통과 여부·짧은 오류만, 서버에 붙어 있으면 서버에도
+    try:
+        import self_check
+        self_check.start(root, overlay, bot, settings,
+                         on_done=lambda h: link.send_health(h) if link is not None else None)
+    except Exception:  # noqa: BLE001
+        log.exception("스스로 점검 준비 실패")
+    try_link()
 
     exit_code = [0]
     under_launcher = os.environ.get("CLAUDE_VOICE_LAUNCHER") == "1"
@@ -217,6 +242,8 @@ def main() -> None:
             apply_update_now()
             return
         root.after(15000, idle_for_update)
+
+    root.after(60000, watch_link)
 
     auto = updater.AutoUpdater(settings, on_update_ready)
     auto.start()
