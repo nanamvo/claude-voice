@@ -105,10 +105,20 @@
         if (!$("log").children.length) add("note", "‘클로드’를 부르지 않아도 돼요. 마이크를 누르고 말씀하세요.");
         break;
       case "status": pcBadge(m.pc_online); showKeys(m.keys); break;
-      case "heard":
+      case "partial": {
+        // 말하는 동안 받아쓰는 글자를 바로 보여 줌 (흐린 글씨)
+        let d = $("log").querySelector(".msg.me.live");
+        if (!d) { add("me", m.text); d = $("log").lastElementChild; d.classList.add("live"); }
+        else { d.textContent = m.text; d.scrollIntoView({ block: "end" }); }
+        break;
+      }
+      case "heard": {
+        const live = $("log").querySelector(".msg.me.live");
+        if (live) live.remove();
         if (m.text) { add("me", m.text); setState("thinking"); }
         else { add("note", "아무 말도 안 들렸어요."); setState("idle"); }
         break;
+      }
       case "reply": {
         const prev = m.group && $("log").querySelector(`[data-group="${m.group}"]`);
         if (prev) { prev.textContent += " " + m.text; prev.scrollIntoView({ block: "end" }); }
@@ -183,16 +193,23 @@
     const mime = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
     rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
     const chunks = [];
-    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    // webm 이면 말하는 동안 조각을 바로 서버로 보내서 실시간으로 받아씀 (끝나자마자 대답 시작)
+    const live = /webm/.test(rec.mimeType || mime) && ws && ws.readyState === 1;
+    if (live) send({ t: "audio_start", mime: rec.mimeType || mime });
+    rec.ondataavailable = (e) => {
+      if (!e.data.size) return;
+      if (live && ws && ws.readyState === 1) ws.send(e.data); else chunks.push(e.data);
+    };
     rec.onstop = async () => {
       clearInterval(recTimer); level = 0;
       src.disconnect();
-      if (!spoke) { setState("idle"); return; }
-      const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+      if (!spoke) { if (live) send({ t: "audio_cancel" }); setState("idle"); return; }
       setState("thinking");
+      lastWasVoice = true;
+      if (live) { send({ t: "audio_end" }); return; }
+      const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
       send({ t: "audio", mime: blob.type });
       ws.send(await blob.arrayBuffer());
-      lastWasVoice = true;
     };
     // 주변 소리 높이를 먼저 재고, 그보다 확실히 큰 소리를 말로 봅니다 (민감도는 저절로 맞춤)
     let floor = 0.01, spoke = false, lastLoud = 0;
@@ -211,7 +228,7 @@
         if (rec.state === "recording") rec.stop();
       }
     }, 50);
-    rec.start();
+    rec.start(live ? 250 : undefined);
     setState("listening");
   }
 

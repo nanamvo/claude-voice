@@ -3,6 +3,7 @@
 키는 서버의 .env 파일(지훈님이 설정 화면에 직접 붙여 넣음)이나 환경 변수에서만 읽고, 로그에 적지 않습니다."""
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -81,6 +82,84 @@ async def transcribe(audio: bytes, mime: str, session: aiohttp.ClientSession, ex
         return obj["results"]["channels"][0]["alternatives"][0]["transcript"].strip()
     except (KeyError, IndexError, TypeError):
         return ""
+
+
+DG_LIVE_URL = "wss://api.deepgram.com/v1/listen"
+
+
+class LiveSTT:
+    """말하는 동안 바로바로 받아쓰기 (Deepgram 실시간). 말이 끝나면 Finalize 로 남은 걸 바로 받음.
+    업로드하고 기다리는 시간이 없어서 대답이 빨라지고, 받아쓰는 중인 글자를 화면에 보여 줄 수 있음."""
+
+    def __init__(self, session: aiohttp.ClientSession, mime: str, extra: list[str] | None = None,
+                 on_partial=None, url: str | None = None):
+        self.session, self.mime, self.on_partial = session, mime, on_partial
+        q = [("model", "nova-3"), ("language", "ko"), ("smart_format", "true"), ("punctuate", "true"),
+             ("interim_results", "true")]
+        q += [("keyterm", t) for t in list(dict.fromkeys(KEYTERMS + list(extra or [])))[:50]]
+        self.url = (url or DG_LIVE_URL) + "?" + urllib.parse.urlencode(q)
+        self.finals: list[str] = []
+        self.ws = None
+        self.done = asyncio.Event()
+        self.task = None
+
+    async def start(self) -> None:
+        k = key("DEEPGRAM_API_KEY")
+        if not k:
+            raise RuntimeError("받아쓰기 키가 없어요")
+        self.ws = await self.session.ws_connect(self.url, headers={"Authorization": f"Token {k}"},
+                                                timeout=aiohttp.ClientWSTimeout(ws_close=3), heartbeat=8)
+        self.task = asyncio.create_task(self._read())
+
+    async def _read(self) -> None:
+        try:
+            async for msg in self.ws:
+                if msg.type != aiohttp.WSMsgType.TEXT:
+                    continue
+                try:
+                    obj = json.loads(msg.data)
+                except ValueError:
+                    continue
+                if obj.get("type") != "Results":
+                    continue
+                try:
+                    text = obj["channel"]["alternatives"][0]["transcript"].strip()
+                except (KeyError, IndexError, TypeError):
+                    text = ""
+                if obj.get("is_final"):
+                    if text:
+                        self.finals.append(text)
+                elif text and self.on_partial:
+                    await self.on_partial(" ".join(self.finals + [text]))
+                if obj.get("from_finalize"):
+                    self.done.set()
+        finally:
+            self.done.set()
+
+    async def feed(self, chunk: bytes) -> None:
+        if self.ws is not None and not self.ws.closed:
+            await self.ws.send_bytes(chunk)
+
+    async def finish(self, wait: float = 3.0) -> str:
+        if self.ws is None:
+            return ""
+        try:
+            await self.ws.send_str(json.dumps({"type": "Finalize"}))
+            await asyncio.wait_for(self.done.wait(), wait)
+        except (asyncio.TimeoutError, ConnectionError, RuntimeError):
+            pass
+        await self.close()
+        return " ".join(self.finals).strip()
+
+    async def close(self) -> None:
+        if self.ws is not None and not self.ws.closed:
+            try:
+                await self.ws.send_str(json.dumps({"type": "CloseStream"}))
+            except (ConnectionError, RuntimeError):
+                pass
+            await self.ws.close()
+        if self.task:
+            self.task.cancel()
 
 
 # ------------------------------------------------------------------ 입

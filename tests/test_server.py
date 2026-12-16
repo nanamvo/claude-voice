@@ -655,3 +655,126 @@ def test_push_subscribe_and_alert_when_app_closed(hubmod):
         finally:
             await c.close()
     run(go())
+
+
+def test_live_stt_streams_partials_and_answers(hubmod):
+    """말하는 동안 조각을 실시간 받아쓰기로 흘려 보내고, 받아쓰는 글자를 보여 주고, 끝나면 바로 대답."""
+    fed = []
+
+    class FakeLive:
+        def __init__(self, session, mime, extra, on_partial):
+            self.on_partial = on_partial
+
+        async def start(self):
+            pass
+
+        async def feed(self, chunk):
+            fed.append(chunk)
+            await self.on_partial("몇 시")
+
+        async def finish(self):
+            return "지금 몇 시야"
+
+        async def close(self):
+            pass
+
+    async def go():
+        h, calls = make(hubmod)
+        h.live = FakeLive
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "audio_start", "mime": "audio/webm"}))
+            await ws.send_bytes(b"a" * 500)
+            got = await _until(ws, "partial")
+            assert got[-1]["text"] == "몇 시"
+            await ws.send_bytes(b"b" * 500)
+            await ws.send_str(json.dumps({"t": "audio_end"}))
+            got = await _until(ws, "idle")
+            heard = [m["text"] for m in got if m["t"] == "heard"]
+            assert heard == ["지금 몇 시야"] and "시" in replies(got)[0]
+            assert fed == [b"a" * 500, b"b" * 500]
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_live_stt_falls_back_to_whole_recording(hubmod):
+    """실시간 받아쓰기가 연결 안 되면 모아 둔 녹음으로 한 번에 받아씀."""
+    class BrokenLive:
+        def __init__(self, *a):
+            pass
+
+        async def start(self):
+            raise ConnectionError("no")
+
+    async def go():
+        h, _ = make(hubmod)
+        h.live = BrokenLive
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "audio_start", "mime": "audio/webm"}))
+            await ws.send_bytes("메모 뭐 있어".encode() + b"\x00" * 900)
+            await ws.send_str(json.dumps({"t": "audio_end"}))
+            got = await _until(ws, "idle")
+            assert [m["text"] for m in got if m["t"] == "heard"] == ["메모 뭐 있어"]
+        finally:
+            await c.close()
+    run(go())
+
+
+def test_live_stt_client_against_fake_deepgram(hubmod, monkeypatch):
+    """Deepgram 실시간 주소 대신 가짜 서버로: 중간 글자, 확정 글자, Finalize 처리."""
+    import aiohttp
+    from aiohttp import web as aweb
+    import services
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "test")
+    got_auth, got_audio, got_ctrl = [], [], []
+
+    async def dg(request):
+        got_auth.append(request.headers.get("Authorization"))
+        assert request.query.get("language") == "ko" and "YouTube" in request.query.getall("keyterm")
+        ws = aweb.WebSocketResponse()
+        await ws.prepare(request)
+
+        def res(text, final, fin=False):
+            return json.dumps({"type": "Results", "is_final": final, "from_finalize": fin,
+                               "channel": {"alternatives": [{"transcript": text}]}})
+        async for msg in ws:
+            if msg.type == aiohttp.WSMsgType.BINARY:
+                got_audio.append(msg.data)
+                if len(got_audio) == 1:
+                    await ws.send_str(res("유튜브", False))
+                    await ws.send_str(res("유튜브 틀어", True))
+            else:
+                got_ctrl.append(json.loads(msg.data)["type"])
+                if got_ctrl[-1] == "Finalize":
+                    await ws.send_str(res("줘", True, fin=True))
+                elif got_ctrl[-1] == "CloseStream":
+                    break
+        return ws
+
+    async def go():
+        app = aweb.Application()
+        app.router.add_get("/v1/listen", dg)
+        srv = TestServer(app)
+        await srv.start_server()
+        partials = []
+
+        async def on_partial(t):
+            partials.append(t)
+        async with aiohttp.ClientSession() as s:
+            live = services.LiveSTT(s, "audio/webm", ["YouTube"], on_partial,
+                                    url=str(srv.make_url("/v1/listen")).replace("http", "ws"))
+            await live.start()
+            await live.feed(b"x" * 100)
+            await asyncio.sleep(0.2)
+            text = await live.finish()
+        await srv.close()
+        assert text == "유튜브 틀어 줘"
+        assert partials == ["유튜브"] and got_auth == ["Token test"]
+        assert got_ctrl[:2] == ["Finalize", "CloseStream"] and got_audio == [b"x" * 100]
+    run(go())

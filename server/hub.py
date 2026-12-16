@@ -74,7 +74,7 @@ def split_sentences(text: str, least: int = 14) -> list[str]:
 
 
 class Hub:
-    def __init__(self, token: str, ai=None, stt=None, tts=None, stream=None, weather_fn=None):
+    def __init__(self, token: str, ai=None, stt=None, tts=None, stream=None, weather_fn=None, live=None):
         self.token = token
         self.clients: dict[web.WebSocketResponse, dict] = {}
         self.pc: web.WebSocketResponse | None = None
@@ -82,6 +82,8 @@ class Hub:
         self.lock = asyncio.Lock()
         self.stt = stt or services.transcribe
         self.tts = tts or services.speak
+        # 실시간 받아쓰기: 시험에서 가짜를 넣으면 그걸, 아니면 받아쓰기 키가 있을 때만
+        self.live = live if live is not None else (None if stt else services.LiveSTT)
         import reminders as rem_mod
         self.reminders = rem_mod.Reminders(self._due_from_thread)
         self.brain = brain_mod.Brain(ai or services.ask_ai, self.reminders, lambda: self.pc is not None,
@@ -260,9 +262,11 @@ class Hub:
                 if msg.type == WSMsgType.TEXT:
                     await self.on_text(ws, msg.data)
                 elif msg.type == WSMsgType.BINARY:
-                    await self.on_audio(ws, msg.data)
+                    await self.on_binary(ws, msg.data)
         finally:
-            self.clients.pop(ws, None)
+            gone = self.clients.pop(ws, None) or {}
+            if gone.get("live"):
+                await gone["live"].close()
             if self.pc is ws:
                 self.pc = None
                 await self.status()
@@ -282,6 +286,15 @@ class Hub:
                 await self.handle_text(ws, text)
         elif t == "audio":
             info["mime"] = str(m.get("mime", "audio/webm"))[:60]
+        elif t == "audio_start" and info.get("role") == "web":
+            await self._live_start(ws, info, str(m.get("mime", "audio/webm"))[:60])
+        elif t == "audio_end" and info.get("role") == "web":
+            await self._live_end(ws, info)
+        elif t == "audio_cancel":
+            live = info.pop("live", None)
+            info.pop("chunks", None)
+            if live:
+                await live.close()
         elif t == "voice":
             info["voice"] = bool(m.get("on", True))
         elif t == "done" and info.get("role") == "pc":
@@ -296,9 +309,62 @@ class Hub:
         elif t == "ping":
             await self.send(ws, {"t": "pong"})
 
+    # ------------------------------------------------------------ 실시간 받아쓰기
+    async def _live_start(self, ws, info: dict, mime: str) -> None:
+        """말 시작: 조각을 모으면서(실패 대비) 실시간 받아쓰기에도 바로 흘려 보냄."""
+        old = info.pop("live", None)
+        if old:
+            await old.close()
+        info["mime"], info["chunks"] = mime, []
+        if not self.live or not self.http or (self.live is services.LiveSTT and not services.key("DEEPGRAM_API_KEY")):
+            return
+
+        async def partial(text):
+            await self.send(ws, {"t": "partial", "text": text})
+        live = self.live(self.http, mime, self.brain.names, partial)
+        try:
+            await asyncio.wait_for(live.start(), 4)
+            info["live"] = live
+        except Exception as e:  # noqa: BLE001
+            log.warning("실시간 받아쓰기 연결 실패, 끝나고 한 번에: %s", type(e).__name__)
+
+    async def _live_end(self, ws, info: dict) -> None:
+        chunks, live = info.pop("chunks", None), info.pop("live", None)
+        if chunks is None:
+            return
+        data = b"".join(chunks)
+        text = ""
+        if live:
+            try:
+                text = await live.finish()
+            except Exception as e:  # noqa: BLE001
+                log.warning("실시간 받아쓰기 마무리 실패: %s", type(e).__name__)
+        if text:
+            await self._after_stt(ws, text)
+        else:
+            await self.on_audio(ws, data)     # 실시간이 안 됐으면 모은 걸로 한 번에
+
+    async def on_binary(self, ws, data: bytes) -> None:
+        info = self.clients.get(ws, {})
+        if "chunks" in info:
+            if sum(map(len, info["chunks"])) + len(data) > 8 * 1024 * 1024:
+                return
+            info["chunks"].append(data)
+            live = info.get("live")
+            if live:
+                try:
+                    await live.feed(data)
+                except Exception:  # noqa: BLE001
+                    info.pop("live", None)
+            return
+        await self.on_audio(ws, data)
+
     async def on_audio(self, ws, data: bytes) -> None:
         info = self.clients.get(ws, {})
-        if info.get("role") != "web" or len(data) < 800:
+        if info.get("role") != "web":
+            return
+        if len(data) < 800:
+            await self._after_stt(ws, "")     # 너무 짧으면 그냥 듣기 끝 (화면이 '생각 중'에 멈추지 않게)
             return
         try:
             text = await self.stt(data, info.get("mime") or "audio/webm", self.http, self.brain.names)
@@ -308,6 +374,9 @@ class Hub:
                               if "키" in str(e) else "잘 못 들었어요. 다시 말씀해 주세요.")
             await self.send(ws, {"t": "idle"})
             return
+        await self._after_stt(ws, text)
+
+    async def _after_stt(self, ws, text: str) -> None:
         if not text:
             await self.send(ws, {"t": "heard", "text": ""})
             await self.send(ws, {"t": "idle"})

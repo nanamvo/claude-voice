@@ -58,3 +58,5 @@ dialog input[type=password],dialog select{width:100%;font:inherit;color:var(--fg
 #keys span{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);color:var(--sub)}
 #keys span.ok{color:var(--accent);border-color:#2f5b40}
 .actions{display:flex;justify-content:space-between;margin-top:16px;gap:8px}
+
+.msg.me.live { opacity: .55; }
