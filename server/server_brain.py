@@ -59,6 +59,20 @@ class Result:
     to_pc: str = ""          # PC 손님에게 넘길 말 (원래 말 그대로)
     streamed: list = field(default_factory=list)   # 이미 문장마다 말한 것
     pending: dict | None = None
+    end: bool = False        # 대화를 끝내는 말 ("됐어", "ㅇㅋ") -> 웹 앱이 다시 듣지 않음
+    wait: bool = False       # "잠깐만" -> 말없이 조금 더 길게 들음
+
+
+# 대화를 마무리하거나 맞장구만 치는 짧은 말 (AI 를 부르지 않고 바로 처리: 빠르고, 비서가 쓸데없이 말을 잇지 않게)
+_ENDERS = re.compile(r"(아니\s*|이제\s*)?(됐어|됐어요|됐다|괜찮아|괜찮아요|괜찮습니다)|끝|끝내|끝내자|"
+                     r"나중에\s*(얘기|이야기)?\s*(하자|해|할게)|아냐|아니야|ㄴㄴ|노노")
+_ACKS = re.compile(r"(응|웅|네|넵|예|ㅇㅇ|ㅇㅋ|오케이|오키|알겠어|알았어|알겠어요|알았어요|알겠습니다|좋아|좋아요|그래|그래요)"
+                   r"(\s*(알겠어|알았어|고마워|좋아))?")
+_WAIT = re.compile(r"(잠깐|잠시)\s*(만)?\s*(요|기다려\s*(봐|줘)?)?|기다려\s*(봐|줘)?")
+
+
+def _bare(text: str) -> str:
+    return re.sub(r"^(클로드|클로드야)\s*", "", re.sub(r"[\s.!?~,]+$", "", (text or "").strip()))
 
 
 class Brain:
@@ -122,6 +136,8 @@ class Brain:
             if self._pending(pd, text, r):
                 self._remember(text, r)
                 return r
+        if self._short_turn(text, r):
+            return r
         it = commands.parse(text)
         kind, p = it.kind, it.params
         if kind == "chat":
@@ -138,6 +154,21 @@ class Brain:
             self.pending = r.pending
         self._remember(text, r)
         return r
+
+    def _short_turn(self, text: str, r: Result) -> bool:
+        """"잠깐만", "됐어", "ㅇㅋ" 같은 짧은 말. 처리했으면 True."""
+        b = _bare(text)
+        if _WAIT.fullmatch(b):
+            r.wait = True
+            return True
+        if _ENDERS.fullmatch(b):
+            r.end = True
+            r.say.append("네.")
+            return True
+        if _ACKS.fullmatch(b) and not self.last_reply.rstrip().endswith("?"):
+            r.end = True          # 묻지 않은 말에 '응/오케이' -> 대답을 덧붙이지 않고 대화 마무리
+            return True
+        return False
 
     def _remember(self, text: str, r: Result) -> None:
         if (r.say or r.streamed) and getattr(self, "_keep", True):
@@ -240,7 +271,7 @@ class Brain:
         r.say.append(self.last_reply or "아직 드린 말씀이 없어요.")
 
     def _hush(self, p, text, r):
-        pass
+        r.end = True
 
     _empty = _wake_only = _hush
 

@@ -1031,3 +1031,39 @@ def test_short_replies_reuse_voice(hubmod, monkeypatch):
         return a, b
     a, b = run(go())
     assert a == b and made.count("알겠어요.") == 1 and len(made) == 3
+
+
+def test_short_turns_end_or_wait_without_ai(hubmod):
+    """'됐어'·'ㅇㅋ'는 AI 를 안 부르고 대화를 끝냄. 비서가 물어본 뒤의 '응'은 대답이라 AI 로. '잠깐만'은 말없이 더 들음."""
+    import server_brain
+    calls = []
+    b = server_brain.Brain(lambda s, m: (calls.append(m[-1]["content"]), "내일 비 소식이 있어요.")[1])
+    r = b.handle("아니 됐어")
+    assert r.end and r.say == ["네."] and not calls
+    r = b.handle("ㅇㅋ")
+    assert r.end and not r.say and not calls
+    r = b.handle("클로드 잠깐만요")
+    assert r.wait and not r.end and not r.say and not calls
+    b.last_reply = "우산 챙겨 드릴까요?"
+    r = b.handle("응")
+    assert not r.end and calls == ["응"]
+    r = b.handle("그만")
+    assert r.end and not r.say
+
+
+def test_idle_tells_app_to_stop_listening(hubmod):
+    async def go():
+        h, calls = make(hubmod)
+        c = await _client(h, hubmod)
+        try:
+            ws = await _join(c)
+            await _until(ws, "welcome")
+            await ws.send_str(json.dumps({"t": "say", "text": "오케이"}))
+            idle = (await _until(ws, "idle"))[-1]
+            assert idle["end"] is True and not calls["ai"]
+            await ws.send_str(json.dumps({"t": "say", "text": "잠깐만"}))
+            idle = (await _until(ws, "idle"))[-1]
+            assert idle["wait"] is True and idle["end"] is False
+        finally:
+            await c.close()
+    run(go())

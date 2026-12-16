@@ -14,6 +14,8 @@
   let audioCtx = null, player = null, queue = [], playing = false;
   let rec = null, stream = null, analyser = null, recTimer = null;
   let followUp = false;
+  let endTalk = false;     // "됐어", "ㅇㅋ" -> 다시 듣지 않음
+  let waitMs = 6000;       // "잠깐만" -> 조금 더 길게 들음
   let muted = false, bargeTimer = null;
 
   // ---------------------------------------------------------------- 화면
@@ -136,7 +138,9 @@
       case "notify": add("alert", m.text); if (navigator.vibrate) navigator.vibrate([120, 60, 120]); break;
       case "idle":
         if (muted || state === "listening") break;   // 끼어들어 이미 듣는 중이면 지난 대답의 끝 신호는 무시
-        followUp = !!m.listen_again;
+        followUp = !!m.listen_again || !!m.wait;
+        endTalk = !!m.end;
+        waitMs = m.wait ? 15000 : 6000;
         if (!playing && !queue.length) afterTalk();
         break;
     }
@@ -202,7 +206,9 @@
   }
   function afterTalk() {
     setState("idle");
-    if (store.flag("autoListen", true) && (followUp || lastWasVoice)) startListening(6000);
+    const end = endTalk;
+    endTalk = false;
+    if (!end && store.flag("autoListen", true) && (followUp || lastWasVoice)) startListening(waitMs);
   }
 
   // ---------------------------------------------------------------- 말하기 (말이 끝나면 저절로 보냄)

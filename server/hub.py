@@ -237,7 +237,7 @@ class Hub:
             convo_memory.add("assistant", " ".join(res.say))
         for line in res.say:
             await self.say_to(ws, line, voice=voice)
-        await self.send(ws, {"t": "idle", "listen_again": bool(res.pending)})
+        await self.send(ws, {"t": "idle", "listen_again": bool(res.pending), "end": res.end, "wait": res.wait})
         if self.pc is not None and not res.to_pc:     # 휴대폰에서 나눈 말을 집 PC 도 알게 (이어서 대화)
             await self.send(self.pc, {"t": "turns", "items": [
                 {"who": "user", "text": text[:200]},
