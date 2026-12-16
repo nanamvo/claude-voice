@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.13.77",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.77.zip",
+  "notes": "말 알아듣기: 뭉개진 말끝('켜조', '꺼저', '보네 줘'), '한 번 더 말해 줘', '잠깐만', 앞 군말 떼기",
+  "sha256": "9f87a1f4dc021a3aa48eb122c60ada4c7ed571357a62f30631cd62f990340c2f",
+  "size": 960272,
+  "sig": "ouawJMUDperf0Xw4KvD9gt56h1T3Lm7Z1pWXKc6ozF/3p23Ew19Atiy8LA5FwrWJm4HsOG4lOSoP33bcTbSQBA=="
+}
