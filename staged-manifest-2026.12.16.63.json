@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.63",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.63.zip",
+  "notes": "듣기 값(마이크 민감도·말 끝 기다림·깨움 기준)을 알아서 맞춤, 앱을 켠 뒤 화면에서 확인하고 안 뜨면 한 번 더 켬, 창 바꾸기 확인, 자주 부르는 이름을 받아쓰기 힌트로, 뭉개 말한 '이전꼭·몇일·2배석·볼륨 30으로·앞으로 10초' 알아듣기, 여러 번 주고받는 대화 시험 추가",
+  "sha256": "679c4a0664b6a6dd6eb8feb7c934b89028a2e67a5eaf551ba18eb840baf9d70c",
+  "size": 940105,
+  "sig": "Lyj7gwaCO1+nbKRho8CSeypOkTgl9kbc8+6XT6AvIyK/0nqCCDtSRs+t1rHFh3cRO8p3o/bzLmmHquHLXFtlAg=="
+}
