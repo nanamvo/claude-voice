@@ -68,3 +68,9 @@
 방금 뭐라고?|repeat
 방금 메모 지워|recipe_forget
 메모 지워 줘|recipe_forget
+미세먼지 어때|web_answer
+바람 많이 불어?|web_answer
+쌀쌀해?|web_answer
+마스크 써야 돼?|web_answer
+됐어 그만|hush
+그만 틀어|pc

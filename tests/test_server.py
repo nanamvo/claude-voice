@@ -474,6 +474,31 @@ def test_weather_answer_from_server(hubmod):
     run(go())
 
 
+def test_weather_wind_feel_and_dust(hubmod):
+    sys.path.insert(0, str(SERVER))
+    import weather
+    urls = []
+
+    def fake_get(url):
+        urls.append(url)
+        if "air-quality" in url:
+            return {"current": {"pm10": 95.0, "pm2_5": 30.0}}
+        return {"current": {"temperature_2m": 2.0, "apparent_temperature": -3.4, "weather_code": 0},
+                "daily": {"weather_code": [0, 0, 0], "temperature_2m_max": [6, 5, 6], "temperature_2m_min": [-2, 1, 0],
+                          "precipitation_probability_max": [0, 0, 0], "wind_speed_10m_max": [10.4, 2.1, 5]}}
+    a = weather.answer("밖에 쌀쌀해?", get=fake_get)
+    assert "체감은 -3도예요" in a and "초속 10미터" in a
+    assert weather.answer("미세먼지 어때", get=fake_get) == "서울 미세먼지는 지금 '나쁨'이에요. 나가실 때 마스크를 챙기세요."
+    assert "air-quality" in urls[-1] and "forecast" not in urls[-1]
+    assert "바람은 초속 2미터 정도로 약해요" in weather.answer("내일 바람 많이 불어?", get=fake_get)
+    both = weather.answer("오늘 날씨랑 미세먼지 알려 줘", get=fake_get)
+    assert "맑아요" in both and "미세먼지는 지금 '나쁨'" in both
+    assert weather.dust_grade(20, 10) == "좋음" and weather.dust_grade(40, 40) == "나쁨" and weather.dust_grade(None, None) == ""
+    for s in ("미세먼지 어때", "바람 많이 불어?", "쌀쌀해?", "마스크 써야 돼?", "공기 질 어때"):
+        assert weather.asks_weather(s), s
+    assert weather.place_in("바람 많이 불어?") == "" and weather.place_in("부산 미세먼지 어때") == "부산"
+
+
 def test_web_question_goes_to_pc_when_no_search(hubmod):
     async def go():
         h, calls = make(hubmod)

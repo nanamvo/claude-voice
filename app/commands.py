@@ -527,13 +527,21 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
         return Intent("power", {"cmd": "lock"})
 
     # 2-1) 창·설정·클립보드·입력·닫기 같은 PC 조작
+    # '그만 틀어', '유튜브 그만 틀어' = 지금 나오는 걸 멈춤 ('그만'이라는 앱/영상을 찾지 않음). '또 틀어' = 다시 재생
+    if re.fullmatch(r"(이제\s*)?(유튜브|유투브|영상|동영상|노래|음악|그거|이거|그\s*영상|그\s*노래)?\s*(는\s*|좀\s*)?(이제\s*)?그만\s*"
+                    r"(틀어|틀어도\s*돼|재생해|봐|볼래|볼게|들을래|들을게|들어|나와도\s*돼)(\s*(줘|요|주세요))?", t):
+        return Intent("media", {"cmd": "play_pause"})
+    if re.fullmatch(r"(그거\s*|영상\s*|노래\s*)?(또|계속|이어서)\s*(틀어|재생해)(\s*(줘|줄래|요|주세요))?", t):
+        return Intent("media", {"cmd": "play_pause"})
+
     import pc_commands as _pc
     pc = _pc.parse_pc(t, raw)
     if pc:
         return Intent(pc[0], pc[1])
 
     # 2-2) 조용히 (말하는 중이 아닐 때 들어온 '그만', '조용히 해')
-    if re.fullmatch(r"(아\s*)?(그만|그만해|조용히|조용히 해|조용|쉿|됐어|됐어요)(\s*(좀|줘|해 ?줘|요))?", t):
+    if re.fullmatch(r"(아\s*|아니\s*|이제\s*)?(그만|그만해|조용히|조용히 해|조용|쉿|됐어|됐어요|됐다|됐고)(\s*(좀|줘|해 ?줘|요))?"
+                    r"(\s*(그만|그만해|됐어|됐다|말해|말하고|얘기해|이야기해|말\s*안\s*해도\s*돼)(\s*(줘|요))?)?", t):
         return Intent("hush")
 
     # 뭘 할 수 있는지 ('뭐 할 수 있어', '할 줄 아는 거 알려줘')
