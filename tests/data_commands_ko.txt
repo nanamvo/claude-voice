@@ -145,3 +145,10 @@
 오늘 축구 중계 있어?|web_answer
 나한테 왜 그랬냐고 말해 봐|chat
 롤 경기 졌어|chat
+한 번 더 말해 줘|repeat
+다시 말해 줄래|repeat
+잠깐만|hush
+잠깐 기다려 봐|hush
+아 유튜브 멈춰|media
+잠깐만 유튜브 멈춰|media
+야 볼륨 줄여|volume
