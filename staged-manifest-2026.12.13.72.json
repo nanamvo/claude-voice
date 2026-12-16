@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.13.72",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.72.zip",
+  "notes": "메모 지우기 바로잡음('방금 메모 지워', '메모 지워 줘'), '같은 거 한 번 더' 알아듣기",
+  "sha256": "cd806466fa1ee9b260c5bc185acccc64810f8d5c2d202a7c5cdea3bebc81b4c7",
+  "size": 954790,
+  "sig": "RTElQ45/ac0SJV0XfsYvHAWsiak9irBmzHrEdQmJGgwKuqc9g7E26Grxf/6mprEIpVjYk2HBWPbDaMnQBOFxBw=="
+}
