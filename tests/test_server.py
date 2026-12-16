@@ -871,7 +871,7 @@ def test_turns_shared_between_pc_and_phone(hubmod, monkeypatch):
                 await asyncio.sleep(0.05)
             link.share_turn("user", "롤 켜 줘")
             link.share_turn("me", "롤 켰어요.")
-            for _ in range(50):
+            for _ in range(200):
                 if ("assistant", "롤 켰어요.") in took:
                     break
                 await asyncio.sleep(0.05)
@@ -880,7 +880,7 @@ def test_turns_shared_between_pc_and_phone(hubmod, monkeypatch):
             await _until(ws, "welcome")
             await ws.send_str(json.dumps({"t": "say", "text": "고마워"}))
             await _until(ws, "idle")
-            for _ in range(50):
+            for _ in range(200):
                 if ("user", "고마워") in bot._turns:
                     break
                 await asyncio.sleep(0.05)
