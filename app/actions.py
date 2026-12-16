@@ -663,6 +663,12 @@ def volume(direction: str, amount: int = 10) -> None:
     """direction: up/down/mute/set. 윈도우 볼륨 키 한 번 = 2%."""
     if direction == "mute":
         press("volume_mute")
+    elif direction in ("mute_on", "mute_off"):
+        # 볼륨 키를 한 번 올렸다 내리면 윈도우는 음소거가 풀림 -> 상태를 모르고도 정확히 켜고 끔
+        press("volume_up")
+        press("volume_down")
+        if direction == "mute_on":
+            press("volume_mute")
     elif direction == "up":
         press("volume_up", max(1, amount // 2))
     elif direction == "down":

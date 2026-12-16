@@ -123,7 +123,7 @@ def test_volume_media():
     assert parse("볼륨 올려줘").params == {"dir": "up", "amount": 10}
     assert parse("소리 좀 줄여").params["dir"] == "down"
     assert parse("볼륨 30으로 맞춰줘").params == {"dir": "set", "amount": 30}
-    assert parse("음소거 해줘 소리").params["dir"] == "mute"
+    assert parse("음소거 해줘 소리").params["dir"] == "mute_on"
     assert parse("다음 곡").params["cmd"] == "next"
 
 

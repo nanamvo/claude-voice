@@ -32,7 +32,7 @@ def test_pause_phrases_are_media():
 def test_next_prev_mute():
     assert parse("유튜브 다음 영상").params == {"cmd": "next"}
     assert parse("이전 영상 틀어줘").params == {"cmd": "prev"}
-    assert parse("음소거 해줘").params == {"dir": "mute"}
+    assert parse("음소거 해줘").params == {"dir": "mute_on"}
 
 
 def test_search_still_works():

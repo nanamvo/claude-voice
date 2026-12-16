@@ -162,3 +162,6 @@
 5분만 더 잘게|reminder_extend
 타이머 얼마나 남았어|reminder_list
 조금만 더 생각해 볼게|chat
+소리 다시 켜|volume
+음소거 풀어 줘|volume
+소리 꺼|volume

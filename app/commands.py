@@ -687,8 +687,11 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
             return Intent("volume", {"dir": "set", "amount": 50})
         if _has(t, "최소", "제일 작게"):
             return Intent("volume", {"dir": "set", "amount": 5})
+        if re.search(r"(음소거|뮤트)\s*(좀\s*)?(풀|해제|끝)", t) or \
+                re.search(r"(소리|볼륨|음량|사운드)\s*(좀\s*)?(다시\s*)?(켜|살려|돌려|나오게|들리게)", t):
+            return Intent("volume", {"dir": "mute_off"})
         if _has(t, "음소거", "뮤트", "꺼", "끄", "없애"):
-            return Intent("volume", {"dir": "mute"})
+            return Intent("volume", {"dir": "mute_on"})
         if _has(t, "올려", "키워", "크게", "높여", "업"):
             big = _has(t, "많이", "확", "엄청", "더 크게")
             return Intent("volume", {"dir": "up", "amount": 20 if big else 10})
@@ -711,7 +714,7 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     if re.fullmatch(r"(다른\s*)?창\s*(좀\s*)?(바꿔|넘겨|전환해?)\s*(줘)?", t):
         return Intent("hotkey", {"keys": ["alt", "tab"], "say": "창을 바꿨어요."})
     if re.fullmatch(r"(음소거|뮤트)( ?해| ?해 ?줘| ?좀 해 ?줘)?", t):
-        return Intent("volume", {"dir": "mute"})
+        return Intent("volume", {"dir": "mute_on"})
 
     # 7-9) 업데이트
     if _has(t, "업데이트") and _has(t, "확인", "있어", "해 줘", "해줘", "해봐", "해 봐", "찾아", "받아"):

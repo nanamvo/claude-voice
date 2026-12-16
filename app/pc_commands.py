@@ -73,7 +73,7 @@ def parse_pc(t: str, raw: str):
     if re.fullmatch(r"(소리|볼륨)?\s*(좀\s*)?(조금\s*)?더\s*(작게|줄여|낮춰|내려)\s*(해|틀어)?" + _TAIL, t):
         return "volume", {"dir": "down", "amount": 10}
     if re.fullmatch(r"(음소거|뮤트)\s*(좀\s*)?(풀어|해제|꺼|끝)\s*(해)?" + _TAIL, t):
-        return "volume", {"dir": "mute"}
+        return "volume", {"dir": "mute_off"}
     # 'X 노래 틀어줘' -> 유튜브에서 바로 재생 ('노래 틀어줘'처럼 무엇인지 없으면 AI 가 앞말을 보고 고름)
     m = re.fullmatch(r"(.+?)\s*(의\s*)?(노래|음악|곡|플리|플레이리스트|뮤비|뮤직비디오)\s*(좀\s*)?(하나\s*)?(틀어|재생해|재생|들려)" + _TAIL, t)
     if m and not re.search(r"(에서|으로|로)(\s|$)", m.group(1)) and not re.fullmatch(r"(그|저|이|아까|아까 그|방금|그런|아무|아무거나|다른|다음|이전|그 다음)", m.group(1).strip()):

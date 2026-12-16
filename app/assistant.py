@@ -1463,11 +1463,11 @@ class Assistant:
                 self._say("화면을 잠글게요.")
         elif k == "volume":
             actions.volume(p["dir"], p.get("amount", 10))
-            back = {"up": "down", "down": "up", "mute": "mute"}.get(p["dir"])
+            back = {"up": "down", "down": "up", "mute": "mute", "mute_on": "mute_off", "mute_off": "mute_on"}.get(p["dir"])
             if back:
                 amt = p.get("amount", 10)
                 self._set_undo("소리 원래대로", lambda: actions.volume(back, amt))
-            self._say({"up": "소리 키웠어요.", "down": "소리 줄였어요.", "mute": "음소거를 바꿨어요.",
+            self._say({"up": "소리 키웠어요.", "down": "소리 줄였어요.", "mute": "음소거를 바꿨어요.", "mute_on": "음소거했어요.", "mute_off": "소리 다시 켰어요.",
                        "set": f"볼륨 {p.get('amount')}으로 맞췄어요."}[p["dir"]])
         elif k == "media":
             u = getattr(self, "_undo", None)

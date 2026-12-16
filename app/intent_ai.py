@@ -68,7 +68,7 @@ TOOLS = [
     _fn("image", "사진 찾아서 화면에 띄우기", {"query": _S}, ["query"]),
     _fn("media", "재생 중인 음악·영상 조작", {"cmd": {"type": "string", "enum": ["play_pause", "next", "prev", "stop"]}},
         ["cmd"]),
-    _fn("volume", "PC 볼륨", {"dir": {"type": "string", "enum": ["up", "down", "mute", "set"]},
+    _fn("volume", "PC 볼륨", {"dir": {"type": "string", "enum": ["up", "down", "mute_on", "mute_off", "mute", "set"]},
                              "amount": {"type": "integer"}}, ["dir"]),
     _fn("reminder", "알림·타이머 맞추기. after_minutes 또는 at(24시간 HH:MM) 중 하나",
         {"after_minutes": {"type": "integer"}, "at": _S, "label": _S}),
@@ -516,7 +516,7 @@ def to_intents(calls: list[tuple[str, dict]], text: str):
             out.append(("image", {"query": _s(a["query"], 60), "ask": False}))
         elif name == "media" and a.get("cmd") in ("play_pause", "next", "prev", "stop"):
             out.append(("media", {"cmd": a["cmd"]}))
-        elif name == "volume" and a.get("dir") in ("up", "down", "mute", "set"):
+        elif name == "volume" and a.get("dir") in ("up", "down", "mute_on", "mute_off", "mute", "set"):
             try:
                 amt = int(a.get("amount") or (50 if a["dir"] == "set" else 10))
             except (TypeError, ValueError):

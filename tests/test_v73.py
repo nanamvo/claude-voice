@@ -230,3 +230,21 @@ def test_extend_and_left_commands():
     assert parse("타이머 얼마나 남았어").kind == "reminder_list"
     assert parse("타이머 얼마나 남았어").params["left"] is True
     assert parse("알림 뭐 있어").params.get("left") is False
+
+
+def test_mute_is_explicit_on_or_off():
+    assert parse("음소거 해 줘").params["dir"] == "mute_on"
+    assert parse("소리 꺼").params["dir"] == "mute_on"
+    for s in ("음소거 풀어 줘", "음소거 해제", "소리 다시 켜", "소리 켜 줘", "뮤트 풀어"):
+        assert parse(s).params["dir"] == "mute_off", s
+
+
+def test_mute_keys_set_state_without_knowing_it(monkeypatch):
+    import actions
+    pressed = []
+    monkeypatch.setattr(actions, "press", lambda k, n=1: pressed.append(k))
+    actions.volume("mute_on")
+    assert pressed == ["volume_up", "volume_down", "volume_mute"]
+    pressed.clear()
+    actions.volume("mute_off")
+    assert pressed == ["volume_up", "volume_down"]

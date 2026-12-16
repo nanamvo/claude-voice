@@ -659,7 +659,7 @@ class Brain:
 - hotkey: 단축키, '+'로 연결 (예: ctrl+shift+t, win+d, alt+tab)
 - type_text: 입력할 글자
 - media: play_pause / next / prev / stop 중 하나
-- volume: up / down / mute / set:숫자
+- volume: up / down / mute_on(음소거) / mute_off(음소거 풀기) / set:숫자
 - say: 소리 내어 말할 문장
 - wait: 기다릴 초 (숫자)
 - youtube: 유튜브 검색어 (빈 문자열이면 유튜브 첫 화면)
