@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.13.71",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.13.71.zip",
+  "notes": "'○○ 틀어줘'가 프로그램이 아니면 영상으로 틀기, '내일 회의 몇 시야'·'몇 도야'·'메모 한 거 읽어 줘'·'방금 뭐라고' 알아듣기",
+  "sha256": "2508358bff5fe9217507201e8e48e9f012e6aab34cf352de1f1db47840b021bb",
+  "size": 954194,
+  "sig": "M4I/obkYf7+twaymsyvAKVNCO9reex5n0k+LSaFIXUPJi9AwXJF4HkoioaNV94uyFoOJTao2axkni3PnKdZ7BA=="
+}
