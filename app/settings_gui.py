@@ -1385,6 +1385,54 @@ class SettingsWindow:
         self._srv_old = fb.api_key("CLAUDE_SERVER_TOKEN")
         self.e_srvtok = self._entry(row, self._srv_old, show="•", width=34)
         self.e_srvtok.pack(side="left", padx=6)
+        r = self._row(t, "휴대폰 연결",
+                      "번호 받기를 누르고, 휴대폰에서 서버 주소로 들어가 이 6자리를 넣으면 연결돼요. "
+                      "5분 동안 한 번만 쓸 수 있어요. 남에게 보여 주지 마세요.")
+        row = ttk.Frame(r)
+        row.pack(fill="x", pady=(4, 0))
+        self.b_pair = ttk.Button(row, text="번호 받기", command=self._pair_code)
+        self.b_pair.pack(side="left")
+        self.l_pair = ttk.Label(row, text="", style="Sub.TLabel")
+        self.l_pair.pack(side="left", padx=10)
+        self._pair_job = None
+
+    def _pair_code(self):
+        """서버에서 6자리 연결 번호를 받아 보여 줌 (창이 멈추지 않게 따로 받음)."""
+        import threading
+        import server_link
+        url, tok = self.e_srv.get().strip(), self.e_srvtok.get().strip()
+        if not server_link.http_url(url) or not tok:
+            self.l_pair.configure(text="https 로 시작하는 서버 주소와 접속 열쇠를 먼저 넣어 주세요.")
+            return
+        self.l_pair.configure(text="받는 중…")
+        self.b_pair.state(["disabled"])
+
+        def work():
+            got = server_link.pair_code(url, tok)
+            try:
+                self.after(0, lambda: self._show_pair(got))
+            except Exception:  # noqa: BLE001
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_pair(self, got):
+        self.b_pair.state(["!disabled"])
+        if self._pair_job:
+            self.after_cancel(self._pair_job)
+            self._pair_job = None
+        if not got:
+            self.l_pair.configure(text="번호를 못 받았어요. 서버 주소와 열쇠를 확인해 주세요.")
+            return
+        code, left = got
+
+        def tick(n=left):
+            if n <= 0:
+                self.l_pair.configure(text="시간이 지났어요. 다시 받아 주세요.")
+                self._pair_job = None
+                return
+            self.l_pair.configure(text=f"{code[:3]} {code[3:]}   ({n // 60}:{n % 60:02d})")
+            self._pair_job = self.after(1000, tick, n - 1)
+        tick()
 
     def _voice_stats(self):
         try:

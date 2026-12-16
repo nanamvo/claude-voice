@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import socket
 import threading
 
@@ -29,6 +30,35 @@ def ws_url(server_url: str) -> str:
     if u.startswith(("ws://", "wss://")):
         return u if u.endswith("/ws") else u + "/ws"
     return ""
+
+
+def http_url(server_url: str) -> str:
+    """https 주소만 (열쇠를 실어 보내니까). 시험용으로 이 PC 안(localhost)은 http 도 됨."""
+    u = (server_url or "").strip().rstrip("/")
+    if u.startswith("wss://"):
+        u = "https://" + u[6:]
+    u = re.sub(r"/ws$", "", u)
+    if u.startswith("https://") or re.match(r"http://(localhost|127\.0\.0\.1)(:\d+)?$", u):
+        return u
+    return ""
+
+
+def pair_code(server_url: str, tok: str, timeout: float = 8) -> tuple[str, int] | None:
+    """휴대폰을 붙일 6자리 번호 (서버가 5분 동안 한 번만 받아 줌). 안 되면 None. 열쇠 값은 기록하지 않음."""
+    import urllib.request
+    base = http_url(server_url)
+    if not base or not tok:
+        return None
+    req = urllib.request.Request(base + "/api/pair/new", data=b"", method="POST",
+                                 headers={"Authorization": "Bearer " + tok})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            d = json.loads(r.read().decode("utf-8"))
+        code = str(d.get("code", ""))
+        return (code, int(d.get("sec", 300))) if re.fullmatch(r"\d{6}", code) else None
+    except Exception as e:  # noqa: BLE001
+        log.info("연결 번호 받기 실패: %s", type(e).__name__)
+        return None
 
 
 def token() -> str:
