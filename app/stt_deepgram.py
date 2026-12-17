@@ -89,6 +89,7 @@ class DeepgramSTT:
         self._told: set[str] = set()
         self.last_ms = 0
         self.last_error = ""
+        self.last_words: list[tuple[str, float]] = []
 
     # ---------------------------------------------------------------- 상태
     def key(self) -> str:
@@ -157,6 +158,7 @@ class DeepgramSTT:
         """받아쓴 글. 못 하면 None (호출한 쪽이 PC 받아쓰기로 넘어감)."""
         if not self.usable() or not audio or len(audio) < RATE * 2 * 0.3:
             return None
+        self.last_words = []
         key = self.key()
         terms = pick_terms(list(self._terms_getter() or []))[:self._term_cap]
         body = wav_bytes(audio)
@@ -198,9 +200,15 @@ class DeepgramSTT:
             return None
         self._backoff, self.last_error, self._net_fails = 20.0, "", 0
         try:
-            text = transcript_of(json.loads(raw.decode("utf-8")))
+            data = json.loads(raw.decode("utf-8"))
         except ValueError:
             return None
+        text = transcript_of(data)
+        try:
+            import low_conf
+            self.last_words = low_conf.words_of(data)   # 낱말별 자신감 (자신감 낮은 이름은 되묻기용)
+        except Exception:  # noqa: BLE001
+            self.last_words = []
         log.info("Deepgram %dms", self.last_ms)
         return text or None
 

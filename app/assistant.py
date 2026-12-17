@@ -19,6 +19,7 @@ import correct
 import heard_log
 import history
 import live_vocab
+import low_conf
 import kakao
 import learned as learned_store
 import notify
@@ -520,6 +521,7 @@ class Assistant:
             t = time.time()
             text = self.cloud.transcribe(audio)
             self._last_engine = "deepgram" if text else ""
+            self._hw().set(getattr(self.cloud, "last_words", None) or [] if text else [])
             if text:
                 ms = int((time.time() - t) * 1000)
                 self._heard_meta.update(engine="deepgram", ms=ms)
@@ -528,6 +530,7 @@ class Assistant:
                     self._timing["stt"] = "deepgram"
                 return text
         self._last_engine = ""
+        self._hw().set([])
         if self.stt:
             t = time.time()
             text = self.stt.transcribe(audio)
@@ -1025,6 +1028,64 @@ class Assistant:
         extra += [str(c) for c in (self.settings.get("contacts") or {}).keys()] \
             if isinstance(self.settings.get("contacts"), dict) else []
         return live_vocab.gather(extra)
+
+    def _hw(self) -> "low_conf.Heard":
+        hw = getattr(self, "_heard_words", None)
+        if hw is None:
+            hw = self._heard_words = low_conf.Heard()
+        return hw
+
+    def _low_conf_ask(self, intent: Intent, text: str) -> bool:
+        """받아쓰기가 대상 이름을 자신 없게 들었으면 실행하지 않고 "○○ 맞아요?" (기준은 자동)."""
+        words = self._hw().take()
+        if not words or not self.settings.get("low_conf_ask", True) or intent.kind not in low_conf.TARGET_KEYS:
+            return False
+        try:
+            names = self._names_for_snap()
+            names += [str(a.get("name") or "") for a in (self.settings.get("apps") or []) if isinstance(a, dict)]
+            target = low_conf.should_ask(intent.kind, intent.params, words, names)
+        except Exception:  # noqa: BLE001
+            log.exception("자신감 확인 실패")
+            return False
+        if not target:
+            return False
+        key = low_conf.TARGET_KEYS[intent.kind]
+        self.pending = {"type": "low_conf", "intent": Intent(intent.kind, dict(intent.params, _conf_ok=True, _named=True)),
+                        "heard": target, "key": key, "text": text}
+        self._say(f"'{target}' 맞아요?")
+        return True
+
+    def _answer_low_conf(self, pd: dict, text: str) -> bool:
+        """'맞아' -> 그대로 / '아니 ○○' -> 고쳐서 하고 기억 / '아니' -> 다시 말해 달라고."""
+        nt = normalize(text)
+        intent, heard = pd["intent"], pd["heard"]
+        if is_yes(text) or re.search(r"^(맞아|맞아요|그래|그거|그거야|응|어)", nt):
+            low_conf.feedback(True)
+            self.run_intent(intent, pd["text"], True)
+            return True
+        rest = (correction_rest(text) or voice_learn.correction_of(text) or "").strip()
+        rest = re.sub(r"\s*(?:이?라고|이?야|이에요|예요|요)$", "", rest).strip()
+        if re.search(r"(됐어|됐다|취소|그만|하지\s*마)", nt):
+            self._say("알겠어요.")
+            return True
+        if is_no(text) and not rest:
+            low_conf.feedback(False)
+            self._say("네, 다시 한 번 말씀해 주세요.")
+            return True
+        if rest and len(rest) <= 20 and len(rest.split()) <= 3 and rest != heard:
+            low_conf.feedback(False)
+            try:
+                voice_learn.remember_pair((heard, rest))      # 교정 기록: 다음엔 이렇게 알아들음
+                heard_log.note_fix(heard, rest)
+                live_vocab.teach(rest)
+            except Exception:  # noqa: BLE001
+                log.exception("교정 기록 실패")
+            self._terms = (0.0, [])
+            params = dict(intent.params)
+            params[pd["key"]] = rest
+            self.run_intent(Intent(intent.kind, params), pd["text"], True)
+            return True
+        return False
 
     def _snap_name(self, phrase: str) -> dict | None:
         """말한 이름이 아는 이름(가르친 이름·화면·검색·자주 부른 이름)과 소리가 비슷하면 그 이름으로."""
@@ -1548,6 +1609,8 @@ class Assistant:
             return
         if k == "wake_only":
             self._say("네, 말씀하세요.")
+            return
+        if self._low_conf_ask(intent, text):
             return
         if k == "youtube" and not p.get("query") and self._youtube_front():
             return
@@ -2564,6 +2627,8 @@ class Assistant:
                 self.run_intent(Intent(orig.kind, params), pd["text"], True)
                 return True
             return False
+        if typ == "low_conf":
+            return self._answer_low_conf(pd, text)
         if typ in ("close_pick", "close_many"):
             return self._answer_close(pd, text)
         if typ == "voice_samples_ok":
