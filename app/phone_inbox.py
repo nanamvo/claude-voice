@@ -22,7 +22,7 @@ log = logging.getLogger("phone_inbox")
 DOC_NAME = "클로드 비서 PC 명령함"
 MAX_AGE = 15 * 60
 LINE = re.compile(r"#cmd\s+([A-Za-z0-9_-]{3,24})\s+(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z)\s*\|\s*((?:(?!#cmd\s).){1,200})")
-ALLOWED = {"media", "volume", "youtube", "yt_key", "open_app", "open_site", "window", "switch_window",
+ALLOWED = {"close_recent", "media", "volume", "youtube", "yt_key", "open_app", "open_site", "window", "switch_window",
            "reminder", "memo_add", "notify_toggle", "hush", "image_close"}
 POWER = {"shutdown", "restart", "sleep", "lock", "cancel"}
 _ID = re.compile(r"^[A-Za-z0-9_-]{20,80}$")

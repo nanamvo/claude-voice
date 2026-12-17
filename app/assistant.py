@@ -1544,7 +1544,7 @@ class Assistant:
             self._close_recent(self._close_name(text), text)
             return
         if k == "close_recent":
-            self._close_recent(p.get("name", ""), text)
+            self._close_recent(p.get("name") or self._close_name(text), text)
             return
         if k == "wake_only":
             self._say("네, 말씀하세요.")
@@ -2208,6 +2208,13 @@ class Assistant:
                 self._say("바탕화면이에요.")
                 return
             fg = winctl.foreground()
+            if p.get("name") and op in ("min", "max", "restore"):
+                # '크롬 창 내려', '유튜브 최소화' — 앞에 있는 창이 아니라 이름 붙은 창
+                wins, _ = winctl.find(p["name"], apps)
+                if not wins:
+                    self._say(f"켜져 있는 {p['name']} 창을 못 찾았어요.")
+                    return
+                fg = wins[0]
             if op in ("snap_left", "snap_right"):
                 if not fg:
                     self._say("앞에 있는 창을 못 찾았어요.")

@@ -437,18 +437,56 @@ def tidy_request(text: str) -> str:
 # '유튜브 10초 앞으로', '영상 좀 멈춰', '노래 소리 줄여' — 앞에 무엇을(유튜브·영상·노래) 말해도 재생 조작이면 재생 조작으로
 _PLAY_SUBJ = re.compile(r"(유튜브|유투브|youtube|영상|동영상|비디오|노래|음악)\s*(앱|어플)?\s*(에서|을|를|은|는|좀|도)?\s+")
 PLAYBACK = {"media", "yt_key", "yt_speed", "volume"}
+# '잘못 틀어진 것만 닫아줘', '방금 연 거 닫아', '새로 뜬 창 꺼' — 비서가 방금 연 창 하나만 (어느 길로 와도 똑같이)
+RECENT_CLOSE = re.compile(
+    r"(잘못|방금|아까|새로|나중에|마지막(?:에|으로)?|두\s*번째|늦게|막|실수로|엉뚱하게|엉뚱한)\s*"
+    r"(?:틀어진|틀어\s*진|튼|틀은|틀었던|열린|연|열었던|켜진|켠|켰던|뜬|생긴|나온|띄운|들어온)?\s*"
+    r"(?:(?:유튜브|영상|동영상|창|탭|거|것|애|놈|화면)\s*)*(?:만|하나만|하나)?\s*(?:좀\s*)?"
+    r"(?:닫아|꺼|없애|종료|치워)")
+# '다음꺼', '이전꺼' — 끝의 '꺼'가 '끄다'가 아니라 '것'
+_POSS_KKEO = re.compile(r"(다음|이전|전|앞|뒤|내|니|네|저|그|이|요)꺼(?=\s|$)")
+# '크롬 창 위로', '카톡 앞으로', '유튜브 창 내려줘', '크롬 최소화' — 이름 붙은 창 하나를 올리거나 내리기
+_NAMED_WIN = re.compile(
+    r"(?P<name>[가-힣A-Za-z0-9.+]+(?:\s[가-힣A-Za-z0-9.+]+){0,2}?)\s*(?P<chang>창|앱|어플|화면)?\s*(?:을|를|은|는|좀)?\s*"
+    r"(?P<act>맨\s*앞으로|앞으로|맨\s*위로|위로|앞에|최소화|내려|숨겨|치워|뒤로\s*보내|최대화|크게)"
+    r"\s*(?:와|가져와|가져\s*와|올려|꺼내|띄워|해|가|놔|둬|놓아)?\s*(?:줘|주세요|줄래|요|봐)?")
+_NOT_WIN = {"소리", "볼륨", "음량", "밝기", "글씨", "글자", "폰트", "자막", "속도", "배속", "온도", "그", "이", "저", "그거",
+            "이거", "저거", "지금", "현재", "앞", "뒤", "다", "전부", "모두", "10초", "영상", "동영상", "노래", "음악"}
+
+
+def _named_window(t: str) -> Intent | None:
+    m = _NAMED_WIN.fullmatch(t)
+    if not m:
+        return None
+    name, act = m.group("name").strip(), re.sub(r"\s", "", m.group("act"))
+    if name in _NOT_WIN or re.search(r"\d", name) or (act == "크게" and not m.group("chang")):
+        return None
+    if act in ("앞으로", "맨앞으로", "위로", "맨위로", "앞에"):
+        return Intent("switch_window", {"name": name, "front": True})
+    return Intent("window", {"op": "max" if act in ("크게", "최대화") else "min", "name": name})
 
 
 def parse(text: str, learned: list[dict] | None = None) -> Intent:
+    nt = normalize(text)
+    if RECENT_CLOSE.search(nt) and not re.search(r"(분|초|시간)\s*(?:뒤|후)", nt):
+        return Intent("close_recent", {"name": ""})
+    if _POSS_KKEO.search(nt):
+        text = _POSS_KKEO.sub(r"\1 거", nt)
     one = _parse(text, learned)
     if one.kind in PLAYBACK or one.kind == "multi":
         return one
-    t = normalize(text)
-    m = _PLAY_SUBJ.match(t)
-    if m and t[m.end():].strip():
-        rest = _parse(t[m.end():], learned)
-        if rest.kind in PLAYBACK:
-            return rest
+    for t in dict.fromkeys([normalize(text), tidy_request(text) or ""]):
+        m = _PLAY_SUBJ.match(t)
+        if m and t[m.end():].strip():
+            rest = _parse(t[m.end():], learned)
+            if rest.kind in PLAYBACK or (rest.kind == "window" and rest.params.get("op", "").startswith("fullscreen")):
+                return rest
+    stolen_kakao = one.kind == "kakao" and re.fullmatch(r"(창|화면|앱)\s*(뒤로|아래로|밑으로)?", str(one.params.get("topic") or ""))
+    if one.kind in ("chat", "youtube", "close_app", "switch_window", "open_app") or stolen_kakao:
+        for t in dict.fromkeys([normalize(text), tidy_request(text) or ""]):
+            w = _named_window(t) if t else None
+            if w and not (one.kind == "switch_window" and w.kind == "switch_window"):
+                return w
     return one
 
 
