@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.101",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.101.zip",
+  "notes": "말하는 도중 '응·그렇구나' 같은 맞장구에는 계속 말하고, '아니 그게 아니라·그거 말고'라고 하시면 바로 멈추고 들어요.",
+  "sha256": "b711cd04c5806460f83e726fcec9e17ecfdd39b0727c173149d23940046911ff",
+  "size": 1189791,
+  "sig": "aslgeHYAeu1hx5beNfWsCQQCofYh7+EMVlsaGTxWVAZD/aSimupoXn4BW0wAkyvx+Nlmk2r4VVANHtbVAuidDw=="
+}
