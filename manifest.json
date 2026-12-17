@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.16.99",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.99.zip",
-  "notes": "이름을 자신 없게 들었으면 실행 전에 '○○ 맞아요?' 하고 되물어요. '아니 ○○'로 고쳐 주면 기억해요. 기준은 자동이에요.",
-  "sha256": "4250460fe7c75ba858ec49ccb0f6bfa64c8d166c6dada83fff982bc536623631",
-  "size": 1189189,
-  "sig": "K16t6gFvfz9NQ+DAIToD9k5edM1KnCh+0ohv3ihczGX/tIXK+61pLC316ki7O21rDBfsJjjv0AL+fpNCACwOBg=="
+  "version": "2026.12.16.101",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.101.zip",
+  "notes": "말하는 도중 '응·그렇구나' 같은 맞장구에는 계속 말하고, '아니 그게 아니라·그거 말고'라고 하시면 바로 멈추고 들어요.",
+  "sha256": "b711cd04c5806460f83e726fcec9e17ecfdd39b0727c173149d23940046911ff",
+  "size": 1189791,
+  "sig": "aslgeHYAeu1hx5beNfWsCQQCofYh7+EMVlsaGTxWVAZD/aSimupoXn4BW0wAkyvx+Nlmk2r4VVANHtbVAuidDw=="
 }
