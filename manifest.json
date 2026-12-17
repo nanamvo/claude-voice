@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.16.101",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.101.zip",
-  "notes": "말하는 도중 '응·그렇구나' 같은 맞장구에는 계속 말하고, '아니 그게 아니라·그거 말고'라고 하시면 바로 멈추고 들어요.",
-  "sha256": "b711cd04c5806460f83e726fcec9e17ecfdd39b0727c173149d23940046911ff",
-  "size": 1189791,
-  "sig": "aslgeHYAeu1hx5beNfWsCQQCofYh7+EMVlsaGTxWVAZD/aSimupoXn4BW0wAkyvx+Nlmk2r4VVANHtbVAuidDw=="
+  "version": "2026.12.16.103",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.103.zip",
+  "notes": "친구와 이야기할 때 끼어들지 않기: 호출어 없이 들린 말은 나한테 한 말일 때만 대답, '클로드가~' 같은 이야기는 부른 걸로 안 침, 사람끼리 대화 중이면 '클로드'라고 불러야만 대답",
+  "sha256": "5afcc1543fabc22cd2f30cb95175013f95853bd02fac62ad5e3d780dd87167b0",
+  "size": 1195205,
+  "sig": "PTXDGL/xiPGEZKZQYPe5NZ9LaoTfSc8wZlnVuJWhF5EOfMkt+1CvXo04jJfbRHEWABx+2MaUfNRtNqb2p/heCA=="
 }
