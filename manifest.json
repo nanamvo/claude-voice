@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.16.97",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.97.zip",
-  "notes": "말귀: '크롬 창 위로', '카톡 앞으로', '유튜브 창 내려줘', '엑셀 최대화'처럼 이름을 붙여 말하면 그 창만 올리거나 내려요. '다음꺼'를 '끄기'로 잘못 알던 것을 고쳤어요. '잘못 틀어진 것만 닫아줘'는 휴대폰에서 보내도 방금 연 창 하나만 닫아요. '클로드 유튜브 10초 앞으로 빨리'처럼 앞뒤에 말이 붙어도 알아들어요.",
-  "sha256": "ccc7111ee2d88613be138c901a5774a5838261de882dd4a6d5dc5911ac8ac9e4",
-  "size": 1185598,
-  "sig": "L6VSpOtsUZD8wLYfViSU7yWcQKOCL1k8yyX9Lu5W6LppdeFS5fslWTWugw0jdbixpE16u+j4n+34r+AbEz39Cg=="
+  "version": "2026.12.16.99",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.99.zip",
+  "notes": "이름을 자신 없게 들었으면 실행 전에 '○○ 맞아요?' 하고 되물어요. '아니 ○○'로 고쳐 주면 기억해요. 기준은 자동이에요.",
+  "sha256": "4250460fe7c75ba858ec49ccb0f6bfa64c8d166c6dada83fff982bc536623631",
+  "size": 1189189,
+  "sig": "K16t6gFvfz9NQ+DAIToD9k5edM1KnCh+0ohv3ihczGX/tIXK+61pLC316ki7O21rDBfsJjjv0AL+fpNCACwOBg=="
 }
