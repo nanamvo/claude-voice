@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.16.95",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.95.zip",
-  "notes": "휴대폰 연결: 휴대폰의 클로드 비서 페이지에서 'PC에 시키기'로 보낸 부탁(영상·소리·앱·창·알림·메모·전원)을 PC가 몇 분 안에 해요. PC는 지훈님 구글 문서 'PC 명령함'을 읽기만 해요(설정 > 어디서든에서 끌 수 있고 마지막으로 읽은 때가 보여요). 자리를 비웠을 때만 자주 읽어서 Claude 사용량을 아껴요. Tailscale 버튼(끈 상태)도 들어 있어요. 말귀: '유튜브 10초 앞으로', '영상 좀 멈춰', '노래 소리 줄여'처럼 앞에 유튜브·영상·노래를 붙여도 재생 조작으로, '뒤로 감기', '잠깐 조용히 해'도 알아들어요.",
-  "sha256": "66f92ddf58aedf243e68fa7eeaa8e3a50cce7d79cac0cf92b0a3e3344ad34194",
-  "size": 1184385,
-  "sig": "q4bOeAuAjJsuRbfylGm4AxMylS1TVZ0Ex5slGqfvEw8452vQAABwVJahhXKxbjN110W6CHfLea9AYxekQOYqBQ=="
+  "version": "2026.12.16.97",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.97.zip",
+  "notes": "말귀: '크롬 창 위로', '카톡 앞으로', '유튜브 창 내려줘', '엑셀 최대화'처럼 이름을 붙여 말하면 그 창만 올리거나 내려요. '다음꺼'를 '끄기'로 잘못 알던 것을 고쳤어요. '잘못 틀어진 것만 닫아줘'는 휴대폰에서 보내도 방금 연 창 하나만 닫아요. '클로드 유튜브 10초 앞으로 빨리'처럼 앞뒤에 말이 붙어도 알아들어요.",
+  "sha256": "ccc7111ee2d88613be138c901a5774a5838261de882dd4a6d5dc5911ac8ac9e4",
+  "size": 1185598,
+  "sig": "L6VSpOtsUZD8wLYfViSU7yWcQKOCL1k8yyX9Lu5W6LppdeFS5fslWTWugw0jdbixpE16u+j4n+34r+AbEz39Cg=="
 }
