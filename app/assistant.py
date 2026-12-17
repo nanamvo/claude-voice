@@ -59,6 +59,13 @@ FAST_INTENTS = {"hotkey", "volume", "media", "time", "date", "reminder_list", "r
                 "game_choose", "open_app", "open_site", "power", "learned", "ui", "image_close"}
 
 # 말하는 도중 "클로드, 그만" 할 때 '그만' 자리에 오는 말
+# 말하는 도중 '응·그래' 같은 맞장구는 끼어들기가 아님 (계속 말함)
+BACKCHANNEL = {"응", "웅", "어", "어어", "음", "음음", "네", "넹", "예", "그래", "그렇구나", "그치", "맞아", "맞네", "오", "오오",
+               "아하", "아", "헐", "대박", "진짜", "ㅇㅇ", "ㅇㅋ", "오케이", "okay", "ok", "좋아", "그렇지", "그래그래", "응응"}
+# 고쳐 말하려는 말 ('아니 그게 아니라', '그거 말고') -> 하던 말을 멈추고 들음 (끝내지는 않음)
+REDIRECT_1 = {"아니", "아니야", "아니요", "아냐", "아닌데", "아니아니", "아니라고"}
+REDIRECT_2 = {"그게아니라", "그게아니고", "그거말고", "그거아니고", "그거아니라", "그말고", "이거말고", "저거말고", "다른거",
+              "잘못들었어", "잘못알아들었어"}
 STOP_RE = re.compile(r"^(그만|그만해|그만해요|그만해줘|그만그만|멈춰|멈춰요|멈춰줘|멈춰봐|스톱|스탑|스톱해|스탑해|됐어|됐어요|조용|조용히|조용히해|쉿|닥쳐|잠깐|잠깐만|잠깐만요|잠시만|잠시만요)$")
 
 # 검색·질문은 화면 조작으로 보내지 않음 (AI 가 @computer 를 붙여도)
@@ -392,6 +399,21 @@ class Assistant:
             if len(toks) >= n and self._is_stop(last) and last.replace(" ", "") not in cur_flat:
                 self._barge(text, end=True)
                 return
+        hit = self._redirect_in(toks[-4:], cur_flat)
+        if hit:
+            log.info("고쳐 말하려는 것 같아 하던 말 멈춤: %r", hit)
+            self._barge(text, end=False)
+
+    @staticmethod
+    def _redirect_in(tail: list[str], cur_flat: str) -> str:
+        """끝 몇 낱말에 '아니 그게 아니라' 같은 고쳐 말하기가 있으면 그 말 (맞장구·지금 읽는 문장 속 말은 뺌)."""
+        tail = [t for t in tail if t not in BACKCHANNEL]
+        for i, t in enumerate(tail):
+            two = "".join(tail[i:i + 2])
+            for cand in ((two,) if len(tail) > i + 1 else ()) + (t,):
+                if (cand in REDIRECT_2 or cand in REDIRECT_1) and cand not in cur_flat:
+                    return cand
+        return ""
 
     def _aec_on(self) -> bool:
         """메아리 제거가 지금 스피커 소리를 받아서 지우는 중이면, 헤드셋처럼 '그만'만으로도 멈춰도 안전."""
@@ -462,7 +484,9 @@ class Assistant:
             return False
         w = find_wake(text, self._wake_words(), self._threshold())
         rest = (w[0] if w else text).strip()
-        return not normalize(rest) or self._is_stop(rest)
+        flat = normalize(rest).replace(" ", "")
+        # '아니'·'그거 말고'만 남은 꼬리도 버림 (멈추고 듣는 중이라 바로 이어서 하실 말씀을 기다림)
+        return not flat or self._is_stop(rest) or flat in REDIRECT_1 or flat in REDIRECT_2
 
     # ------------------------------------------------------------ 반응 시간 재기
     def _start_timing(self, seg: Segment, path: str) -> None:

@@ -210,3 +210,52 @@ def test_assistant_cancel(monkeypatch, ans):
     a.run_intent = lambda intent, text, fu: ran.append(intent)
     a.handle_text(ans, follow_up=True)
     assert not ran and a.said[-1] == "알겠어요."
+
+
+# ---------------------------------------------------------------- 말하는 도중: 맞장구는 계속, 고쳐 말하면 멈춤
+# (구글 'Gemini Live Duplex 1' 릴스의 아이디어: '응'에는 안 멈추고 진짜 끼어들기에만 멈춤 — 우리 PC 안에서만)
+def _talking(monkeypatch):
+    a = _assistant(monkeypatch)
+    a.stopped = []
+    monkeypatch.setattr(a, "_barge", lambda text, end: a.stopped.append(end))
+    a._headset = lambda: True
+    a.speaker.current = "오늘 서울은 맑고 낮 기온은 12도예요."
+    return a
+
+
+@pytest.mark.parametrize("heard", ["응", "응 응", "어어", "그렇구나", "아하", "오 대박", "맞아 맞아", "음 그래"])
+def test_backchannel_keeps_talking(monkeypatch, heard):
+    a = _talking(monkeypatch)
+    a._on_barge(heard, 3.0)
+    assert a.stopped == []
+
+
+@pytest.mark.parametrize("heard", ["아니", "아니 그게 아니라", "응 근데 그거 말고", "아니야 잠깐 엣지로", "그거 아니고 엑셀",
+                                   "어 아니 다른 거", "잘못 들었어"])
+def test_redirect_stops_and_listens(monkeypatch, heard):
+    a = _talking(monkeypatch)
+    a._on_barge(heard, 3.0)
+    assert a.stopped and a.stopped[0] in (False, True), heard
+    if "잠깐" not in heard:
+        assert a.stopped == [False]                 # 끝내지 않고 듣기
+
+
+def test_redirect_needs_loud_voice_and_not_own_words(monkeypatch):
+    a = _talking(monkeypatch)
+    a._on_barge("아니 그게 아니라", 1.2)              # 스피커 소리 크기
+    assert a.stopped == []
+    a.speaker.current = "아니요, 그게 아니라 내일이에요."
+    a._on_barge("그게 아니라", 3.0)                   # 비서가 읽는 문장 속 말
+    assert a.stopped == []
+    a.speaker.current = "오늘 맑아요."
+    a._headset = lambda: False
+    a._aec_on = lambda: False
+    a._on_barge("아니 그게 아니라", 3.0)              # 스피커로 들을 땐 '클로드'로만
+    assert a.stopped == []
+
+
+def test_bare_redirect_tail_is_not_a_command(monkeypatch):
+    a = _assistant(monkeypatch)
+    a._barge_at = time.time()
+    assert a._barge_leftover("아니") and a._barge_leftover("그거 말고")
+    assert not a._barge_leftover("아니 엣지로 열어")
