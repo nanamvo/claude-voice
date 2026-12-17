@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.99",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.99.zip",
+  "notes": "이름을 자신 없게 들었으면 실행 전에 '○○ 맞아요?' 하고 되물어요. '아니 ○○'로 고쳐 주면 기억해요. 기준은 자동이에요.",
+  "sha256": "4250460fe7c75ba858ec49ccb0f6bfa64c8d166c6dada83fff982bc536623631",
+  "size": 1189189,
+  "sig": "K16t6gFvfz9NQ+DAIToD9k5edM1KnCh+0ohv3ihczGX/tIXK+61pLC316ki7O21rDBfsJjjv0AL+fpNCACwOBg=="
+}
