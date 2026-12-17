@@ -114,6 +114,7 @@ def test_quick_repeat_learns_quietly(monkeypatch):
 def test_segment_audio_reaches_last_heard(monkeypatch):
     a = _assistant(monkeypatch)
     a.awake_until = time.time() + 30
+    a._turn_done_at = time.time()       # 방금 불렀거나 대답한 뒤
     seg = Segment("오늘 기분 어때", AUDIO, time.time(), time.time(), time.time())
     a.handle_segment(seg)
     assert a._last_heard and a._last_heard["audio"] == AUDIO

@@ -12,6 +12,7 @@ import time
 from datetime import datetime
 
 import actions
+import addressed
 import aec
 import app_finder
 import computer_agent
@@ -399,7 +400,8 @@ class Assistant:
             if len(toks) >= n and self._is_stop(last) and last.replace(" ", "") not in cur_flat:
                 self._barge(text, end=True)
                 return
-        hit = self._redirect_in(toks[-4:], cur_flat)
+        # 사람끼리 이야기하는 중이면 친구의 '아니'에 멈추지 않음 ('그만'·'클로드'는 그대로)
+        hit = "" if self._gate().chatter() else self._redirect_in(toks[-4:], cur_flat)
         if hit:
             log.info("고쳐 말하려는 것 같아 하던 말 멈춤: %r", hit)
             self._barge(text, end=False)
@@ -609,7 +611,12 @@ class Assistant:
             w = find_wake(seg.text, self._wake_words(), self._threshold())
             if not w and getattr(seg, "wake_hit", False):
                 w = self._wake_rescue(seg)
+            if w and addressed.wake_mention(seg.text, self._wake_words()):
+                log.info("'클로드' 이야기를 한 것 같아 부른 걸로 안 침: %r", seg.text)
+                w = None
             if not w:
+                if normalize(seg.text):
+                    self._gate().note_ambient()
                 if getattr(self, "tune", None) is not None and find_wake(seg.text, self._wake_words(),
                                                                          self._threshold() - 0.12):
                     self.tune.near_miss()
@@ -621,6 +628,7 @@ class Assistant:
             self.ui.show("listening")
             self._extend()
             self._follow_turns = 0
+            self._turn_done_at = time.time()
             fast = self._fast_intent(w[0]) if self._vosk_sure(seg) else None
             if fast:
                 self._start_timing(seg, "빠른 명령")
@@ -632,6 +640,12 @@ class Assistant:
             text = self._transcribe(seg)
             if self._false_wake(seg, text):
                 return
+            if addressed.wake_mention(text, self._wake_words()):
+                log.info("'클로드' 이야기를 한 것 같아 무시: %r", text)
+                self._timing = None
+                self.awake_until = 0
+                self._hide() if not self.pending else None
+                return
             w2 = find_wake(text, self._wake_words(), 0.7 if not getattr(seg, "wake_hit", False) else 0.6)
             if w2:
                 command = w2[0]
@@ -640,6 +654,10 @@ class Assistant:
             else:
                 command = text  # Whisper 가 호출어를 빼고 적은 경우
             log.info("호출됨: vosk=%r whisper=%r -> %r", seg.text, text, command)
+            self._turn_done_at = time.time()    # '클로드' 하고 잠깐 쉬었다 말해도 나한테 한 말
+            self._gate().addressed_now()
+            if command:
+                self._gate().woke_with(command)
             if not command or similarity(normalize(command), "클로드") > 0.7:
                 self._timing = None
                 if self._still_talking():
@@ -655,7 +673,11 @@ class Assistant:
             self._prev_awake_until = self.awake_until
             self._extend()
             w = find_wake(seg.text, self._wake_words(), 0.7)
+            if w and addressed.wake_mention(seg.text, self._wake_words()):
+                w = None
             fast = self._fast_intent(w[0] if w and w[0] else seg.text) if self._vosk_sure(seg) else None
+            if fast and not w and not self._addressed(seg.text, command=True)[0]:
+                fast = None     # 호출어 없이 들린 말은 나한테 한 말일 때만 바로 실행 (정확한 받아쓰기로 한 번 더 봄)
             if fast:
                 self._start_timing(seg, "빠른 명령")
                 log.info("이어듣기 빠른 명령: %r -> %s", seg.text, fast.kind)
@@ -666,6 +688,8 @@ class Assistant:
             self._start_timing(seg, "받아쓰기")
             text = self._transcribe(seg)
             w = find_wake(text, self._wake_words(), 0.7)
+            if w and addressed.wake_mention(text, self._wake_words()):
+                w = None
             if w:
                 text = w[0] or text
             log.info("이어듣기: %r", text)
@@ -676,9 +700,57 @@ class Assistant:
             if not w and self._follow_up_blocked(text):
                 self._timing = None
                 return
+            if not w:
+                ok, why = self._addressed(text)
+                if not ok:
+                    self._not_for_me(text, why)
+                    return
+            else:
+                self._gate().addressed_now()
+                self._gate().woke_with(text)
             self._cur_audio = seg.audio
             self._follow_turns = getattr(self, "_follow_turns", 0) + (0 if w else 1)
             self.handle_text(text, follow_up=not bool(w))
+
+    # ------------------------------------------------------------ 나한테 한 말인지 (옆 사람과 대화할 때 조용히)
+    def _gate(self) -> "addressed.Gate":
+        g = getattr(self, "_addr_gate", None)
+        if g is None:
+            try:
+                path = data_dir() / "addressed.json"
+            except Exception:  # noqa: BLE001
+                path = None
+            g = self._addr_gate = addressed.Gate(path)
+        return g
+
+    def _addressed(self, text: str, command: bool | None = None) -> tuple[bool, str]:
+        """호출어 없이 들린 말이 나한테 한 말인지 (이어듣기 중)."""
+        if not self.settings.get("addressed_check", True):
+            return True, "끔"
+        if command is None:
+            try:
+                command = parse(text, learned_store.load()).kind != "chat"
+            except Exception:  # noqa: BLE001
+                command = False
+        sp_end = float(getattr(self.speaker, "last_spoke_end", 0.0) or 0.0)
+        since = time.time() - max(sp_end, float(getattr(self, "_turn_done_at", 0.0) or 0.0))
+        speaking = getattr(self.speaker, "speaking", None)
+        if speaking is not None and speaking.is_set():
+            since = 0.0
+        asked = addressed.asked_question(getattr(self, "_last_reply", "") or "")
+        return self._gate().decide(text, since, asked, bool(self.pending), bool(command))
+
+    def _not_for_me(self, text: str, why: str) -> None:
+        """나한테 한 말이 아님: 대답하지 않고, 그 말 때문에 늘린 대화 시간도 되돌림.
+        사람끼리 이야기하는 게 잡히면 이어듣기를 닫음 (다시 '클로드'라고 부르면 대답)."""
+        log.info("나한테 한 말이 아닌 것 같아 조용히 넘김(%s): %r", why, text)
+        self._timing = None
+        self._heard_meta = None
+        self._undo_extend()
+        if self._gate().note_other(text):
+            self._end_conversation(silent=True)
+        elif not self.pending:
+            self.ui.show("listening")
 
     def _alt_text(self, text: str = "") -> str:
         """방금 문장을 Vosk 가 들은 모양 (10초 안, 정확한 받아쓰기와 꽤 다를 때만 AI 에 같이 보냄)."""
@@ -1295,6 +1367,7 @@ class Assistant:
         return text, intent
 
     def _after_reply(self) -> None:
+        self._turn_done_at = time.time()
         if self._notice and not self.pending:
             msg, self._notice = self._notice, None
             self._say(msg)
@@ -2982,7 +3055,7 @@ class Assistant:
                 else self.brain.chat_stream(text, follow_up, state),
                 on_sentence=lambda so_far: self.ui.show("speaking", user_text=self._by_label(text, state),
                                                         reply=so_far),
-                filler=filler, filler_after=float(self.settings.get("filler_after_sec", 1.8)),
+                filler=filler, filler_after=float(self.settings.get("filler_after_sec", 1.8)) + (1.0 if follow_up else 0.0),
                 status=self.settings.get("status_phrase", "찾는 중이에요. 조금만 더 기다려 주세요."),
                 status_after=float(self.settings.get("status_after_sec", 8)),
                 give_up_after=float(self.settings.get("answer_timeout_sec", 30)),
@@ -3017,6 +3090,8 @@ class Assistant:
                 self._timing = None
                 self._ignored = getattr(self, "_ignored", 0) + 1
                 self._undo_extend()
+                if self._gate().note_other(text):
+                    self._ignored = 2
                 if getattr(self.speaker, "filler_said", False):
                     self.ui.show("listening", reply="제게 하신 말씀이 아닌 것 같아서 넘어갔어요")
                 else:
@@ -3030,6 +3105,7 @@ class Assistant:
                 return
             if (spoken or "").strip():
                 self._ignored = 0
+                self._gate().addressed_now()
             if record and (spoken or "").strip() and act not in ("ignore", "end"):
                 self._remember("chat", text, text, "", {"answer": spoken.strip()[:400]})
             if not (spoken or "").strip() and act != "computer":
@@ -3691,7 +3767,11 @@ class Assistant:
 
     def _extend(self) -> None:
         self._last_activity = time.time()
-        self.awake_until = time.time() + float(self.settings.get("conversation_timeout_sec", 25))
+        sec = float(self.settings.get("conversation_timeout_sec", 25))
+        g = getattr(self, "_addr_gate", None)
+        if g is not None and g.chatter():
+            sec = min(sec, 12.0)    # 사람끼리 이야기하는 중이면 대답 뒤 짧게만 들음
+        self.awake_until = time.time() + sec
 
     def _hide(self, force: bool = False) -> None:
         """노치 숨기기. 말하는 중이거나 막 말을 마쳤으면 바로 숨기지 않음 (벽 보고 말하는 것처럼 보이지 않게).

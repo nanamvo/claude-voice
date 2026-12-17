@@ -108,8 +108,9 @@ def test_glossary_hint_for_slang_but_reply_rules_stay_polite():
     assert "따라 쓰지 않는다" in brain_mod.STREAM_RULES
 
 
-def test_short_reactions_are_not_ignored_by_rules():
-    assert "짧은 반응은 너한테 한 말" in brain_mod.STREAM_RULES
+def test_short_reactions_only_answered_when_they_answer_my_question():
+    # 2026-12-17 지훈: 친구와 대화할 때 마구 반응 -> 짧은 반응은 내 질문의 대답일 때만
+    assert "네가 방금 물어본 것에 대한 대답일 때만" in brain_mod.STREAM_RULES
 
 
 # ------------------------------------------------------------------ 확실한 멈춤

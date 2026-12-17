@@ -1,0 +1,221 @@
+"""'나한테 한 말인가'를 가려서, 옆 사람과 이야기할 때 끼어들지 않게 (우리 코드).
+
+친구와 대화할 때 비서가 아무 말에나 대답하던 문제의 공통 원인:
+1. 호출 뒤 이어듣기(25초) 동안 들린 말은 누가 누구에게 한 말이든 다 비서 몫으로 처리함.
+2. '클로드가 그러는데', '클로드한테 물어봐'처럼 비서 '이야기'를 해도 부른 것으로 침.
+3. '아 진짜?', 'ㅋㅋ' 같은 짧은 반응에도 AI 가 대답함.
+4. 비서가 말하는 중 친구가 '아니'라고 하면 고쳐 말하는 줄 알고 멈춤.
+
+여기서는:
+- 호출어 없이 들린 말은 '나한테 한 말'일 때만 받음:
+  기다리던 질문의 대답 / 내 대답 직후(창 안) 한 말 / 그 뒤라도 분명한 부탁 말투의 명령.
+- 나한테 한 말이 아닌 게 짧은 사이에 두 번 들리면 '사람끼리 대화 중'으로 보고 이어듣기를 닫음.
+  그동안은 '클로드'라고 불러야만 대답하고, 고쳐 말하기 끼어들기도 끔.
+- 기준(내 대답 뒤 몇 초까지 받을지)은 자동: 넘긴 말을 곧바로 '클로드 ...'로 다시 하면 넓히고,
+  사람끼리 대화가 잡히면 조금 좁힘. 기록은 이 PC 안 파일(addressed.json)에 숫자만.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+import time
+
+from text_utils import WAKE_VARIANTS_EXTRA, normalize, similarity
+
+log = logging.getLogger("addressed")
+
+WINDOW = 8.0            # 내 대답이 끝나고 이 초 안에 한 말은 나한테 한 말로 봄 (자동으로 5~14초)
+WIN_MIN, WIN_MAX = 5.0, 14.0
+CHATTER_GAP = 30.0      # 이 초 안에 '나한테 한 말 아님'이 두 번이면 사람끼리 대화 중
+CHATTER_HOLD = 90.0     # 그 뒤 이 초 동안은 불러야만 대답
+
+# 비서 '이야기'를 할 때 붙는 토씨 ('클로드가', '클로드한테'). 부를 때 쓰는 '야·아·님·씨'는 빠짐
+MENTION_JOSA = ("한테서", "에게서", "이랑", "한테", "에게", "더러", "처럼", "보다", "하고", "께서",
+                "가", "는", "은", "이", "를", "을", "도", "랑", "의", "만", "께")
+
+# 웃음·맞장구만 있는 말
+_LAUGH = re.compile(r"^(ㅋ+|ㅎ+|하+|하하+|크+|크크+|키+|키키+|헤+|헤헤+|흐+|흐흐+|ㅠ+|ㅜ+|와+|우와+|오+)$")
+BACKCHANNEL = {"응", "웅", "어", "어어", "음", "음음", "네", "넹", "예", "그래", "그렇구나", "그치", "그쵸", "맞아", "맞네",
+               "오", "오오", "아하", "아", "헐", "대박", "진짜", "진짜요", "ㅇㅇ", "ㅇㅋ", "오케이", "okay", "ok", "좋아",
+               "그렇지", "그래그래", "응응", "와", "우와", "아니", "아냐", "에이", "설마", "정말", "레알", "ㄹㅇ",
+               "미쳤다", "미친", "웃기네", "웃겨", "인정", "ㅇㅈ", "그니까", "그러니까", "그러게", "그치그치", "맞지"}
+
+# 부탁하는 끝말 ('꺼줘', '줄여', '틀어 줄래?', '열어 주세요')
+_REQUEST_END = re.compile(
+    r"(줘|줘요|줘봐|주세요|주라|줄래|줄래요|줄수있어|줄수있어요|해|해봐|해라|해요|하자|합시다|켜|꺼|틀어|열어|닫아|멈춰|"
+    r"올려|내려|줄여|키워|넘겨|넘어가|찾아|알려|보여|돌려|보내|읽어|불러|저장|그만|정지|재생|일시정지|다음|이전|"
+    r"닫기|켜기|끄기|열기|실행|검색|해줄래|할래|해줄래요|가자|봐봐|들려)$")
+# 묻는 끝말 (내 대답 직후 '그럼 내일은?' 같은 이어지는 질문)
+_QUESTION_END = re.compile(r"(\?|까|까요|니|냐|나요|어때|어때요|야\?|뭐야|뭐예요|언제|어디|얼마|몇|누구|왜|은|는|요)$")
+
+_lock = threading.Lock()
+
+
+def _cands(wake_words) -> list[str]:
+    return list(dict.fromkeys([w.lower() for w in (wake_words or [])] + WAKE_VARIANTS_EXTRA))
+
+
+def wake_mention(text: str, wake_words) -> bool:
+    """호출어가 부르는 말이 아니라 '이야기'로만 나왔는지 ('클로드가 그러는데', '클로드한테 물어봐')."""
+    toks = normalize(text).split()[:3]
+    cands = [c for c in _cands(wake_words) if not c.isascii()]
+    mention = False
+    for tok in toks:
+        if any(similarity(tok, c) >= 0.85 for c in cands):
+            return False                    # 그냥 '클로드' / '클로드야' -> 부른 것
+        for j in ("야", "아", "님", "씨"):
+            if tok.endswith(j) and len(tok) > len(j) and any(similarity(tok[:-len(j)], c) >= 0.8 for c in cands):
+                return False
+        for j in MENTION_JOSA:
+            if tok.endswith(j) and len(tok) > len(j) + 1 \
+                    and any(similarity(tok[:-len(j)], c) >= 0.8 for c in cands):
+                mention = True
+                break
+    return mention
+
+
+def only_reaction(text: str) -> bool:
+    """웃음·맞장구만 있는 말 ('ㅋㅋ', '아 진짜?', '헐 대박')."""
+    toks = [t for t in normalize(text).split() if t]
+    if not toks:
+        return True
+    return all(t in BACKCHANNEL or _LAUGH.match(t) for t in toks)
+
+
+def looks_request(text: str) -> bool:
+    """부탁하는 말투로 끝나는지 ('볼륨 줄여', '그거 꺼줘', '다음 영상 틀어 줄래')."""
+    flat = normalize(text).replace(" ", "")
+    flat = re.sub(r"(좀|빨리|얼른|한번|한 번|다시)$", "", flat)
+    return bool(flat) and bool(_REQUEST_END.search(flat))
+
+
+_DEVICE = re.compile(r"(꺼|켜|틀어|줄여|올려|낮춰|키워|멈춰|정지|재생|닫아|열어|넘겨|돌려|일시정지|저장|검색|찾아|볼륨|소리|화면|창|영상|음악|노래)")
+
+
+def device_request(text: str) -> bool:
+    """컴퓨터에 시키는 부탁 ('그거 꺼줘', '소리 좀 키워') — 규칙으로 할 일을 못 잡았어도."""
+    return looks_request(text) and bool(_DEVICE.search(normalize(text).replace(" ", "")))
+
+
+def looks_question(text: str) -> bool:
+    t = (text or "").strip()
+    return t.endswith("?") or bool(_QUESTION_END.search(normalize(t).replace(" ", "")))
+
+
+class Gate:
+    """이어듣기 중(호출어 없이) 들린 말을 받을지 정함. 기준은 자동으로 맞춤."""
+
+    def __init__(self, path=None):
+        self._path = path
+        self.window = WINDOW
+        self._others: list[float] = []      # 나한테 한 말이 아니었던 때
+        self._dropped: list[tuple[float, str]] = []
+        self.chatter_until = 0.0
+        self._load()
+
+    # -- 저장 (숫자만)
+    def _load(self) -> None:
+        if not self._path:
+            return
+        try:
+            d = json.loads(self._path.read_text(encoding="utf-8"))
+            w = float(d.get("window", WINDOW))
+            self.window = min(WIN_MAX, max(WIN_MIN, w))
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+
+    def _save(self) -> None:
+        if not self._path:
+            return
+        try:
+            self._path.write_text(json.dumps({"window": round(self.window, 2)}), encoding="utf-8")
+        except OSError:
+            pass
+
+    # -- 판단
+    def chatter(self, now: float | None = None) -> bool:
+        return (now or time.time()) < self.chatter_until
+
+    def decide(self, text: str, since_reply: float, asked: bool, pending: bool, command: bool,
+               now: float | None = None) -> tuple[bool, str]:
+        """(받을지, 이유). since_reply: 내 말(또는 내가 처리한 차례)이 끝난 뒤 몇 초.
+        asked: 내 마지막 말이 질문이었는지. command: 규칙으로 할 일이 잡혔는지."""
+        now = now or time.time()
+        if pending:
+            return True, "기다리던 질문의 대답"
+        talk = self.chatter(now)
+        win = self.window * (0.6 if talk else 1.0)
+        recent = since_reply <= win
+        if only_reaction(text):
+            if asked and since_reply <= max(win, 6.0):
+                return True, "내 질문에 대한 짧은 대답"
+            return False, "웃음·맞장구만 있음"
+        if (command or device_request(text)) and looks_request(text) and not talk:
+            return True, "분명한 부탁"
+        if recent and (command or looks_request(text) or looks_question(text) or asked):
+            return True, "내 대답 직후 이어서 한 말"
+        if talk:
+            return False, "사람끼리 대화 중"
+        if recent and len(normalize(text).replace(" ", "")) <= 12:
+            return True, "내 대답 직후 짧게 한 말"
+        return False, "내 대답 뒤 한참 지나서 한 부탁 아닌 말"
+
+    def note_other(self, text: str, now: float | None = None) -> bool:
+        """나한테 한 말이 아니었음을 기록. 사람끼리 대화가 막 잡혔으면 True."""
+        now = now or time.time()
+        with _lock:
+            self._others = [t for t in self._others if now - t < CHATTER_GAP] + [now]
+            self._dropped = [(t, s) for t, s in self._dropped if now - t < 20] + [(now, text)]
+            started = len(self._others) >= 2 and not self.chatter(now)
+            if len(self._others) >= 2:
+                self.chatter_until = now + CHATTER_HOLD
+            if started:
+                self.window = max(WIN_MIN, self.window - 0.3)
+                self._save()
+        if started:
+            log.info("사람끼리 대화 중인 것 같아 '클로드'라고 부를 때만 대답 (%.0f초)", CHATTER_HOLD)
+        return started
+
+    def note_ambient(self, now: float | None = None) -> None:
+        """부르지 않은 말이 들림 (잠든 동안). 잦으면 사람끼리 대화 중."""
+        now = now or time.time()
+        with _lock:
+            self._others = [t for t in self._others if now - t < CHATTER_GAP] + [now]
+            if len(self._others) >= 3:
+                self.chatter_until = max(self.chatter_until, now + CHATTER_HOLD)
+
+    def woke_with(self, command: str, now: float | None = None) -> bool:
+        """넘긴 말을 곧바로 '클로드 ...'로 다시 했으면 잘못 넘긴 것 -> 받는 창을 넓힘."""
+        now = now or time.time()
+        c = normalize(command).replace(" ", "")
+        if not c:
+            return False
+        with _lock:
+            for t, s in self._dropped:
+                s2 = normalize(s).replace(" ", "")
+                if now - t < 20 and s2 and (c in s2 or s2 in c or similarity(c, s2) >= 0.6):
+                    self._dropped = []
+                    self._others = self._others[:-1]
+                    self.window = min(WIN_MAX, self.window + 1.0)
+                    self.chatter_until = 0.0
+                    self._save()
+                    log.info("방금 넘긴 말을 다시 불러서 해서, 대답 뒤 받는 시간을 %.1f초로 늘림", self.window)
+                    return True
+        return False
+
+    def addressed_now(self, now: float | None = None) -> None:
+        """'클로드'라고 불렀으면 지금은 나한테 하는 이야기."""
+        now = now or time.time()
+        with _lock:
+            self._others = []           # 사이에 진짜 주고받기가 있었으면 처음부터 다시 셈
+
+
+_ASKED = re.compile(r"(\?|까요|까|나요|래요|할래|볼래요|드릴까요|맞아요|맞나요|괜찮아요|어때요|어떠세요|할까요|세요\?)$")
+
+
+def asked_question(reply: str) -> bool:
+    """내 마지막 말이 되묻는 말이었는지 ('더 볼까요?', '○○ 맞아요?')."""
+    t = (reply or "").strip().rstrip(".!~ ")
+    return bool(t) and bool(_ASKED.search(t.replace(" ", "")))
