@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.107",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.107.zip",
+  "notes": "부르기 판단 다듬기: '볼륨 줄여 클로드 좀'·'클로드씨'도 알아듣고, '클로즈' 같은 비슷한 말은 부른 걸로 안 침, 사람끼리 대화 모드는 나와 두 번 이어서 이야기하면 풀림",
+  "sha256": "199d8781f8101083d46a6a20fd3bfb6301a7d4d93dd21e20cf6766668d8eceb5",
+  "size": 1196104,
+  "sig": "1LeZ2rytRG4d80s3jGBqFnt9ltl4F8Cjclic7kdGxqxEiKzhS99GODfqbcNb2EhtcuZgk/ibmcjWqSoZG3xHDg=="
+}
