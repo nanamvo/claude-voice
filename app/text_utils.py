@@ -102,6 +102,10 @@ def find_wake(text: str, wake_words: list[str], threshold: float = 0.75, loose: 
                     used = 2 if (i + 1 < len(tokens) and form == tok + tokens[i + 1]) else 1
                     rest = " ".join(tokens[i + used:])
                     best = (rest, score, i)
+    tail = _wake_at_end(tokens, candidates, max(threshold, 0.85))
+    if tail is not None and (best is None or best[2] > 2 or not best[0].strip() or best[0].strip() in candidates):
+        # "볼륨 줄여 클로드", "유튜브 꺼줘 클로드야": 끝에 이름을 붙여 부름 -> 앞말이 명령
+        return tail
     if best is None:
         return None
     rest, score, idx = best
@@ -109,6 +113,35 @@ def find_wake(text: str, wake_words: list[str], threshold: float = 0.75, loose: 
     if idx > 2:
         return None
     return rest.strip(), score
+
+
+# 이름 앞에 붙는 부르는 말 ('야 클로드', '저기 클로드') -> 명령이 아님
+_CALL_WORDS = {"야", "어이", "저기", "저기요", "헤이", "hey", "아", "오케이", "있잖아", "이봐", "음", "어"}
+_VOCATIVE = ("", "야", "아", "님", "씨")
+
+
+def _wake_at_end(tokens: list[str], candidates: list[str], threshold: float):
+    """마지막 낱말이 부르는 이름이면 (앞말, 점수). '클로드가'처럼 이야기하는 토씨면 None."""
+    if len(tokens) < 2:
+        return None
+    tok = tokens[-1]
+    best = None
+    for suf in _VOCATIVE:
+        if suf and not (tok.endswith(suf) and len(tok) > len(suf)):
+            continue
+        form = tok[: len(tok) - len(suf)] if suf else tok
+        for cand in candidates:
+            if cand in LOOSE_VARIANTS or (cand.isascii() and form != cand):
+                continue
+            sc = similarity(form, cand)
+            if sc >= threshold and (best is None or sc > best):
+                best = sc
+    if best is None:
+        return None
+    before = [t for t in tokens[:-1] if t not in _CALL_WORDS]
+    if not before:
+        return None
+    return " ".join(before), best
 
 
 def has_end_phrase(text: str, end_phrases: list[str]) -> bool:
