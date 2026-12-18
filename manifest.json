@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.16.103",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.103.zip",
-  "notes": "친구와 이야기할 때 끼어들지 않기: 호출어 없이 들린 말은 나한테 한 말일 때만 대답, '클로드가~' 같은 이야기는 부른 걸로 안 침, 사람끼리 대화 중이면 '클로드'라고 불러야만 대답",
-  "sha256": "5afcc1543fabc22cd2f30cb95175013f95853bd02fac62ad5e3d780dd87167b0",
-  "size": 1195205,
-  "sig": "PTXDGL/xiPGEZKZQYPe5NZ9LaoTfSc8wZlnVuJWhF5EOfMkt+1CvXo04jJfbRHEWABx+2MaUfNRtNqb2p/heCA=="
+  "version": "2026.12.16.105",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.105.zip",
+  "notes": "끝에 이름 붙여 부르기: '볼륨 줄여 클로드', '유튜브 꺼줘 클로드야'도 바로 실행 ('클로드가~' 이야기·'클라우드'는 부른 걸로 안 침)",
+  "sha256": "803c0f995bdbab9acc6bf8527c945c78fab96a17a1c4172cb613d347d6c2076b",
+  "size": 1195642,
+  "sig": "0eL2vxsER9W/87BH4zNvBlit0D+NIpx/KUlERNjQgNHeTyLA408co2IXz35sWppuVqaRNdv95cszhR4KCPjFBA=="
 }
