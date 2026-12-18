@@ -167,6 +167,7 @@ class Gate:
         now = now or time.time()
         with _lock:
             self._others = [t for t in self._others if now - t < CHATTER_GAP] + [now]
+            self._streak = 0
             self._dropped = [(t, s) for t, s in self._dropped if now - t < 20] + [(now, text)]
             started = len(self._others) >= 2 and not self.chatter(now)
             if len(self._others) >= 2:
@@ -210,6 +211,11 @@ class Gate:
         now = now or time.time()
         with _lock:
             self._others = []           # 사이에 진짜 주고받기가 있었으면 처음부터 다시 셈
+            self._streak = getattr(self, "_streak", 0) + 1
+            if self._streak >= 2 and self.chatter_until > now:
+                # 옆 사람 말 없이 나와 두 번 이어서 주고받았으면 사람끼리 대화는 끝난 것
+                self.chatter_until = 0.0
+                log.info("나와 이어서 대화해서 '사람끼리 대화 중'을 풂")
 
 
 _ASKED = re.compile(r"(\?|까요|까|나요|래요|할래|볼래요|드릴까요|맞아요|맞나요|괜찮아요|어때요|어떠세요|할까요|세요\?)$")

@@ -69,6 +69,11 @@ _JOSA = ("야", "아", "님", "씨", "가", "는", "한테", "에게", "이", "�
 # 다른 낱말과 헷갈리기 쉬운 변형 ('클라우드' 저장, 'cloud' 같은 말이 영상에서 자주 나옴) -> 확인할 땐 뺌
 LOOSE_VARIANTS = ("클라우드", "cloud")
 
+# '클로드'와 소리가 아주 비슷하지만 다른 낱말 (옆 사람 말에 섞여 나옴) -> 받아쓰기가 이렇게 적었으면 부른 게 아님
+HARD_NEGATIVES = {"클로즈", "클로즈업", "클로저", "클로즈드", "클로젯", "클로징"}
+# 이름 뒤에 붙는 덧말 ('볼륨 줄여 클로드 좀')
+TRAIL_FILLERS = {"좀", "빨리", "얼른", "제발", "요", "부탁", "부탁해", "부탁해요", "응", "어", "지금", "당장"}
+
 
 def find_wake(text: str, wake_words: list[str], threshold: float = 0.75, loose: bool = True):
     """문장 안에서 호출어를 찾습니다.
@@ -93,6 +98,8 @@ def find_wake(text: str, wake_words: list[str], threshold: float = 0.75, loose: 
         if i + 1 < len(tokens):
             forms.add(tok + tokens[i + 1])
         for form in forms:
+            if form in HARD_NEGATIVES or tok in HARD_NEGATIVES:
+                continue
             for cand in candidates:
                 score = similarity(form, cand)
                 # 영어 변형은 정확히 같을 때만
@@ -102,13 +109,20 @@ def find_wake(text: str, wake_words: list[str], threshold: float = 0.75, loose: 
                     used = 2 if (i + 1 < len(tokens) and form == tok + tokens[i + 1]) else 1
                     rest = " ".join(tokens[i + used:])
                     best = (rest, score, i)
-    tail = _wake_at_end(tokens, candidates, max(threshold, 0.85))
-    if tail is not None and (best is None or best[2] > 2 or not best[0].strip() or best[0].strip() in candidates):
+    core = list(tokens)
+    while len(core) > 1 and core[-1] in TRAIL_FILLERS:
+        core.pop()          # '볼륨 줄여 클로드 좀' -> 끝의 '좀'은 떼고 봄
+    tail = _wake_at_end(core, candidates, max(threshold, 0.85))
+    rest_only = (best[0].split() if best else [])
+    filler_rest = bool(rest_only) and all(t in TRAIL_FILLERS or t in candidates for t in rest_only)
+    if tail is not None and (best is None or best[2] > 2 or not best[0].strip() or filler_rest):
         # "볼륨 줄여 클로드", "유튜브 꺼줘 클로드야": 끝에 이름을 붙여 부름 -> 앞말이 명령
         return tail
     if best is None:
         return None
     rest, score, idx = best
+    if filler_rest:
+        rest = ""           # '클로드 좀' -> 부르기만 한 것
     # 호출어가 문장 끝 쪽에 있고 앞에 긴 말이 있으면 ("...라고 클로드가 그랬어") 무시
     if idx > 2:
         return None
@@ -125,6 +139,8 @@ def _wake_at_end(tokens: list[str], candidates: list[str], threshold: float):
     if len(tokens) < 2:
         return None
     tok = tokens[-1]
+    if tok in HARD_NEGATIVES:
+        return None
     best = None
     for suf in _VOCATIVE:
         if suf and not (tok.endswith(suf) and len(tok) > len(suf)):
