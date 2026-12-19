@@ -20,6 +20,8 @@ import numpy as np
 log = logging.getLogger("audio")
 RATE = 16000
 BLOCK = 800  # 0.05초 단위 (말 끝을 더 촘촘히 확인)
+SHORT_ANSWER_S = 0.15   # 대화 중 짧은 대답('응', '꺼')으로 칠 최소 목소리 길이
+DROP_SILENCE_S = 1.5    # 글자 없는 소리를 이만큼 조용하면 버림 (다음 말과 붙지 않게)
 PRE_ROLL = 8  # 말 시작 앞 0.4초도 같이 보냄
 
 
@@ -514,8 +516,11 @@ class Listener(threading.Thread):
                         # 정해 둔 시간만큼 조용하면 문장이 끝난 것
                         silent_for = now - seg_last_voice
                         # Vosk 가 못 알아들었어도, 대화 중이거나 호출어 귀가 '클로드'를 들었으면 넘김
-                        speechy = voiced_blocks * BLOCK / RATE >= 0.35
-                        force = speechy and (wake_hit or self.want_all())
+                        # 대화 중엔 '응'·'꺼'처럼 아주 짧은 대답도 넘김 (Vosk 가 못 알아들어도 정확한 받아쓰기가 봄)
+                        listening = self.want_all()
+                        voiced_s = voiced_blocks * BLOCK / RATE
+                        speechy = voiced_s >= (SHORT_ANSWER_S if listening and not wake_hit else 0.35)
+                        force = speechy and (wake_hit or listening)
                         if self.tune is not None:
                             end_s, more_s = self.tune.end_silence(self.end_silence), self.tune.more_silence(self.more_silence)
                         else:
@@ -524,6 +529,12 @@ class Listener(threading.Thread):
                         if (last_partial or held or force) and in_speech and silent_for >= wait:
                             tail = take(rec.FinalResult()) or last_partial
                             emit(tail, force=force)
+                            rec = new_rec()
+                            wake_rec = new_wake()
+                            continue
+                        if in_speech and not (last_partial or held or force) and silent_for >= max(wait, DROP_SILENCE_S):
+                            # 글자도 못 잡은 짧은 소리: 들고 있으면 다음 말 앞에 붙어 버림 -> 버림
+                            emit("", force=False)
                             rec = new_rec()
                             wake_rec = new_wake()
                             continue

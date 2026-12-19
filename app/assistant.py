@@ -27,6 +27,7 @@ import learned as learned_store
 import notify
 import quiet
 import recipes
+import refers
 import screen_ask
 import screen_control as sc
 import stt_bench
@@ -963,6 +964,21 @@ class Assistant:
                 and self.settings.get("remember_history", True):
             link.share_turn(who, said)      # 휴대폰에서도 이어서 대화하게 서버 기록에
 
+    def _note_target(self, k: str, p: dict) -> None:
+        """방금 다룬 창·앱·영상 ('그거', '아까 그 창'이 가리킬 대상)."""
+        name = ""
+        if k in ("open_app", "switch_window", "open_site") or (k == "window" and p.get("op") != "close"):
+            name = str(p.get("name") or "")
+        elif k == "youtube":
+            name = "유튜브"
+        elif k == "close_app":
+            last = getattr(self, "_last_target", None)
+            if last and normalize(str(p.get("name") or "")) == normalize(last.get("name", "")):
+                self._last_target = None      # 닫은 건 더 가리키지 않음
+            return
+        if name and not refers.ref_only(name):
+            self._last_target = {"name": name, "at": time.time()}
+
     def _dispatch(self, text: str, intent: Intent, follow_up: bool) -> None:
         """짧고 딱 맞는 말은 규칙대로 바로, 나머지는 AI 가 앞 대화·열린 창을 보고 판단."""
         import commands as _cmds
@@ -973,6 +989,26 @@ class Assistant:
             # '방금 연 거 닫아줘' 같은 말은 기억·대화로 새지 않고 늘 '비서가 연 창 하나만 닫기'로
             self.run_intent(Intent("close_recent", {"name": self._close_name(text)}), text, follow_up)
             return
+        # '꺼 꺼'처럼 겹쳐 들어온 짧은 말은 하나로
+        one = refers.collapse(text)
+        if one != text:
+            log.info("겹쳐 들린 짧은 말 하나로: %r -> %r", text, one)
+            text, intent = one, parse(one, learned_store.load())
+        # '그거 꺼', '아까 그 창 위로' — 방금 다룬 대상으로
+        ref = refers.resolve(text, intent, getattr(self, "_last_target", None))
+        if ref is not None:
+            log.info("가리키는 말을 방금 대상으로: %r -> %s %s", text, ref.kind, ref.params)
+            self.run_intent(ref, text, follow_up)
+            return
+        # '멈춰 다음'처럼 짧은 명령 둘이 붙어 들어옴 -> 차례대로
+        if intent.kind == "chat":
+            store = learned_store.load()
+            seq = refers.split_short(text, lambda t: parse(t, store))
+            if seq:
+                log.info("붙어 들린 짧은 명령 나눔: %r -> %s", text, [i.kind for i in seq])
+                for it in seq:
+                    self.run_intent(it, text, follow_up)
+                return
         sure = intent.kind == "chat" or _cmds.is_sure(text, intent)
         if sure or not self.settings.get("intent_ai", True) or not self.brain.available \
                 or getattr(self, "_routing", False) or not intent_ai.ready(self.settings):
@@ -1725,6 +1761,7 @@ class Assistant:
                 return
         if k in self.REPEATABLE or (k == "media" and p.get("cmd") in ("next", "prev")):
             self._last_action = (k, dict(p), text, time.time())
+        self._note_target(k, p)
         apps = self.settings.get("apps", [])
         name = self.settings.get("user_name", "")
 
