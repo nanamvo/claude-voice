@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.109",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.109.zip",
+  "notes": "되묻기 대답 다듬기: 빠르게·웅얼거린 '응/어/아니 ○○'도 알아듣고, 대답 대신 다른 명령을 말하면 그 명령을 함. 한 번 맞다고 한 이름은 다시 안 물음. 사람끼리 대화 중에도 방금 부른 차례의 '아니 그거 말고 ○○'는 받음",
+  "sha256": "2005a1835b100e917f7d9ded2f1b018e94f955901099a0e79f726acb01957293",
+  "size": 1199013,
+  "sig": "fd0LHbn1kDI51s5fkSRSlHd+OVJ6bP5hhwP/1OiZIJxo57ayXzI3/TiOloNIs6j/YEgy4u/JFvQTFt9rfllsCw=="
+}
