@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.16.107",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.107.zip",
-  "notes": "부르기 판단 다듬기: '볼륨 줄여 클로드 좀'·'클로드씨'도 알아듣고, '클로즈' 같은 비슷한 말은 부른 걸로 안 침, 사람끼리 대화 모드는 나와 두 번 이어서 이야기하면 풀림",
-  "sha256": "199d8781f8101083d46a6a20fd3bfb6301a7d4d93dd21e20cf6766668d8eceb5",
-  "size": 1196104,
-  "sig": "1LeZ2rytRG4d80s3jGBqFnt9ltl4F8Cjclic7kdGxqxEiKzhS99GODfqbcNb2EhtcuZgk/ibmcjWqSoZG3xHDg=="
+  "version": "2026.12.16.109",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.109.zip",
+  "notes": "되묻기 대답 다듬기: 빠르게·웅얼거린 '응/어/아니 ○○'도 알아듣고, 대답 대신 다른 명령을 말하면 그 명령을 함. 한 번 맞다고 한 이름은 다시 안 물음. 사람끼리 대화 중에도 방금 부른 차례의 '아니 그거 말고 ○○'는 받음",
+  "sha256": "2005a1835b100e917f7d9ded2f1b018e94f955901099a0e79f726acb01957293",
+  "size": 1199013,
+  "sig": "fd0LHbn1kDI51s5fkSRSlHd+OVJ6bP5hhwP/1OiZIJxo57ayXzI3/TiOloNIs6j/YEgy4u/JFvQTFt9rfllsCw=="
 }
