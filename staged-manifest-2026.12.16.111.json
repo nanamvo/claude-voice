@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.111",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.111.zip",
+  "notes": "짧은 대답·한두 낱말 명령 다듬기: '응'·'꺼'가 버려지거나 다음 말에 붙지 않고, '그거 꺼'·'아까 그 창 위로'는 방금 다룬 창으로, '멈춰 다음'처럼 붙어 들린 명령은 차례대로",
+  "sha256": "d998b68de7df21d361995f5f553b4ba79ab701b944a59c594575a29c3f4ad28e",
+  "size": 1202192,
+  "sig": "yxsrNrLO5qw8pBwPU5/LMvwnR1ONosRxspeB4iDSx5Q5dDgRNTLG0H60PtKgIqA9vhgQvPz09rTz/haVWNBOCg=="
+}
