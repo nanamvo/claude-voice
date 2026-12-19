@@ -30,6 +30,7 @@ WINDOW = 8.0            # 내 대답이 끝나고 이 초 안에 한 말은 나�
 WIN_MIN, WIN_MAX = 5.0, 14.0
 CHATTER_GAP = 30.0      # 이 초 안에 '나한테 한 말 아님'이 두 번이면 사람끼리 대화 중
 CHATTER_HOLD = 90.0     # 그 뒤 이 초 동안은 불러야만 대답
+CALLED_HOLD = 30.0      # 직접 부른 뒤 이 시간 안의 '아니 그거 말고 ○○'는 나한테 한 말
 
 # 비서 '이야기'를 할 때 붙는 토씨 ('클로드가', '클로드한테'). 부를 때 쓰는 '야·아·님·씨'는 빠짐
 MENTION_JOSA = ("한테서", "에게서", "이랑", "한테", "에게", "더러", "처럼", "보다", "하고", "께서",
@@ -76,6 +77,17 @@ def wake_mention(text: str, wake_words) -> bool:
     return mention
 
 
+_CORRECTION = re.compile(r"^(?:아니\s*그게\s*아니라|그게\s*아니라|아니라|아니고|아니야|아니요|아니|아냐|아뇨)?\s*[,.!~ ]*"
+                         r"(?:그거|그게|그건|이거|저거)?\s*(?:말고|아니고|아니라)\s*\S")
+_NO_THEN = re.compile(r"^(?:아니|아니야|아니요|아냐|아뇨)\s*[,.!~ ]*\s*\S+")
+
+
+def looks_correction(text: str) -> bool:
+    """'아니 그거 말고 ○○', '그거 말고 ○○', '아니 ○○ 틀어줘' — 방금 한 일을 고쳐 말함."""
+    n = normalize(text)
+    return bool(_CORRECTION.match(n) or (_NO_THEN.match(n) and len(n.split()) >= 2))
+
+
 def only_reaction(text: str) -> bool:
     """웃음·맞장구만 있는 말 ('ㅋㅋ', '아 진짜?', '헐 대박')."""
     toks = [t for t in normalize(text).split() if t]
@@ -113,6 +125,7 @@ class Gate:
         self._others: list[float] = []      # 나한테 한 말이 아니었던 때
         self._dropped: list[tuple[float, str]] = []
         self.chatter_until = 0.0
+        self.called_at = 0.0
         self._load()
 
     # -- 저장 (숫자만)
@@ -156,6 +169,8 @@ class Gate:
             return True, "분명한 부탁"
         if recent and (command or looks_request(text) or looks_question(text) or asked):
             return True, "내 대답 직후 이어서 한 말"
+        if talk and since_reply <= max(win, 6.0) and self.called_recently(now=now) and looks_correction(text):
+            return True, "방금 부른 차례에 고쳐 말함"
         if talk:
             return False, "사람끼리 대화 중"
         if recent and len(normalize(text).replace(" ", "")) <= 12:
@@ -205,6 +220,14 @@ class Gate:
                     log.info("방금 넘긴 말을 다시 불러서 해서, 대답 뒤 받는 시간을 %.1f초로 늘림", self.window)
                     return True
         return False
+
+    def called(self, now: float | None = None) -> None:
+        """'클로드'라고 직접 불렀음 (그 차례에선 '아니 그거 말고 ○○'도 나한테 한 말)."""
+        self.called_at = now or time.time()
+
+    def called_recently(self, within: float = CALLED_HOLD, now: float | None = None) -> bool:
+        at = getattr(self, "called_at", 0.0)
+        return bool(at) and (now or time.time()) - at <= within
 
     def addressed_now(self, now: float | None = None) -> None:
         """'클로드'라고 불렀으면 지금은 나한테 하는 이야기."""

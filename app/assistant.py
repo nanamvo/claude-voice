@@ -16,6 +16,7 @@ import addressed
 import aec
 import app_finder
 import computer_agent
+import confirm_reply
 import correct
 import heard_log
 import history
@@ -401,7 +402,9 @@ class Assistant:
                 self._barge(text, end=True)
                 return
         # 사람끼리 이야기하는 중이면 친구의 '아니'에 멈추지 않음 ('그만'·'클로드'는 그대로)
-        hit = "" if self._gate().chatter() else self._redirect_in(toks[-4:], cur_flat)
+        # 단, 방금 '클로드'라고 직접 부른 차례면 '아니 그거 말고 ○○'는 나한테 한 말
+        g = self._gate()
+        hit = "" if g.chatter() and not g.called_recently() else self._redirect_in(toks[-4:], cur_flat)
         if hit:
             log.info("고쳐 말하려는 것 같아 하던 말 멈춤: %r", hit)
             self._barge(text, end=False)
@@ -629,6 +632,7 @@ class Assistant:
             self._extend()
             self._follow_turns = 0
             self._turn_done_at = time.time()
+            self._gate().called()
             fast = self._fast_intent(w[0]) if self._vosk_sure(seg) else None
             if fast:
                 self._start_timing(seg, "빠른 명령")
@@ -656,6 +660,7 @@ class Assistant:
             log.info("호출됨: vosk=%r whisper=%r -> %r", seg.text, text, command)
             self._turn_done_at = time.time()    # '클로드' 하고 잠깐 쉬었다 말해도 나한테 한 말
             self._gate().addressed_now()
+            self._gate().called()
             if command:
                 self._gate().woke_with(command)
             if not command or similarity(normalize(command), "클로드") > 0.7:
@@ -707,6 +712,7 @@ class Assistant:
                     return
             else:
                 self._gate().addressed_now()
+                self._gate().called()
                 self._gate().woke_with(text)
             self._cur_audio = seg.audio
             self._follow_turns = getattr(self, "_follow_turns", 0) + (0 if w else 1)
@@ -1151,37 +1157,66 @@ class Assistant:
         self._say(f"'{target}' 맞아요?")
         return True
 
+    def _confirm_kind(self, text: str, intent: Intent, key: str) -> tuple[str, str]:
+        """되묻기 대답 가르기. '아니 유희왕 틀어줘'처럼 같은 일을 고쳐 말하면 고친 이름으로 봄."""
+        store = learned_store.load()
+        kind, rest = confirm_reply.classify(text, lambda t: parse(t, store).kind)
+        if kind == "new":
+            p = parse(rest, store)
+            val = str(p.params.get(key) or "").strip()
+            if p.kind == intent.kind and val:
+                return "fix", val
+        return kind, rest
+
+    def _confirm_moved_on(self, rest: str) -> bool:
+        """되묻기에 대답 없이 다른 명령을 말함 -> 기다리던 질문은 버리고 그 명령을 함."""
+        log.info("되묻기 대신 새 명령 -> 기다림 풀고 새 명령으로: %r", rest)
+        self.handle_text(rest, True)
+        return True
+
     def _answer_low_conf(self, pd: dict, text: str) -> bool:
-        """'맞아' -> 그대로 / '아니 ○○' -> 고쳐서 하고 기억 / '아니' -> 다시 말해 달라고."""
-        nt = normalize(text)
+        """'맞아' -> 그대로 / '아니 ○○' -> 고쳐서 하고 기억 / '아니' -> 다시 말해 달라고.
+        한 번 맞다고 한 이름은 기억해서 다음엔 묻지 않음. 대답 대신 새 명령이면 그 명령을 함."""
         intent, heard = pd["intent"], pd["heard"]
-        if is_yes(text) or re.search(r"^(맞아|맞아요|그래|그거|그거야|응|어)", nt):
+        kind, rest = self._confirm_kind(text, intent, pd["key"])
+        if kind == "":
+            rest = (voice_learn.correction_of(text) or "").strip()
+            rest = re.sub(r"\s*(?:이?라고|이?야|이에요|예요|요)$", "", rest).strip()
+            if not (rest and len(rest) <= 20 and len(rest.split()) <= 3):
+                return False
+            kind = "fix"
+        if kind == "fix" and normalize(rest).replace(" ", "") == normalize(heard).replace(" ", ""):
+            kind = "yes"
+        if kind == "yes":
             low_conf.feedback(True)
+            try:
+                live_vocab.teach(heard)          # 맞다고 한 이름: 다음부턴 되묻지 않고 바로 함
+            except Exception:  # noqa: BLE001
+                log.exception("이름 기억 실패")
+            self._terms = (0.0, [])
             self.run_intent(intent, pd["text"], True)
             return True
-        rest = (correction_rest(text) or voice_learn.correction_of(text) or "").strip()
-        rest = re.sub(r"\s*(?:이?라고|이?야|이에요|예요|요)$", "", rest).strip()
-        if re.search(r"(됐어|됐다|취소|그만|하지\s*마)", nt):
+        if kind == "cancel":
             self._say("알겠어요.")
             return True
-        if is_no(text) and not rest:
+        if kind == "no":
             low_conf.feedback(False)
             self._say("네, 다시 한 번 말씀해 주세요.")
             return True
-        if rest and len(rest) <= 20 and len(rest.split()) <= 3 and rest != heard:
-            low_conf.feedback(False)
-            try:
-                voice_learn.remember_pair((heard, rest))      # 교정 기록: 다음엔 이렇게 알아들음
-                heard_log.note_fix(heard, rest)
-                live_vocab.teach(rest)
-            except Exception:  # noqa: BLE001
-                log.exception("교정 기록 실패")
-            self._terms = (0.0, [])
-            params = dict(intent.params)
-            params[pd["key"]] = rest
-            self.run_intent(Intent(intent.kind, params), pd["text"], True)
-            return True
-        return False
+        if kind == "new":
+            return self._confirm_moved_on(rest)
+        low_conf.feedback(False)
+        try:
+            voice_learn.remember_pair((heard, rest))      # 교정 기록: 다음엔 이렇게 알아들음
+            heard_log.note_fix(heard, rest)
+            live_vocab.teach(rest)
+        except Exception:  # noqa: BLE001
+            log.exception("교정 기록 실패")
+        self._terms = (0.0, [])
+        params = dict(intent.params)
+        params[pd["key"]] = rest
+        self.run_intent(Intent(intent.kind, params), pd["text"], True)
+        return True
 
     def _snap_name(self, phrase: str) -> dict | None:
         """말한 이름이 아는 이름(가르친 이름·화면·검색·자주 부른 이름)과 소리가 비슷하면 그 이름으로."""
@@ -2697,30 +2732,37 @@ class Assistant:
             self.handle_text(t, True)
             return True
         if typ == "name_confirm":
-            if is_yes(text) or re.search(r"(맞아|그래|어 그거|그거야|응)", normalize(text)):
+            orig = pd["orig"]
+            okey = "query" if "query" in orig.params else "name"
+            kind, rest = self._confirm_kind(text, orig, okey)
+            if kind == "fix" and normalize(rest).replace(" ", "") == normalize(pd["name"]).replace(" ", ""):
+                kind = "yes"
+            if kind == "yes":
                 live_vocab.teach(pd["name"])
                 voice_learn.remember_pair((pd["heard"], pd["name"]))
                 self._terms = (0.0, [])
                 self.run_intent(pd["intent"], pd["text"], True)
                 return True
-            if is_no(text) and not correction_rest(text):
+            if kind == "no":
                 live_vocab.reject(pd["heard"], pd["name"])    # 다음엔 이 맞춤을 묻지 않음
                 self.run_intent(pd["orig"], pd["text"], True)
                 return True
-            rest = (correction_rest(text) or "").strip()
-            rest = re.sub(r"\s*(?:이?라고|이?야|이에요|예요|요)$", "", rest).strip()
-            if rest and len(rest) <= 20 and len(rest.split()) <= 3:
+            if kind == "cancel":
+                self._say("알겠어요.")
+                return True
+            if kind == "new":
+                return self._confirm_moved_on(rest)
+            if kind == "fix":
                 # '아니 윤가놈' — 그 이름으로 배우고 바로 그걸로 함
-                if rest != pd["name"]:
-                    live_vocab.reject(pd["heard"], pd["name"])
+                live_vocab.reject(pd["heard"], pd["name"])
                 live_vocab.teach(rest)
                 voice_learn.remember_pair((pd["heard"], rest))
                 self._terms = (0.0, [])
-                orig = pd["orig"]
                 params = dict(orig.params)
-                key = "query" if "query" in params else "name"
-                if params.get(key):
-                    params[key] = params[key].replace(pd["heard"], rest) if pd["heard"] in params[key] else rest
+                if params.get(okey):
+                    params[okey] = params[okey].replace(pd["heard"], rest) if pd["heard"] in params[okey] else rest
+                else:
+                    params[okey] = rest
                 self.run_intent(Intent(orig.kind, params), pd["text"], True)
                 return True
             return False
