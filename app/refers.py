@@ -17,7 +17,7 @@ REF_WORDS = {"아까", "방금", "조금", "좀", "전", "전에", "마지막", 
              "그것", "저것", "이것", "그걸", "저걸", "이걸", "그건", "이건", "저건", "거", "것", "꺼", "창", "앱", "어플",
              "프로그램", "화면", "탭", "은", "는", "을", "를", "이", "가", "에", "연", "켠", "띄운", "튼", "틀었던", "봤던",
              "보던", "열었던", "켰던", "본", "그창", "그앱", "아까그", "방금그", "그거는", "그거를", "그창을", "그창은"}
-_STRONG = re.compile(r"(아까|방금|그거|저거|이거|그것|그걸|그건|(?:^|\s)그\s*(?:창|앱|거|프로그램|화면|탭)|그창|그앱)")
+_STRONG = re.compile(r"(아까|방금|그거|저거|그것|저것|그걸|그건|(?:^|\s)[그저]\s*(?:창|앱|거|프로그램|화면|탭)|그창|그앱)")
 _ACTS = [
     ("close", re.compile(r"^(꺼|꺼줘|꺼요|끄자|끄고|닫아|닫아줘|닫자|종료|종료해|없애|없애줘|치워|치워줘)$")),
     ("front", re.compile(r"^(위로|앞으로|띄워|띄워줘|올려|올려줘|보여줘|가져와|가져와줘|다시\s*보여줘)$")),
@@ -75,7 +75,8 @@ def resolve(text: str, intent, last: dict | None, now: float | None = None):
         p["name"] = target
         from commands import Intent
         return Intent(k, p)
-    n = normalize(text)
+    from commands import strip_disfluency
+    n = normalize(strip_disfluency(text))
     if k not in ("chat", "image_close") or not n:
         return None
     toks = n.split()

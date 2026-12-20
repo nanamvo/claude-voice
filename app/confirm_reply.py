@@ -21,6 +21,7 @@ YES_TAIL = YES | {"그걸로", "그거로", "해", "해줘", "해줘요", "해�
                   "그", "그거로", "마자", "마저"}
 NO = {"아니", "아니야", "아니요", "아뇨", "아냐", "아닌데", "아니거든", "노", "no", "놉", "틀렸어", "틀려",
       "그거아니야", "그거아니고", "아니라고"}
+HESITATE = {"음", "으음", "흠", "엄", "아", "에", "저기", "그"}
 CANCEL = re.compile(r"^(됐어|됐다|됐어요|괜찮아|괜찮아요|취소|취소해|그만|그만해|하지\s*마|안\s*해|놔둬|잠깐만|아니\s*됐어|아니야\s*됐어)$")
 _FIX_LEAD = re.compile(
     r"^(?:(?:아니\s*그게\s*아니라|그게\s*아니라|아니라|아니고|아니야|아니요|아니|아냐|아뇨|노)\s*[,.!~ ]*)?"
@@ -52,6 +53,11 @@ def classify(text: str, command_of=None) -> tuple[str, str]:
         return "cancel", ""
     toks = [_squash(t) for t in n.split()]
     toks = [t for t in toks if t]
+    # 앞 머뭇거림 ('음 맞아', '아 아니 윤가놈', '흠 그래')
+    while len(toks) > 1 and toks[0] in HESITATE:
+        toks = toks[1:]
+        n = " ".join(toks)
+        flat = n.replace(" ", "")
     if not toks:
         return "", ""
     # --- 아니 / 그거 말고

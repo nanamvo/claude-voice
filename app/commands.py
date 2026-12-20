@@ -466,7 +466,26 @@ def _named_window(t: str) -> Intent | None:
     return Intent("window", {"op": "max" if act in ("크게", "최대화") else "min", "name": name})
 
 
+# 말 앞 군더더기: 빨리·웅얼거리며 말할 때 붙는 '음 그러니까', '그 뭐냐', '아 맞다', '있잖아' (이름에 섞이지 않게)
+# (말에서 군더더기를 걷어내는 생각은 OpenLess(MIT)를 참고, 규칙은 우리 것)
+_DISFLUENT = re.compile(
+    r"^(?:(?:어+|아+|음+|으+|에+|엄+|흠+|응|야|저기요?|(?:그+|저)(?!\s*(?:창|앱|어플|거|것|꺼|걸|건|영상|노래|화면|탭|프로그램|파일|폴더|사진|게임|사람|채널))|막|혹시|아\s*맞다|맞다|그러니까|그니까|그러니깐|그니깐|"
+    r"근데|그런데|있잖아|있잖아요|그\s*있잖아|뭐냐|그\s*뭐냐|뭐지|그\s*뭐지|뭐더라|그\s*뭐더라|일단|이제|그래서|"
+    r"그러면|그럼|아무튼|암튼|어쨌든)(?:[\s,.~…]+|$))+")
+
+
+def strip_disfluency(text: str) -> str:
+    """'음 그러니까 유튜브 꺼줘' -> '유튜브 꺼줘'. 남는 말이 없으면 그대로. '아니 ...'(고쳐 말하기)는 건드리지 않음."""
+    t = (text or "").strip()
+    m = _DISFLUENT.match(t)
+    if not m:
+        return text
+    rest = t[m.end():].strip(" ,.~…")
+    return rest if rest else text
+
+
 def parse(text: str, learned: list[dict] | None = None) -> Intent:
+    text = strip_disfluency(text)
     nt = normalize(text)
     if RECENT_CLOSE.search(nt) and not re.search(r"(분|초|시간)\s*(?:뒤|후)", nt):
         return Intent("close_recent", {"name": ""})
