@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.16.111",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.111.zip",
-  "notes": "짧은 대답·한두 낱말 명령 다듬기: '응'·'꺼'가 버려지거나 다음 말에 붙지 않고, '그거 꺼'·'아까 그 창 위로'는 방금 다룬 창으로, '멈춰 다음'처럼 붙어 들린 명령은 차례대로",
-  "sha256": "d998b68de7df21d361995f5f553b4ba79ab701b944a59c594575a29c3f4ad28e",
-  "size": 1202192,
-  "sig": "yxsrNrLO5qw8pBwPU5/LMvwnR1ONosRxspeB4iDSx5Q5dDgRNTLG0H60PtKgIqA9vhgQvPz09rTz/haVWNBOCg=="
+  "version": "2026.12.16.113",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.113.zip",
+  "notes": "빠르게 말할 때 앞 군더더기 다듬기: '음 그러니까 유튜브 꺼줘', '그 뭐냐 크롬 켜'에서 군더더기가 이름에 섞이지 않음. 되묻기에 '음 맞아'도 알아듣고, '저 창 닫아'도 방금 다룬 창으로",
+  "sha256": "0ee4055349a8f8c7f3c44fafdb3ef622dc9912c13f4a3057b66967acc6a4e0b3",
+  "size": 1202820,
+  "sig": "j2hWPfn0CXkr81Z28DyqfJy2Hkgd3IK4VNSPk4aCQ8ctMFRzwUkB9Iq6bvLIQ/IOxHzBjzkKdQYSSczsmwmrAA=="
 }
