@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.115",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.115.zip",
+  "notes": "명령 끝맺음 다듬기: '꺼버려', '꺼 주시겠어요', '켜줄 수 있을까', '끄자', '꺼줘봐'도 알아듣고, 가운데 끼어든 '음', '그 뭐냐'가 이름에 섞이지 않음. '볼륨 50'처럼 숫자로 소리 맞추기",
+  "sha256": "b7342abbe240edb96ddd7dad7af392392b09dc29993990339691e1d1f7b60898",
+  "size": 1203532,
+  "sig": "HYoKEaayHIjGCtDBkZiaqY39wxjkloCwlQJssJqGlC29TFFpg+RYzwhn2Qh7RYJTkNw2k43vC1u/P+N3v9OvDg=="
+}
