@@ -75,8 +75,8 @@ def resolve(text: str, intent, last: dict | None, now: float | None = None):
         p["name"] = target
         from commands import Intent
         return Intent(k, p)
-    from commands import strip_disfluency
-    n = normalize(strip_disfluency(text))
+    from commands import canonical_endings, strip_disfluency
+    n = normalize(canonical_endings(strip_disfluency(text)))
     if k not in ("chat", "image_close") or not n:
         return None
     toks = n.split()

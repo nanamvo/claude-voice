@@ -484,8 +484,39 @@ def strip_disfluency(text: str) -> str:
     return rest if rest else text
 
 
+# 할 일 낱말 끝 바꿈 ('꺼버려', '꺼 주시겠어요', '켜줄 수 있을까', '끄자', '꺼줘봐') -> '꺼줘' 꼴로
+_ACT_STEM = r"(꺼|켜|닫아|열어|틀어|멈춰|줄여|키워|올려|내려|띄워|숨겨|넘겨|돌려|바꿔|찾아|보여|재생해|실행해|검색해)"
+_END_VARIANTS = re.compile(
+    _ACT_STEM + r"\s*(?:버려|버리자|버려줘|버릴래|줘\s*봐|봐\s*줘|봐|볼래|주시겠어요|주시겠어|주실래요|주실래|주실\s*수\s*있어요|"
+    r"줄\s*수\s*있을까요?|줄\s*수\s*있어요?|줄래요?|주라|줘요|주세요|줘)(?=[\s?!.~]*$)")
+_LET = {"끄자": "꺼줘", "켜자": "켜줘", "닫자": "닫아줘", "열자": "열어줘", "틀자": "틀어줘", "멈추자": "멈춰줘",
+        "줄이자": "줄여줘", "키우자": "키워줘", "올리자": "올려줘", "내리자": "내려줘", "넘기자": "넘겨줘", "끌래": "꺼줘",
+        "켤래": "켜줘", "닫을래": "닫아줘", "끄고": "꺼줘", "꺼라": "꺼줘", "켜라": "켜줘", "닫아라": "닫아줘"}
+# 문장 가운데 끼어든 머뭇거림 ('유튜브 음 꺼줘', '크롬 그 뭐냐 켜줘')
+_MID_FILLER = re.compile(r"(?<=\S)\s+(?:음+|으음|엄+|흠+|어+|(?:그\s*)?(?:뭐냐|뭐지|뭐더라|있잖아))(?=\s+\S)")
+_VOL_NUM = re.compile(r"^(?:볼륨|소리|음량)\s*(?:을|를)?\s*(\d{1,3})\s*(?:%|퍼센트|프로)?\s*(?:으로|로)?\s*(?:해|맞춰|맞춰줘|해줘|줘)?$")
+
+
+def canonical_endings(text: str) -> str:
+    """빠르게·다르게 끝맺은 명령을 규칙이 아는 꼴로. 뜻은 그대로."""
+    t = (text or "").strip()
+    if not t:
+        return text
+    t = _MID_FILLER.sub("", t)
+    toks = t.split()
+    if toks and toks[-1].rstrip("?!.~") in _LET:
+        toks[-1] = _LET[toks[-1].rstrip("?!.~")]
+        t = " ".join(toks)
+    t = _END_VARIANTS.sub(lambda m: m.group(1) + "줘", t)
+    return t
+
+
 def parse(text: str, learned: list[dict] | None = None) -> Intent:
     text = strip_disfluency(text)
+    text = canonical_endings(text)
+    mv = _VOL_NUM.match(normalize(text))
+    if mv and 0 <= int(mv.group(1)) <= 100:
+        return Intent("volume", {"dir": "set", "amount": int(mv.group(1))})
     nt = normalize(text)
     if RECENT_CLOSE.search(nt) and not re.search(r"(분|초|시간)\s*(?:뒤|후)", nt):
         return Intent("close_recent", {"name": ""})
