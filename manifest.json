@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.16.117",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.117.zip",
-  "notes": "앞 대화 이어받기: '반대로', '두 번 더', '10초 더', '더 앞으로', '너무 작아'를 방금 한 일에 맞춰 함. 받아쓰기가 '윤가 놈', '더지 랜드'처럼 이름을 띄어 써도 그 이름으로",
-  "sha256": "c0d9bc0f6b107c45591d13c2a927cb3eff87459787967db0ad19cef4d16c26fb",
-  "size": 1205601,
-  "sig": "k9rrrmhWXfqTOYoItIA0eaHIFjgDKpa6fP4Ib9Q3XoiZmuocLIz+K/HLzpk1FfAjfFnTia0N2EHbGDaHgUw/Aw=="
+  "version": "2026.12.16.119",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.119.zip",
+  "notes": "받아쓰기 앞뒤 소리 다듬기: 비서가 말한 뒤 그 전 소리가 다음 말 앞에 붙지 않음, 내 대답 끝부분만 다시 들려도 명령으로 안 받음, 비슷한 별명이 시작 메뉴의 정확한 앱 이름을 가로채지 않음",
+  "sha256": "0c36b50030327cb9fe49d86f2121e201d15ced7b870750167458377db672a674",
+  "size": 1206048,
+  "sig": "6sn04Vytt5pRa2jonnulUfNdIINt8CI9DusDG2fPd4yupqwvIVetHHtBSqFztLEmQMDQu4+Lh1alhKL2vFYWBA=="
 }
