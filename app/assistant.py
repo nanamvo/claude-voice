@@ -161,6 +161,20 @@ def _euro(word: str) -> str:
     return "로"
 
 
+def _echo_like(t: str, m: str, need: float = 0.75) -> bool:
+    """들린 말이 내 말의 어느 부분과 비슷한지 (끝부분만 다시 들려도 잡음). 앞부분만 보던 것을 문장 전체로."""
+    n = len(t)
+    if n < 4 or not m:
+        return False
+    if len(m) <= n + 4:
+        return similarity(t, m) >= need
+    step = max(1, n // 4)
+    for i in range(0, len(m) - n + 1, step):
+        if similarity(t, m[i:i + n + 2]) >= need:
+            return True
+    return similarity(t, m[-(n + 2):]) >= need
+
+
 class Assistant:
     def __init__(self, ui=None, settings: dict | None = None, start_audio: bool = True):
         self.settings = settings or load_settings()
@@ -808,7 +822,7 @@ class Assistant:
         if len(t) < 4:
             return False
         for m in (mine, cur):
-            if m and (t in m or similarity(t, m[:len(t) + 4]) >= 0.75):
+            if m and (t in m or _echo_like(t, m)):
                 return True
         return False
 

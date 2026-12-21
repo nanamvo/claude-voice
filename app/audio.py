@@ -458,6 +458,9 @@ class Listener(threading.Thread):
                                 rawbuf.clear()
                                 in_speech = False
                             last_partial = ""
+                            # 말하기·쉬기 전 소리가 다음 말 앞에 붙지 않게 (말 시작 앞 0.4초는 '지금' 소리만)
+                            pre.clear()
+                            pre_raw.clear()
                             if barge and muted and not self.paused.is_set():
                                 barge.feed(raw, rms, now)   # 끼어들기는 키우기 전 소리로 (스피커 소리 키우지 않게)
                                 was_muted = True

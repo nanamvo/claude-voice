@@ -543,6 +543,19 @@ def start_menu_index(refresh: bool = False) -> list[tuple[str, str]]:
     return items
 
 
+def _exact_in_index(s: str, index: list[tuple[str, str]] | None):
+    try:
+        if index is None:
+            import app_finder
+            index = start_menu_index() + [(e.name.lower(), e.target) for e in app_finder.index()]
+        for name, path in index:
+            if name.replace(" ", "") == s:
+                return name, path
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def find_app(spoken: str, apps: list[dict], index: list[tuple[str, str]] | None = None):
     """말한 이름으로 설정 목록 -> 시작 메뉴 순서로 찾습니다. (표시 이름, 실행 대상) 또는 None."""
     s = normalize(spoken).replace(" ", "")
@@ -562,6 +575,12 @@ def find_app(spoken: str, apps: list[dict], index: list[tuple[str, str]] | None 
             score = 1.0 if nn == s else similarity(nn, s)
             if score >= 0.8 and (best is None or score > best[0]):
                 best = (score, app)
+    if best and best[0] < 1.0:
+        # 단계: 지정한 이름·별명이 '딱 맞으면' 그것, 비슷하기만 하면 시작 메뉴에 딱 맞는 이름이 있는지 먼저 봄
+        # (비슷한 별명이 다른 프로그램의 정확한 이름을 가로채지 않게)
+        exact = _exact_in_index(s, index)
+        if exact:
+            return exact
     if best:
         app = best[1]
         target = app.get("target") or ""
