@@ -1,8 +1,8 @@
 {
-  "version": "2026.12.16.115",
-  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.115.zip",
-  "notes": "명령 끝맺음 다듬기: '꺼버려', '꺼 주시겠어요', '켜줄 수 있을까', '끄자', '꺼줘봐'도 알아듣고, 가운데 끼어든 '음', '그 뭐냐'가 이름에 섞이지 않음. '볼륨 50'처럼 숫자로 소리 맞추기",
-  "sha256": "b7342abbe240edb96ddd7dad7af392392b09dc29993990339691e1d1f7b60898",
-  "size": 1203532,
-  "sig": "HYoKEaayHIjGCtDBkZiaqY39wxjkloCwlQJssJqGlC29TFFpg+RYzwhn2Qh7RYJTkNw2k43vC1u/P+N3v9OvDg=="
+  "version": "2026.12.16.117",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.117.zip",
+  "notes": "앞 대화 이어받기: '반대로', '두 번 더', '10초 더', '더 앞으로', '너무 작아'를 방금 한 일에 맞춰 함. 받아쓰기가 '윤가 놈', '더지 랜드'처럼 이름을 띄어 써도 그 이름으로",
+  "sha256": "c0d9bc0f6b107c45591d13c2a927cb3eff87459787967db0ad19cef4d16c26fb",
+  "size": 1205601,
+  "sig": "k9rrrmhWXfqTOYoItIA0eaHIFjgDKpa6fP4Ib9Q3XoiZmuocLIz+K/HLzpk1FfAjfFnTia0N2EHbGDaHgUw/Aw=="
 }
