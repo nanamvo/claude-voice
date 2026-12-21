@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.119",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.119.zip",
+  "notes": "받아쓰기 앞뒤 소리 다듬기: 비서가 말한 뒤 그 전 소리가 다음 말 앞에 붙지 않음, 내 대답 끝부분만 다시 들려도 명령으로 안 받음, 비슷한 별명이 시작 메뉴의 정확한 앱 이름을 가로채지 않음",
+  "sha256": "0c36b50030327cb9fe49d86f2121e201d15ced7b870750167458377db672a674",
+  "size": 1206048,
+  "sig": "6sn04Vytt5pRa2jonnulUfNdIINt8CI9DusDG2fPd4yupqwvIVetHHtBSqFztLEmQMDQu4+Lh1alhKL2vFYWBA=="
+}
