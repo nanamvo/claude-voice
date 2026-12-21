@@ -27,6 +27,7 @@ import learned as learned_store
 import notify
 import quiet
 import recipes
+import followup
 import refers
 import screen_ask
 import screen_control as sc
@@ -994,6 +995,13 @@ class Assistant:
         if one != text:
             log.info("겹쳐 들린 짧은 말 하나로: %r -> %r", text, one)
             text, intent = one, parse(one, learned_store.load())
+        # '반대로', '두 번 더', '10초 더', '너무 작아' — 방금 한 일에 이어서
+        seq = followup.resolve(text, getattr(self, "_last_action", None))
+        if seq:
+            log.info("방금 한 일에 이은 말: %r -> %s", text, [(i.kind, i.params) for i in seq])
+            for it in seq:
+                self.run_intent(it, text, follow_up)
+            return
         # '그거 꺼', '아까 그 창 위로' — 방금 다룬 대상으로
         ref = refers.resolve(text, intent, getattr(self, "_last_target", None))
         if ref is not None:

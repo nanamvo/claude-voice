@@ -345,7 +345,18 @@ def snap(phrase: str, names: list[str], sure: float = 0.82) -> dict | None:
         if len(n2) < 2 or not re.search(r"[가-힣A-Za-z]", n2):
             continue
         if n2 in flat:
-            return None     # 이미 맞는 이름이 들어 있음
+            if name in phrase or len(n2) < 3:
+                return None     # 이미 맞는 이름이 들어 있음
+            # '윤가 놈', '더지 랜드' — 받아쓰기가 이름 가운데를 띄어 씀 -> 붙여서 그 이름으로
+            for size in range(2, min(4, len(toks)) + 1):
+                for i in range(0, len(toks) - size + 1):
+                    joined = "".join(toks[i:i + size])
+                    if joined.startswith(n2) and len(joined) - len(n2) <= 3 and not toks[i].startswith(n2):
+                        tail = joined[len(n2):]
+                        new = toks[:i] + [name + tail] + toks[i + size:]
+                        return {"text": " ".join(new), "heard": " ".join(toks[i:i + size]), "name": name,
+                                "score": 1.0, "sure": True}
+            return None
         k = len(name.split())
         for size in sorted({k, k + 1, max(1, k - 1)}):
             for i in range(0, len(toks) - size + 1):
