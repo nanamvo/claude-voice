@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.117",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.117.zip",
+  "notes": "앞 대화 이어받기: '반대로', '두 번 더', '10초 더', '더 앞으로', '너무 작아'를 방금 한 일에 맞춰 함. 받아쓰기가 '윤가 놈', '더지 랜드'처럼 이름을 띄어 써도 그 이름으로",
+  "sha256": "c0d9bc0f6b107c45591d13c2a927cb3eff87459787967db0ad19cef4d16c26fb",
+  "size": 1205601,
+  "sig": "k9rrrmhWXfqTOYoItIA0eaHIFjgDKpa6fP4Ib9Q3XoiZmuocLIz+K/HLzpk1FfAjfFnTia0N2EHbGDaHgUw/Aw=="
+}
