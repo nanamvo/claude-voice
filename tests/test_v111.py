@@ -47,9 +47,9 @@ def _run(blocks, want_all, vosk_hears=True, end_silence=0.8):
             clock["t"] += 0.05
             if vosk_hears == "late":
                 if data == LOUD_HEARD:
-                    self.pending = "말"
+                    self.pending = "말해"
             elif data == LOUD and vosk_hears:
-                self.pending = "말"
+                self.pending = "말해"
             return False
 
         def Result(self):
@@ -130,7 +130,7 @@ def _run_late(blocks):
 
 def test_short_command_with_text_still_passes():
     got = _run([LOUD] * 4 + [QUIET] * 24, want_all=True, vosk_hears=True)
-    assert [s.text for s in got] == ["말"]
+    assert [s.text for s in got] == ["말해"]
 
 
 def test_long_pause_inside_still_one_sentence():

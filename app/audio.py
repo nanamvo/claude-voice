@@ -105,13 +105,49 @@ _MORE_TAIL = re.compile(r"(?:에서|에게|한테|으로|로|을|를|이랑|하�
                         r"음+|어+|아+|그러니까|있잖아|좀|막|약간|무슨|어떤|제일|진짜|완전)$")
 
 
+# 끝맺은 꼴 (시키는 말·묻는 말·맺는 말): 이렇게 끝나면 소리만 멈춰도 끝
+_DONE_TAIL = re.compile(r"(줘|줘요|주세요|해|해요|하자|할래|해라|야|이야|요|까|니|냐|래|다|네|죠|세요|돼|켜|꺼|틀어|멈춰|"
+                        r"그만|알겠어|고마워|됐어|맞아|아니|응|어|네|ㅇㅋ|오케이|줄여|키워|올려|내려|닫아|열어|넘겨|가|와|봐)$")
+# 혼자서도 다 끝난 짧은 말
+_WHOLE = {"안녕", "응", "네", "예", "아니", "그래", "됐어", "고마워", "다음", "이전", "그만", "멈춰", "취소", "클로드", "좋아"}
+
+
 def wants_more(partial: str) -> bool:
-    """받아쓴 끝말이 문장이 덜 끝난 모양이면 True (말 끝 기다리는 시간을 늘림)."""
+    """받아쓴 말이 덜 끝난 모양이면 True (말 끝 기다리는 시간을 늘림).
+    끝말이 토씨·이음말이거나, '유튜브…'처럼 할 일 없이 이름만 말하고 잠깐 멈춘 경우.
+    (소리 멈춤만이 아니라 문장 꼴로 끝을 정하는 생각은 openlive(Apache-2.0)의 Smart-Turn 설명을 참고, 코드는 우리 것)"""
     t = " ".join((partial or "").split())
     if not t:
         return False
     last = t.split(" ")[-1]
-    return bool(_MORE_TAIL.search(last)) and len(last) <= 6
+    if t in _WHOLE or last in _WHOLE and len(t.split()) <= 2 and last != "클로드":
+        return False                     # '다음', '응 다음' — '음'으로 끝나도 다 끝난 말
+    if _MORE_TAIL.search(last) and len(last) <= 6:
+        return True
+    return _bare_name_pause(t)
+
+
+_BARE_CACHE: dict[str, bool] = {}
+
+
+def _bare_name_pause(t: str) -> bool:
+    """'유튜브', '크롬 그' 처럼 이름만 있고 할 일·끝맺음이 없는 짧은 말이면 True."""
+    if t in _BARE_CACHE:
+        return _BARE_CACHE[t]
+    toks = t.split()
+    out = False
+    if 1 <= len(toks) <= 3 and t.replace(" ", "") not in _WHOLE and toks[-1] not in _WHOLE \
+            and not _DONE_TAIL.search(toks[-1]) and t[-1] not in "?!.":
+        try:
+            from commands import parse
+            out = parse(t).kind in ("chat", "open_app", "youtube", "search") and \
+                not re.search(r"(켜|꺼|틀|열|닫|찾|줘|해)", t)
+        except Exception:  # noqa: BLE001
+            out = False
+    if len(_BARE_CACHE) > 200:
+        _BARE_CACHE.clear()
+    _BARE_CACHE[t] = out
+    return out
 
 
 def mean_conf(results: list) -> float:

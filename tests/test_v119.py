@@ -74,7 +74,7 @@ def _run(blocks, muted_at):
             clock["t"] += 0.05
             clock["i"] += 1
             if data == LOUD:
-                self.pending = "말"
+                self.pending = "말해"
             return False
 
         def Result(self):

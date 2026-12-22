@@ -39,7 +39,7 @@ def _run(blocks, endpoints, end_silence):
                 self.last = endpoints[i]
                 return True
             if data == LOUD:
-                self.pending = "말"
+                self.pending = "말해"
             return False
 
         def Result(self):
@@ -94,10 +94,10 @@ def test_short_pause_does_not_cut():
     # 말(10) - 0.6초 쉼(12, 그 사이 Vosk 가 혼자 끊음) - 말(10) - 1.2초 쉼(24)
     blocks = [LOUD] * 10 + [QUIET] * 12 + [LOUD] * 10 + [QUIET] * 24
     got = _run(blocks, {20: "유튜브 켜서"}, end_silence=0.8)
-    assert got == ["유튜브 켜서 말"]
+    assert got == ["유튜브 켜서 말해"]
 
 
 def test_long_pause_ends_sentence():
     blocks = [LOUD] * 10 + [QUIET] * 24
     got = _run(blocks, {}, end_silence=0.8)
-    assert got == ["말"]
+    assert got == ["말해"]
