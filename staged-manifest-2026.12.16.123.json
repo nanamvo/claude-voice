@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.123",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.123.zip",
+  "notes": "말하는 중 끼어들기: 비서가 말하는 동안 '볼륨 줄여', '다음 영상', '유튜브 꺼'처럼 분명한 명령을 하면 멈추고 바로 그 명령을 함(헤드셋·메아리 제거일 때). 맞장구·비서 문장 속 말·친구 대화엔 계속 말함",
+  "sha256": "aa83081ea030739c7a7d21117b2dda4cb90833564b1ece2c9d1d4baf7fcc5f30",
+  "size": 1207280,
+  "sig": "rMtRD6dg7JIJxA++YAXmMLP3qt+D/2wYvyZAd2boYGNhvFthwKEmmrScdsOT7VkzaMisanncxj2Xi84fM/cLAA=="
+}
