@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.121",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.121.zip",
+  "notes": "말 끝 판단 다듬기: '유튜브… 그 노래 틀어줘'처럼 이름만 말하고 잠깐 멈춰도 앞부분만 실행하지 않고 기다림. '다음'처럼 혼자서 다 끝난 말은 더 기다리지 않고 바로",
+  "sha256": "9233284d8b6725cf5bdd63d0cc6337348c4c77f337a18d8e91632d3c398b3f0f",
+  "size": 1206867,
+  "sig": "lR6LUCZWZX492Vu9jRxzUx3DiR9MR5pasAGhc9Y46e8fJ0a3IjNGepy+kxliJxy6tAxswhITeZJ4dAbxf7h0Ag=="
+}
