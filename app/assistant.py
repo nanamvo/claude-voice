@@ -424,6 +424,35 @@ class Assistant:
         if hit:
             log.info("고쳐 말하려는 것 같아 하던 말 멈춤: %r", hit)
             self._barge(text, end=False)
+            return
+        # 말하는 도중 분명한 짧은 명령('볼륨 줄여', '다음', '유튜브 꺼')을 끼어들어 말하면 멈추고 그 명령을 함
+        if g.chatter() and not g.called_recently():
+            return
+        cmd = self._barge_command(toks, cur_flat)
+        if cmd is not None:
+            log.info("말하는 중 끼어든 명령: %r -> %s", " ".join(toks), cmd.kind)
+            self._barge(text, end=False)
+            self._barge_cmd = (normalize(" ".join(toks)).replace(" ", ""), time.time())
+            self._run_fast(cmd, " ".join(toks))
+
+    BARGE_KINDS = {"volume", "media", "yt_key", "yt_speed", "close_app", "switch_window", "window", "hush"}
+
+    def _barge_command(self, toks: list[str], cur_flat: str):
+        """끝 몇 낱말이 그 자체로 분명한 짧은 명령이면 그 할 일 (지금 읽는 문장 속 말·맞장구는 아님)."""
+        for n in (4, 3, 2):
+            part = [t for t in toks[-n:] if t not in BACKCHANNEL]
+            if len(part) < 2:
+                continue
+            flat = "".join(part)
+            if flat in cur_flat or len(flat) < 3:
+                continue
+            try:
+                it = parse(" ".join(part), learned_store.load())
+            except Exception:  # noqa: BLE001
+                return None
+            if it.kind in self.BARGE_KINDS and (it.kind != "close_app" or it.params.get("name")):
+                return it
+        return None
 
     @staticmethod
     def _redirect_in(tail: list[str], cur_flat: str) -> str:
@@ -506,6 +535,10 @@ class Assistant:
         w = find_wake(text, self._wake_words(), self._threshold())
         rest = (w[0] if w else text).strip()
         flat = normalize(rest).replace(" ", "")
+        # 끼어들어 이미 한 명령의 꼬리('볼륨 줄여' 다시 들림)도 버림 (두 번 하지 않게)
+        bc = getattr(self, "_barge_cmd", None)
+        if bc and time.time() - bc[1] < 4 and flat and (flat in bc[0] or bc[0] in flat or similarity(flat, bc[0]) >= 0.7):
+            return True
         # '아니'·'그거 말고'만 남은 꼬리도 버림 (멈추고 듣는 중이라 바로 이어서 하실 말씀을 기다림)
         return not flat or self._is_stop(rest) or flat in REDIRECT_1 or flat in REDIRECT_2
 
