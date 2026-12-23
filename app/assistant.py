@@ -44,7 +44,13 @@ from reminders import Reminders
 from stt import WhisperSTT
 from stt_deepgram import DeepgramSTT
 from commands import _has as _has_word  # noqa: E402
-from text_utils import correction_rest, find_wake, has_end_phrase, is_no, is_yes, normalize, similarity, strip_ai_tags
+from text_utils import correction_rest, find_wake, has_end_phrase, is_hold, is_no, is_yes, normalize, similarity, strip_ai_tags, wants_send
+
+
+def _go_ahead(text: str) -> bool:
+    """'지금 적용해', '지워 줘'처럼 하라는 말인지 — '지금 말고 나중에', '지우지 마', '잠깐만'이면 아님."""
+    return not is_no(text) and not is_hold(text) and not re.search(r"말고|말구", normalize(text))
+
 from tts import Speaker
 
 log = logging.getLogger("assistant")
@@ -1331,6 +1337,10 @@ class Assistant:
                 log.exception("이름 기억 실패")
             self._terms = (0.0, [])
             self.run_intent(intent, pd["text"], True)
+            return True
+        if kind == "hold":                # '어 잠깐만' — 묻던 걸 버리지 않고 기다림
+            self.pending = pd
+            self._say("네, 기다릴게요.")
             return True
         if kind == "cancel":
             self._say("알겠어요.")
@@ -2884,6 +2894,10 @@ class Assistant:
                 live_vocab.reject(pd["heard"], pd["name"])    # 다음엔 이 맞춤을 묻지 않음
                 self.run_intent(pd["orig"], pd["text"], True)
                 return True
+            if kind == "hold":
+                self.pending = pd
+                self._say("네, 기다릴게요.")
+                return True
             if kind == "cancel":
                 self._say("알겠어요.")
                 return True
@@ -3010,7 +3024,7 @@ class Assistant:
             self._draft_kakao(pd["to"], text)
             return True
         if typ == "update_apply":
-            if is_yes(text) or _has_word(text, "적용", "해 줘", "해줘", "지금"):
+            if is_yes(text) or (_has_word(text, "적용", "해 줘", "해줘", "지금") and _go_ahead(text)):
                 self._say("적용할게요. 잠깐 꺼졌다 켜질게요.")
                 time.sleep(2.5)
                 self.request_update_restart()
@@ -3024,7 +3038,12 @@ class Assistant:
             if is_no(text):
                 self._say("안 보냈어요. 메일 창은 그대로 둘게요.")
                 return True
-            if is_yes(text) or "보내" in normalize(text):
+            if is_hold(text):
+                pd["until"] = max(pd["until"], time.time() + 30)
+                self.pending = pd
+                self._say("네, 기다릴게요. 보낼 때 '보내 줘'라고 해 주세요.")
+                return True
+            if is_yes(text) or wants_send(text):
                 if actions.send_mail_in_browser(pd["app"]):
                     self._say("메일 보냈어요.")
                 else:
@@ -3041,7 +3060,12 @@ class Assistant:
             if is_no(text):
                 self._say("안 보냈어요.")
                 return True
-            if is_yes(text) or "보내" in normalize(text):
+            if is_hold(text):
+                pd["until"] = max(pd["until"], time.time() + 30)
+                self.pending = pd
+                self._say("네, 기다릴게요. 보낼 때 '보내 줘'라고 해 주세요.")
+                return True
+            if is_yes(text) or wants_send(text):
                 try:
                     kakao.send(pd["room"], pd["text"])
                     self._say(f"{pd['room']} 님께 보냈어요.")
@@ -3112,7 +3136,7 @@ class Assistant:
                 return True
             return False
         if typ == "history_forget":
-            if is_yes(text) or _has_word(normalize(text), "지워", "삭제"):
+            if is_yes(text) or (_has_word(normalize(text), "지워", "삭제") and _go_ahead(text)):
                 n = history.clear()
                 import convo_memory
                 convo_memory.clear()
@@ -3141,7 +3165,7 @@ class Assistant:
                 return True
             return False
         if typ == "youtube_next":
-            if is_yes(text) or _has_word(normalize(text), "다음", "바꿔"):
+            if is_yes(text) or (_has_word(normalize(text), "다음", "바꿔") and _go_ahead(text)):
                 vid, title = pd["rest"][0]
                 url = "https://www.youtube.com/watch?v=" + vid
                 actions.last_video = url
@@ -3154,7 +3178,7 @@ class Assistant:
                 return True
             return False
         if typ == "youtube_ask":
-            if is_yes(text) or _has_word(normalize(text), "찾아", "검색"):
+            if is_yes(text) or (_has_word(normalize(text), "찾아", "검색") and _go_ahead(text)):
                 actions.youtube(pd["query"])
                 self._say(f"유튜브에서 {pd['query']} 찾았어요.")
                 return True
@@ -3163,7 +3187,7 @@ class Assistant:
                 return True
             return False
         if typ == "stt_switch":
-            if is_yes(text) or "바꿔" in normalize(text):
+            if is_yes(text) or ("바꿔" in normalize(text) and _go_ahead(text)):
                 self._switch_stt(pd["size"])
                 return True
             if is_no(text) or pd.get("asked", 0) >= 1:

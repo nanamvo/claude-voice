@@ -182,9 +182,28 @@ YES_PHRASES = ("해줘", "해 줘", "꺼줘", "꺼 줘", "진행해", "부탁해
 NO_WORDS = ("아니", "아냐", "아뇨", "취소", "하지마", "하지 마", "놔둬", "놔 둬", "그만", "싫어", "안 해", "안해", "no")
 
 
+# '잠깐만', '이따가', '아직' — 지금은 하지 말고 기다려 달라는 말 (네·아니요가 아님)
+_HOLD = re.compile(r"(잠깐|잠시|기다려|기다리|이따|있다가|나중에|아직|좀\s*있다)")
+# '보내지 마', '안 돼', '됐어', '필요 없어' — 앞에 '응'·'어'가 붙어도 하지 말라는 말
+_NEG = re.compile(r"(지\s*마|지\s*말|면\s*안\s*돼|지\s*않|안\s*돼|안\s*할|안\s*보내|됐어|됐다|됐고|됐습니다|"
+                  r"필요\s*없|말아|말자|싫|취소|그만|하지\s*마|놔둬|스톱|멈춰)")
+
+
 def is_no(text: str) -> bool:
     n = normalize(text)
-    return any(w in n for w in NO_WORDS)
+    return any(w in n for w in NO_WORDS) or bool(_NEG.search(n))
+
+
+def is_hold(text: str) -> bool:
+    """'어 잠깐만', '응 근데 잠깐', '이따가', '아직' — 네도 아니요도 아닌 '기다려'. (하지 말라는 말이 같이 있으면 아님)"""
+    n = normalize(text)
+    return bool(n) and bool(_HOLD.search(n)) and not is_no(n)
+
+
+def wants_send(text: str) -> bool:
+    """'보내', '보내 줘', '응 보내' — '보내지 마', '아직 보내지 말고', '잠깐만 보내지 마'는 아님."""
+    n = normalize(text)
+    return "보내" in n and not is_no(n) and not is_hold(n)
 
 
 _NO_LEAD = re.compile(r"^(아니\s*그게\s*아니라|그게\s*아니라|아니라|아니고|아니야|아니요|아니|아냐|아뇨|노|no)\s*[,.!~ ]*\s*")
@@ -202,9 +221,10 @@ def correction_rest(text: str) -> str:
 
 def is_yes(text: str) -> bool:
     n = normalize(text)
-    if not n or is_no(n):
-        return False
+    if not n or is_no(n) or is_hold(n):
+        return False                     # '어 잠깐만', '응 보내지 마', '어 됐어'는 '네'가 아님
     first = n.split(" ")[0]
+    first = re.sub(r"^(네|응|어|예|넵|엉|웅)\1+$", r"\1", first)     # '네네', '응응' — 웅얼거린 '네'
     for suffix in ("요", "용"):
         if first.endswith(suffix) and first[:-1] in YES_FIRST:
             first = first[:-1]

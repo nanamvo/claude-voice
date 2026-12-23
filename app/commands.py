@@ -741,6 +741,11 @@ def _parse_one(text: str, learned: list[dict] | None = None) -> Intent:
     if re.fullmatch(r"(아\s*|아니\s*|이제\s*|잠깐\s*|잠깐만\s*|일단\s*|제발\s*)?(그만|그만해|조용히|조용히 해|조용|쉿|됐어|됐어요|됐다|됐고)(\s*(좀|줘|해 ?줘|요))?"
                     r"(\s*(그만|그만해|됐어|됐다|말해|말하고|얘기해|이야기해|말\s*안\s*해도\s*돼)(\s*(줘|요))?)?", t):
         return Intent("hush")
+    # '아냐 됐어', '어 됐어', '아니 잠깐만', '그만해 그만해' — 앞에 붙은 말·되풀이를 걷고 보면 멈춤·취소
+    from confirm_reply import interjection as _ij
+    _k = _ij(t)
+    if (_k == "cancel" and not re.search(r"멈춰|스톱", t)) or (_k == "hold" and re.search(r"잠깐|잠시|기다려", t)):
+        return Intent("hush")
     # '잠깐만', '잠깐 기다려 봐' — 말을 멈추고 듣기만 함 (생각할 틈)
     if re.fullmatch(r"(아\s*)?(잠깐|잠깐만|잠시만|잠깐만요|잠시만요)(\s*(기다려|기다려\s*봐|기다려\s*줘|있어\s*봐|있어\s*줘))?", t):
         return Intent("hush")

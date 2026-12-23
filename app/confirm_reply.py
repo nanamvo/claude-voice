@@ -22,12 +22,44 @@ YES_TAIL = YES | {"그걸로", "그거로", "해", "해줘", "해줘요", "해�
 NO = {"아니", "아니야", "아니요", "아뇨", "아냐", "아닌데", "아니거든", "노", "no", "놉", "틀렸어", "틀려",
       "그거아니야", "그거아니고", "아니라고"}
 HESITATE = {"음", "으음", "흠", "엄", "아", "에", "저기", "그"}
-CANCEL = re.compile(r"^(됐어|됐다|됐어요|괜찮아|괜찮아요|취소|취소해|그만|그만해|하지\s*마|안\s*해|놔둬|잠깐만|아니\s*됐어|아니야\s*됐어)$")
+CANCEL = re.compile(r"^(됐어|됐다|됐어요|괜찮아|괜찮아요|취소|취소해|그만|그만해|하지\s*마|안\s*해|놔둬|아니\s*됐어|아니야\s*됐어)$")
 _FIX_LEAD = re.compile(
     r"^(?:(?:아니\s*그게\s*아니라|그게\s*아니라|아니라|아니고|아니야|아니요|아니|아냐|아뇨|노)\s*[,.!~ ]*)?"
     r"(?:(?:그거|그게|그건|그거는|이거|저거)\s*(?:말고|아니고|아니라)|말고)?\s*[,.!~ ]*")
 _FIX_TAIL = re.compile(r"\s*(?:이?라고요?|이?라니까|이?요|이?야|이에요|예요|요|말이야|말이에요)$")
 _NO_ONLY = re.compile(r"^(아니|아니야|아니요|아뇨|아냐|아닌데|노|no|놉)+$")
+
+
+_LEADS = {"아", "어", "응", "음", "엄", "에", "에이", "야", "아니", "아냐", "아니야", "아뇨", "네", "그래", "근데", "아이",
+          "그냥", "일단", "이제", "아직", "좀", "제발"}
+_HOLD_RE = re.compile(r"^(잠깐|잠깐만|잠깐만요|잠시만|잠시만요|잠시|기다려|기다려\s*봐|기다려\s*줘|기다려\s*주세요|"
+                      r"이따|이따가|이따가요|나중에|있다가|좀\s*있다가|아직|아직요)(\s*(봐|줘|요|기다려|있어\s*봐))?$")
+_CANCEL_RE = re.compile(r"^(됐어|됐다|됐어요|됐고|됐습니다|그만|그만해|그만해요|취소|취소해|하지\s*마|하지\s*마요|안\s*해|안\s*할래|"
+                        r"필요\s*없어|필요\s*없어요|놔둬|놔둬요|쉿|조용히\s*해|스톱|멈춰|안\s*돼)$")
+
+
+def interjection(text: str) -> str:
+    """'어 잠깐만', '응 잠깐', '아니 잠깐만' -> 'hold' / '아냐 됐어', '어 됐어', '그만 그만', '아 됐다' -> 'cancel'.
+    앞에 붙은 '어·응·아니·아냐'와 되풀이('됐어 됐어')를 걷어 내고 남은 게 멈춤·취소 말뿐일 때만. 아니면 ''."""
+    n = normalize(text or "").strip(" .,!?~…")
+    toks = [_squash(t) for t in n.split()]
+    toks = [t for t in toks if t]
+    had_lead = False
+    while len(toks) > 1 and toks[0] in _LEADS:
+        toks, had_lead = toks[1:], True
+    # 되풀이 ('그만 그만', '됐어 됐어', '잠깐 잠깐만')
+    while len(toks) > 1 and (toks[0] == toks[1] or toks[1].startswith(toks[0])):
+        toks = toks[1:]
+    rest = " ".join(toks)
+    if not rest:
+        return ""
+    if _CANCEL_RE.match(rest) or _CANCEL_RE.match(rest.replace(" ", "")):
+        return "cancel"
+    if _HOLD_RE.match(rest) or _HOLD_RE.match(rest.replace(" ", "")):
+        return "hold"
+    if had_lead and rest in ("아직", "아직요"):
+        return "hold"
+    return ""
 
 
 def _squash(tok: str) -> str:
@@ -51,6 +83,10 @@ def classify(text: str, command_of=None) -> tuple[str, str]:
     flat = n.replace(" ", "")
     if CANCEL.match(n) or CANCEL.match(flat):
         return "cancel", ""
+    # 짧은 끼어들기: '어 잠깐만', '응 근데 잠깐' -> 기다림 / '아냐 됐어', '어 됐어', '그만 그만' -> 취소
+    sq = interjection(n)
+    if sq:
+        return sq, ""
     toks = [_squash(t) for t in n.split()]
     toks = [t for t in toks if t]
     # 앞 머뭇거림 ('음 맞아', '아 아니 윤가놈', '흠 그래')

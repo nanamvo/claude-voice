@@ -103,11 +103,27 @@ class Segment:
 # 말이 아직 안 끝난 것 같은 끝말 ('유튜브에서', '그 뭐냐', '음') -> 조금 더 기다림
 _MORE_TAIL = re.compile(r"(?:에서|에게|한테|으로|로|을|를|이랑|하고|랑|그리고|근데|그|저|이|그거|저거|뭐냐|뭐더라|"
                         r"음+|어+|아+|그러니까|있잖아|좀|막|약간|무슨|어떤|제일|진짜|완전)$")
+# 이어지는 꼴 끝말 ('카톡에', '유튜브 열고', '켜면', '그래서', '보는데') — 다음 말이 곧 옴
+_LINK_TAIL = re.compile(r"(?:[가-힣]에|[가-힣]고|[가-힣]면|[가-힣]는데|[가-힣]은데|[가-힣]니까|[가-힣]서|[가-힣]거나|[가-힣]든지|"
+                        r"[가-힣]려고|[가-힣]도록|[가-힣]지만|아니라|말고)$")
+_DIR_DONE = re.compile(r"(?:앞으로|뒤로|위로|아래로|밑으로|옆으로|처음으로|끝으로|맨\s*앞으로)$")
+_LINK_NOT = {"최고", "그래서요", "어서", "여기서", "거기서"}
+_FILLER_ONLY = re.compile(r"(?:음+|어+|아+|엄+|흠+|에+)")
+
+
+def _filler_tail(last: str) -> bool:
+    """끝말이 군말·토씨라 더 기다릴 꼴인지. '괜찮아', '알았어', '싫어'처럼 '아'·'어'로 끝맺은 말은 아님."""
+    if not (_MORE_TAIL.search(last) and len(last) <= 6):
+        return False
+    if re.search(r"(?:음+|어+|아+)$", last) and not _FILLER_ONLY.fullmatch(last):
+        return False
+    return True
 
 
 # 끝맺은 꼴 (시키는 말·묻는 말·맺는 말): 이렇게 끝나면 소리만 멈춰도 끝
 _DONE_TAIL = re.compile(r"(줘|줘요|주세요|해|해요|하자|할래|해라|야|이야|요|까|니|냐|래|다|네|죠|세요|돼|켜|꺼|틀어|멈춰|"
-                        r"그만|알겠어|고마워|됐어|맞아|아니|응|어|네|ㅇㅋ|오케이|줄여|키워|올려|내려|닫아|열어|넘겨|가|와|봐)$")
+                        r"그만|알겠어|고마워|됐어|맞아|아니|응|어|네|ㅇㅋ|오케이|줄여|키워|올려|내려|닫아|열어|넘겨|가|와|봐|"
+                        r"[가-힣]아|[가-힣]어|라|잖아|거든|구나|군|지|걸|게)$")
 # 혼자서도 다 끝난 짧은 말
 _WHOLE = {"안녕", "응", "네", "예", "아니", "그래", "됐어", "고마워", "다음", "이전", "그만", "멈춰", "취소", "클로드", "좋아"}
 
@@ -122,9 +138,36 @@ def wants_more(partial: str) -> bool:
     last = t.split(" ")[-1]
     if t in _WHOLE or last in _WHOLE and len(t.split()) <= 2 and last != "클로드":
         return False                     # '다음', '응 다음' — '음'으로 끝나도 다 끝난 말
-    if _MORE_TAIL.search(last) and len(last) <= 6:
+    if _DIR_DONE.search(last):
+        return False                     # '10초 앞으로', '창 위로' — '로'로 끝나도 다 한 말
+    if _filler_tail(last):
+        return True
+    if _LINK_TAIL.search(last) and last not in _LINK_NOT and len(last) <= 6:
         return True
     return _bare_name_pause(t)
+
+
+def finished(partial: str) -> bool:
+    """'볼륨 줄여', '유튜브 꺼 줘', '괜찮아', '다음'처럼 끝맺은 꼴이면 True — 소리가 멈추면 덜 기다리고 바로 넘김."""
+    t = " ".join((partial or "").split()).rstrip(" .,~…")
+    if not t or wants_more(t):
+        return False
+    last = t.split(" ")[-1]
+    if _FILLER_ONLY.fullmatch(last):
+        return False
+    if t in _WHOLE or t.endswith(("?", "!")):
+        return True
+    return bool(_DONE_TAIL.search(last)) and len(t.replace(" ", "")) >= 2
+
+
+def turn_wait(partial: str, end_s: float, more_s: float) -> float:
+    """말 끝 기다릴 시간: 덜 끝난 꼴이면 길게, 끝맺은 꼴이면 짧게, 모르면 보통.
+    ('곧 다시 말할 확률'을 구간으로 나누는 생각은 issen-eot(Apache-2.0) 설명을 참고, 모델·코드는 쓰지 않음)"""
+    if wants_more(partial):
+        return more_s
+    if finished(partial):
+        return max(0.62, round(end_s - 0.15, 3))     # 0.6초 숨 고르기는 여전히 한 문장
+    return end_s
 
 
 def dangling(partial: str) -> bool:
@@ -133,9 +176,7 @@ def dangling(partial: str) -> bool:
     if not t or t in _WHOLE:
         return False
     last = t.split(" ")[-1]
-    if not (_MORE_TAIL.search(last) and len(last) <= 6 and last not in _WHOLE):
-        return False
-    if re.search(r"(?:음+|어+|아+)$", last) and not re.fullmatch(r"(?:음+|어+|아+)", last):
+    if last in _WHOLE or not _filler_tail(last):
         return False     # '들었어', '좋아'처럼 끝맺은 말 ('어'·'아'로 끝날 뿐)
     try:
         from commands import parse
@@ -587,7 +628,7 @@ class Listener(threading.Thread):
                             end_s, more_s = self.tune.end_silence(self.end_silence), self.tune.more_silence(self.more_silence)
                         else:
                             end_s, more_s = self.end_silence, self.more_silence
-                        wait = more_s if wants_more(" ".join(held + [last_partial])) else end_s
+                        wait = turn_wait(" ".join(held + [last_partial]), end_s, more_s)
                         if (last_partial or held or force) and in_speech and silent_for >= wait:
                             tail = take(rec.FinalResult()) or last_partial
                             emit(tail, force=force)
