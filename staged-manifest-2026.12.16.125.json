@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.125",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.125.zip",
+  "notes": "대답 직후 이어 듣기 다듬기: '그럼 내일은?', '그리고 크롬도'는 받고, '밥 먹었어?', '걔가 뭐래'처럼 옆 사람에게 한 말은 받지 않음. '유튜브 그…'처럼 끊긴 말은 잠깐 기다렸다가 이어 말한 것과 합침",
+  "sha256": "1a3fb1b8d32eb0649468f3a2b785f0d04eebab73e23ec9dac18c4e87100098d9",
+  "size": 1208677,
+  "sig": "Cs1Tb3ruDz5RAQZmtUhOvy2rACNop+0GOn+dJgx0Q3+lwSmOXUvBvWHkV2ebp5sjhLCYZyzMri7KcY67RDUEAA=="
+}
