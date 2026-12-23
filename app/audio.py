@@ -127,6 +127,29 @@ def wants_more(partial: str) -> bool:
     return _bare_name_pause(t)
 
 
+def dangling(partial: str) -> bool:
+    """'유튜브 그', '크롬 좀', '유튜브에서'처럼 끝말이 다음 말을 기다리는 꼴 (이름만 있는 건 아님)."""
+    t = " ".join((partial or "").split()).rstrip(" .,~…")
+    if not t or t in _WHOLE:
+        return False
+    last = t.split(" ")[-1]
+    if not (_MORE_TAIL.search(last) and len(last) <= 6 and last not in _WHOLE):
+        return False
+    if re.search(r"(?:음+|어+|아+)$", last) and not re.fullmatch(r"(?:음+|어+|아+)", last):
+        return False     # '들었어', '좋아'처럼 끝맺은 말 ('어'·'아'로 끝날 뿐)
+    try:
+        from commands import parse
+        # '10초 앞으로', '창 위로', '소리 좀'처럼 그 자체로 할 일이 되는 말은 끊긴 조각이 아님
+        kind = parse(t).kind
+        if kind in ("chat", "empty"):
+            return True
+        # '유튜브 그', '유튜브에서' — 할 일 낱말 없이 이름에 토씨·'그'만 붙은 건 아직 덜 한 말
+        return kind in ("youtube", "open_app", "search") and not re.search(
+            r"(켜|꺼|틀|열|닫|찾|줘|해|봐|위로|아래로|앞으로|뒤로|다시|크게|작게)", t)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 _BARE_CACHE: dict[str, bool] = {}
 
 

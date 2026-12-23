@@ -82,6 +82,30 @@ _CORRECTION = re.compile(r"^(?:아니\s*그게\s*아니라|그게\s*아니라|�
 _NO_THEN = re.compile(r"^(?:아니|아니야|아니요|아냐|아뇨)\s*[,.!~ ]*\s*\S+")
 
 
+# 내 대답에 이어서 하는 말의 시작 ('그럼 내일은?', '그리고 크롬도', '또', '그거 다시', '아니 그거')
+_CONTINUE = re.compile(r"^(?:그럼|그러면|그리고|그럼\s*이제|또|다시|그거|그건|아니\s*그거|그\s*다음|다음|내일|모레|어제|이번|저번|"
+                       r"더|조금|좀\s*더|하나\s*더|한\s*번\s*더)(?:\s|$|은|는|도|요)")
+# 옆 사람에게 하는 말 꼴 (부르는 말·남 이야기·감탄·안부) — 애매하면 받지 않음
+_SIDE = [
+    re.compile(r"^(?:야|얌마|너|니가|네가|넌|너는|님아)(?:\s|$)"),
+    re.compile(r"(?:걔|쟤|얘|그\s*사람|그\s*형|그\s*누나|그\s*언니|그\s*오빠|선배|팀장님|엄마가|아빠가)(?:가|는|이|도|랑|한테|이랑)?(?:\s|$)"),
+    re.compile(r"(?:웃기|대박|미쳤|헐|ㅋㅋ|ㅎㅎ|개웃|레전드|실화)"),
+    re.compile(r"(?:밥\s*먹었어|먹을래|먹자|어디야|어디\s*가|갈래|올래|잤어|가자)\??$"),
+    re.compile(r"(?:봐봐|이거 봐|저거 봐|들어 봐|들어봐)"),
+]
+
+
+def continues(text: str) -> bool:
+    """내 대답에 이어서 하는 말로 시작하는지."""
+    return bool(_CONTINUE.match(normalize(text)))
+
+
+def side_talk(text: str) -> bool:
+    """옆 사람에게 하는 말 꼴인지 (명령·나에게 하는 질문이 아닌 것). 애매하면 False."""
+    n = normalize(text)
+    return any(p.search(n) for p in _SIDE)
+
+
 def looks_correction(text: str) -> bool:
     """'아니 그거 말고 ○○', '그거 말고 ○○', '아니 ○○ 틀어줘' — 방금 한 일을 고쳐 말함."""
     n = normalize(text)
@@ -167,6 +191,8 @@ class Gate:
             return False, "웃음·맞장구만 있음"
         if (command or device_request(text)) and looks_request(text) and not talk:
             return True, "분명한 부탁"
+        if recent and not command and not asked and not continues(text) and side_talk(text):
+            return False, "옆 사람에게 한 말 같음"
         if recent and (command or looks_request(text) or looks_question(text) or asked):
             return True, "내 대답 직후 이어서 한 말"
         if talk and since_reply <= max(win, 6.0) and self.called_recently(now=now) and looks_correction(text):

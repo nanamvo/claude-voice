@@ -722,7 +722,7 @@ class Assistant:
                 self._extend()
                 return
             self._cur_audio = seg.audio
-            self.handle_text(command, follow_up=False)
+            self._hand_off(command, follow_up=False)
         else:
             self._prev_awake_until = self.awake_until
             self._extend()
@@ -765,7 +765,7 @@ class Assistant:
                 self._gate().woke_with(text)
             self._cur_audio = seg.audio
             self._follow_turns = getattr(self, "_follow_turns", 0) + (0 if w else 1)
-            self.handle_text(text, follow_up=not bool(w))
+            self._hand_off(text, follow_up=not bool(w))
 
     # ------------------------------------------------------------ 나한테 한 말인지 (옆 사람과 대화할 때 조용히)
     def _gate(self) -> "addressed.Gate":
@@ -888,6 +888,10 @@ class Assistant:
 
         (노치 누르기·단축키·트레이 메뉴·'클로드 그만' 모두 이걸 부름. 강제 종료할 일이 없게)"""
         log.info("모두 멈춤%s", f" ({why})" if why else "")
+        with self._frag_lock():
+            frag, self._frag = getattr(self, "_frag", None), None
+        if frag:
+            frag[2].cancel()          # 들고 있던 끊긴 말 조각도 버림
         self.speaker.hush_until = time.time() + 3.0
         f = getattr(self.speaker, "interrupt", None) or getattr(self.speaker, "stop", None)
         try:
@@ -1011,6 +1015,47 @@ class Assistant:
         if link is not None and getattr(self, "_remote", None) is None and not getattr(self, "_via_server", False) \
                 and self.settings.get("remember_history", True):
             link.share_turn(who, said)      # 휴대폰에서도 이어서 대화하게 서버 기록에
+
+    FRAG_HOLD = 3.5      # 말하다 끊긴 조각('유튜브 그…')을 이어 말할 때까지 기다리는 시간
+
+    def _hand_off(self, text: str, follow_up: bool) -> None:
+        """받아쓴 말을 처리로 넘김. '유튜브 그…'처럼 끊긴 조각이면 잠깐 들고 있다가 이어 말한 것과 합침."""
+        import audio as _audio
+        with self._frag_lock():
+            frag = getattr(self, "_frag", None)
+            self._frag = None
+        if frag:
+            frag[2].cancel()
+            if time.time() - frag[1] <= self.FRAG_HOLD + 1.0:
+                text = f"{frag[0]} {text}".strip()
+                follow_up = frag[3]
+                log.info("끊긴 조각과 이어 붙임: %r", text)
+        if not self.pending and _audio.dangling(text) and self.settings.get("join_fragments", True):
+            t = threading.Timer(self.FRAG_HOLD, self._frag_timeout)
+            t.daemon = True
+            with self._frag_lock():
+                self._frag = (text, time.time(), t, follow_up)
+            log.info("말이 끊긴 것 같아 이어 말씀을 기다림: %r", text)
+            self._extend()
+            self.ui.show("listening")
+            t.start()
+            return
+        self.handle_text(text, follow_up)
+
+    def _frag_lock(self):
+        lk = getattr(self, "_frag_lk", None)
+        if lk is None:
+            lk = self._frag_lk = threading.Lock()
+        return lk
+
+    def _frag_timeout(self) -> None:
+        """이어 말이 없으면 들고 있던 조각을 그대로 처리."""
+        with self._frag_lock():
+            frag = getattr(self, "_frag", None)
+            self._frag = None
+        if frag:
+            log.info("이어 말이 없어 조각만으로 처리: %r", frag[0])
+            self.handle_text(frag[0], frag[3])
 
     def _note_target(self, k: str, p: dict) -> None:
         """방금 다룬 창·앱·영상 ('그거', '아까 그 창'이 가리킬 대상)."""
