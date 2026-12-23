@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.127",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.127.zip",
+  "notes": "짧은 말 나누기: '어 잠깐만', '응 보내지 마', '어 됐어'를 더는 '네'로 받지 않음(카톡·메일 확인 포함). '잠깐만'은 묻던 걸 그대로 두고 기다림. 말 끝: '카톡에', '유튜브 열고'처럼 이어지는 말은 더 기다리고, '볼륨 줄여'처럼 끝맺은 말은 조금 더 빨리 넘김",
+  "sha256": "f4ce86fcb4bd0b521eab781c0e2889c6be53eea300b51923499f53759c28f481",
+  "size": 1210866,
+  "sig": "6KVIn2ZSpXj2SohdaqPqOU+SQK2O5UG0TMoLNVK9H9guM7b93gP55A8CyIPZMQC82RRnULCH8kBlNyE5zl+GBQ=="
+}
