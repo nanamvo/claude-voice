@@ -44,7 +44,7 @@ from reminders import Reminders
 from stt import WhisperSTT
 from stt_deepgram import DeepgramSTT
 from commands import _has as _has_word  # noqa: E402
-from text_utils import correction_rest, find_wake, has_end_phrase, is_hold, is_no, is_yes, normalize, similarity, strip_ai_tags, wants_send
+from text_utils import correction_rest, find_wake, flipped_to_yes, has_end_phrase, is_hold, is_no, is_yes, normalize, similarity, strip_ai_tags, wants_send
 
 
 def _go_ahead(text: str) -> bool:
@@ -1337,6 +1337,14 @@ class Assistant:
                 log.exception("이름 기억 실패")
             self._terms = (0.0, [])
             self.run_intent(intent, pd["text"], True)
+            return True
+        if kind == "unsure" and not pd.get("reasked"):   # '아니 맞아' — 섞인 대답: 한 번 더 물음
+            pd["reasked"] = True
+            self.pending = pd
+            self._say("맞아요, 아니에요? 한 번만 더 말씀해 주세요.")
+            return True
+        if kind == "unsure":
+            self._say("알겠어요. 다시 말씀해 주세요.")
             return True
         if kind == "hold":                # '어 잠깐만' — 묻던 걸 버리지 않고 기다림
             self.pending = pd
@@ -2898,6 +2906,14 @@ class Assistant:
                 self.pending = pd
                 self._say("네, 기다릴게요.")
                 return True
+            if kind == "unsure" and not pd.get("reasked"):
+                pd["reasked"] = True
+                self.pending = pd
+                self._say("맞아요, 아니에요? 한 번만 더 말씀해 주세요.")
+                return True
+            if kind == "unsure":
+                self._say("알겠어요. 다시 말씀해 주세요.")
+                return True
             if kind == "cancel":
                 self._say("알겠어요.")
                 return True
@@ -3035,6 +3051,12 @@ class Assistant:
             if time.time() > pd["until"]:
                 self._say("시간이 지나서 보내지 않았어요. 메일 창은 그대로 있어요.")
                 return True
+            if flipped_to_yes(text) and not pd.get("reasked"):
+                pd["reasked"] = True             # '아니 보내 줘' — 뒤집은 말: 바로 보내지 않고 한 번 더 물음
+                pd["until"] = max(pd["until"], time.time() + 30)
+                self.pending = pd
+                self._say("보낼까요? '보내 줘' 또는 '취소'로 한 번만 더 말씀해 주세요.")
+                return True
             if is_no(text):
                 self._say("안 보냈어요. 메일 창은 그대로 둘게요.")
                 return True
@@ -3056,6 +3078,12 @@ class Assistant:
         if typ == "kakao_confirm":
             if time.time() > pd["until"]:
                 self._say("시간이 지나서 보내지 않았어요.")
+                return True
+            if flipped_to_yes(text) and not pd.get("reasked"):
+                pd["reasked"] = True
+                pd["until"] = max(pd["until"], time.time() + 30)
+                self.pending = pd
+                self._say("보낼까요? '보내 줘' 또는 '취소'로 한 번만 더 말씀해 주세요.")
                 return True
             if is_no(text):
                 self._say("안 보냈어요.")

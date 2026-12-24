@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from text_utils import normalize
+from text_utils import answer_flow, normalize
 
 YES = {"응", "어", "엉", "웅", "음응", "네", "넵", "넹", "예", "옙", "그래", "그럼", "좋아", "맞아", "맞어",
        "맞아요", "맞죠", "맞지", "맞습니다", "ㅇㅇ", "오케이", "ok", "okay", "yes", "그거", "그거야", "그거요",
@@ -87,6 +87,13 @@ def classify(text: str, command_of=None) -> tuple[str, str]:
     sq = interjection(n)
     if sq:
         return sq, ""
+    # '응 맞아 아 아니다', '어 아니다', '응 보내 아니야' — 앞에서 '응' 하고 뒤에서 뒤집음: 마지막 뜻을 따름.
+    # '아니 맞아'처럼 아니라고 했다가 '맞아'로 끝나면 섞여서 모르니 다시 물음 ('unsure').
+    seq, tail = answer_flow(n)
+    if "yes" in seq and ("no" in seq or "hold" in seq) and not tail:
+        return {"no": "no", "hold": "hold", "yes": "unsure"}[seq[-1]], ""
+    if "yes" in seq and seq[-1] == "no" and tail:
+        return classify("아니 " + " ".join(tail), command_of)   # '응 그거 말고 윤가놈' = '아니 윤가놈'
     toks = [_squash(t) for t in n.split()]
     toks = [t for t in toks if t]
     # 앞 머뭇거림 ('음 맞아', '아 아니 윤가놈', '흠 그래')

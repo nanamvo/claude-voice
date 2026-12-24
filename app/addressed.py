@@ -30,6 +30,7 @@ WINDOW = 8.0            # 내 대답이 끝나고 이 초 안에 한 말은 나�
 WIN_MIN, WIN_MAX = 5.0, 14.0
 CHATTER_GAP = 30.0      # 이 초 안에 '나한테 한 말 아님'이 두 번이면 사람끼리 대화 중
 CHATTER_HOLD = 90.0     # 그 뒤 이 초 동안은 불러야만 대답
+FLOW_S = 8.0            # 최근 이 초 동안의 판정 흐름을 같이 봄 (한 문장만 따로 보지 않음)
 CALLED_HOLD = 30.0      # 직접 부른 뒤 이 시간 안의 '아니 그거 말고 ○○'는 나한테 한 말
 
 # 비서 '이야기'를 할 때 붙는 토씨 ('클로드가', '클로드한테'). 부를 때 쓰는 '야·아·님·씨'는 빠짐
@@ -100,6 +101,16 @@ def continues(text: str) -> bool:
     return bool(_CONTINUE.match(normalize(text)))
 
 
+_REF_ONLY = re.compile(r"^(?:그거|그건|아니\s*그거)(?:\s|$|은|는|도|요)")
+
+
+def continues_strong(text: str) -> bool:
+    """'그럼', '그리고', '내일은'처럼 비서에게 이어 하는 꼴 — '그거 어디서 봐?'처럼 '그거'로만 시작하는 건 뺌
+    (방금 옆 사람과 얘기하던 흐름이면 '그거'는 그 사람 이야기를 가리킬 때가 많음)."""
+    n = normalize(text)
+    return bool(_CONTINUE.match(n)) and not _REF_ONLY.match(n)
+
+
 def side_talk(text: str) -> bool:
     """옆 사람에게 하는 말 꼴인지 (명령·나에게 하는 질문이 아닌 것). 애매하면 False."""
     n = normalize(text)
@@ -150,6 +161,7 @@ class Gate:
         self._dropped: list[tuple[float, str]] = []
         self.chatter_until = 0.0
         self.called_at = 0.0
+        self._flow: list[tuple[float, int]] = []   # (때, +1 나한테 / -1 옆 사람에게)
         self._load()
 
     # -- 저장 (숫자만)
@@ -175,6 +187,25 @@ class Gate:
     def chatter(self, now: float | None = None) -> bool:
         return (now or time.time()) < self.chatter_until
 
+    def flow(self, now: float | None = None) -> str:
+        """최근 8초 판정 흐름: 'side' = 방금 옆 사람과 얘기함, 'mine' = 방금 나와 주고받음, '' = 모름.
+        (한 문장 점수에 최근 흐름을 곱하는 생각은 SAS 논문(arXiv 2604.08412)을 참고, 코드는 우리 것)"""
+        now = now or time.time()
+        fl = [(t, v) for t, v in getattr(self, "_flow", []) if now - t <= FLOW_S]
+        self._flow = fl
+        if not fl:
+            return ""
+        score = sum(v * (1.0 - (now - t) / FLOW_S * 0.5) for t, v in fl)
+        last = fl[-1][1]
+        if last < 0 and score < 0:
+            return "side"
+        if last > 0 and score > 0:
+            return "mine"
+        return ""
+
+    def _mark(self, v: int, now: float) -> None:
+        self._flow = [(t, x) for t, x in getattr(self, "_flow", []) if now - t <= FLOW_S] + [(now, v)]
+
     def decide(self, text: str, since_reply: float, asked: bool, pending: bool, command: bool,
                now: float | None = None) -> tuple[bool, str]:
         """(받을지, 이유). since_reply: 내 말(또는 내가 처리한 차례)이 끝난 뒤 몇 초.
@@ -193,10 +224,17 @@ class Gate:
             return True, "분명한 부탁"
         if recent and not command and not asked and not continues(text) and side_talk(text):
             return False, "옆 사람에게 한 말 같음"
+        flow = self.flow(now)
+        if flow == "side" and not command and not asked and not continues_strong(text) and not device_request(text) \
+                and not self.called_recently(within=FLOW_S, now=now):
+            return False, "방금 옆 사람과 얘기하던 흐름"
         if recent and (command or looks_request(text) or looks_question(text) or asked):
             return True, "내 대답 직후 이어서 한 말"
         if talk and since_reply <= max(win, 6.0) and self.called_recently(now=now) and looks_correction(text):
             return True, "방금 부른 차례에 고쳐 말함"
+        if talk and flow == "mine" and recent and self.called_recently(now=now) and (continues(text) or looks_question(text)) \
+                and len(normalize(text).replace(" ", "")) <= 20:
+            return True, "부른 뒤 나와 주고받는 중"
         if talk:
             return False, "사람끼리 대화 중"
         if recent and len(normalize(text).replace(" ", "")) <= 12:
@@ -209,6 +247,7 @@ class Gate:
         with _lock:
             self._others = [t for t in self._others if now - t < CHATTER_GAP] + [now]
             self._streak = 0
+            self._mark(-1, now)
             self._dropped = [(t, s) for t, s in self._dropped if now - t < 20] + [(now, text)]
             started = len(self._others) >= 2 and not self.chatter(now)
             if len(self._others) >= 2:
@@ -250,6 +289,7 @@ class Gate:
     def called(self, now: float | None = None) -> None:
         """'클로드'라고 직접 불렀음 (그 차례에선 '아니 그거 말고 ○○'도 나한테 한 말)."""
         self.called_at = now or time.time()
+        self._mark(+1, self.called_at)
 
     def called_recently(self, within: float = CALLED_HOLD, now: float | None = None) -> bool:
         at = getattr(self, "called_at", 0.0)
@@ -260,6 +300,7 @@ class Gate:
         now = now or time.time()
         with _lock:
             self._others = []           # 사이에 진짜 주고받기가 있었으면 처음부터 다시 셈
+            self._mark(+1, now)
             self._streak = getattr(self, "_streak", 0) + 1
             if self._streak >= 2 and self.chatter_until > now:
                 # 옆 사람 말 없이 나와 두 번 이어서 주고받았으면 사람끼리 대화는 끝난 것

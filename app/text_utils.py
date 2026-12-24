@@ -200,10 +200,63 @@ def is_hold(text: str) -> bool:
     return bool(n) and bool(_HOLD.search(n)) and not is_no(n)
 
 
+# ---------------------------------------------------------------- 대답 흐름 (앞에서 '응' 하고 뒤에서 뒤집기)
+_AF_YES = re.compile(r"(응+|으응|어+|엉|웅|네+|예|넵|넹|그래|그래요|맞아|맞아요|맞지|맞죠|좋아|좋아요|오케이|ok|ㅇㅇ|"
+                     r"보내|보내줘|보내요|보내줘요|보내주세요|보내라|해줘|해|해요|해주세요|부탁해|진행해|그걸로)")
+_AF_NO = re.compile(r"(아니|아니야|아니요|아니다|아니라|아니고|아니지|아냐|아뇨|노|no|말고|말구|됐어|됐어요|됐다|됐고|"
+                    r"그만|그만해|취소|취소해|싫어|싫어요|하지마|안돼|안해)")
+_AF_HOLD = re.compile(r"(잠깐|잠깐만|잠깐만요|잠시|잠시만|잠시만요|이따|이따가|기다려|기다려봐|나중에|아직)")
+_AF_SKIP = {"줘", "줘요", "주세요", "아", "음", "엄", "그", "그거", "그게", "그냥", "근데", "좀", "요", "아이", "에이", "야", "저기", "일단"}
+
+
+def answer_flow(text: str) -> tuple[list[str], list[str]]:
+    """대답 속 '네·아니·잠깐'을 말한 차례대로 ('응 그거 보내줘 아 아니다' -> ['yes','yes','no']).
+    돌려주는 값: (차례, 마지막 표시 뒤에 남은 다른 말)."""
+    toks = normalize(text or "").replace(",", " ").split()
+    seq: list[str] = []
+    tail: list[str] = []
+    i = 0
+    while i < len(toks):
+        t = toks[i].strip(".!?~…")
+        nxt = toks[i + 1].strip(".!?~…") if i + 1 < len(toks) else ""
+        # '보내지 마', '보내지 말고', '하지 마' — 두 낱말에 걸친 '하지 말라'
+        if t.endswith("지") and len(t) >= 2 and re.match(r"^(마|말|않)", nxt):
+            seq.append("no"); tail = []; i += 2
+            continue
+        if re.search(r"지(마|말|말고|마요|마세요|않아)$", t) and len(t) >= 3:
+            seq.append("no"); tail = []
+        elif t == "안" and re.match(r"^(돼|해|보내|할)", nxt):
+            seq.append("no"); tail = []; i += 2
+            continue
+        elif _AF_NO.fullmatch(t):
+            seq.append("no"); tail = []
+        elif _AF_HOLD.fullmatch(t):
+            seq.append("hold"); tail = []
+        elif _AF_YES.fullmatch(t):
+            seq.append("yes"); tail = []
+        elif t not in _AF_SKIP:
+            tail.append(t)
+        i += 1
+    return seq, tail
+
+
+def mixed_answer(text: str) -> bool:
+    """'응 보내 아니야', '어어 그거 말고', '보내 말고 지워' — 네와 아니·잠깐이 섞인 대답."""
+    seq, _ = answer_flow(text)
+    return "yes" in seq and ("no" in seq or "hold" in seq)
+
+
+def flipped_to_yes(text: str) -> bool:
+    """'아니 보내 줘', '아니야 보내', '보내지 마 아니 보내'처럼 아니라고 했다가 마지막에 하라고 한 말.
+    마지막 뜻이 '하라'여도 섞였으니 바로 하지 않고 한 번 더 물을 때 씀."""
+    seq, tail = answer_flow(text)
+    return mixed_answer(text) and seq[-1] == "yes" and not tail
+
+
 def wants_send(text: str) -> bool:
     """'보내', '보내 줘', '응 보내' — '보내지 마', '아직 보내지 말고', '잠깐만 보내지 마'는 아님."""
     n = normalize(text)
-    return "보내" in n and not is_no(n) and not is_hold(n)
+    return "보내" in n and not is_no(n) and not is_hold(n) and not mixed_answer(n)
 
 
 _NO_LEAD = re.compile(r"^(아니\s*그게\s*아니라|그게\s*아니라|아니라|아니고|아니야|아니요|아니|아냐|아뇨|노|no)\s*[,.!~ ]*\s*")
@@ -221,8 +274,8 @@ def correction_rest(text: str) -> str:
 
 def is_yes(text: str) -> bool:
     n = normalize(text)
-    if not n or is_no(n) or is_hold(n):
-        return False                     # '어 잠깐만', '응 보내지 마', '어 됐어'는 '네'가 아님
+    if not n or is_no(n) or is_hold(n) or mixed_answer(n):
+        return False                     # '어 잠깐만', '응 보내지 마', '어 됐어', '어어 그거 말고'는 '네'가 아님
     first = n.split(" ")[0]
     first = re.sub(r"^(네|응|어|예|넵|엉|웅)\1+$", r"\1", first)     # '네네', '응응' — 웅얼거린 '네'
     for suffix in ("요", "용"):
