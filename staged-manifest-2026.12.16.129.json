@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.129",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.129.zip",
+  "notes": "뒤집는 대답 바로잡기: '응 그거 보내줘 아 아니다', '어어 그거 말고', '보내 말고 지워'는 보내지 않음. '아니 보내 줘'처럼 섞인 말은 한 번 더 물어봄. 옆 사람과 얘기하던 흐름이면 이어지는 짧은 말도 받지 않음",
+  "sha256": "54b128abef259abd1dd208203d2c5739257ed27bdd190d82995f7e01d65f23a3",
+  "size": 1212936,
+  "sig": "Aa0P3znECMowgx+cu1nH5hLWQxkEQV4JfiZeg5VRbfFKizX2ktO8TUHf8JbJ1ZHaCSHOznDTpX0i3Jd8pXFICg=="
+}
