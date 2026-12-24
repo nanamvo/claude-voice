@@ -511,9 +511,37 @@ def canonical_endings(text: str) -> str:
     return t
 
 
+# '그거만 꺼', '크롬만 닫아', '유튜브 창 하나만 꺼' — '~만'·'하나만'은 범위 말이지 이름이 아님
+_SCOPE_VERB = r"(?:꺼|끄|닫|열어|열|켜|틀어|종료|없애|치워|올려|내려|띄워|보여)"
+_ONLY_TOK = re.compile(r"(?<![가-힣])([가-힣A-Za-z0-9]{1,12}?)(만)(?=\s)")
+_ONE_ONLY = re.compile(r"\s*(?:하나|한\s*개|한\s*개씩|딱\s*하나)\s*만?(?=\s)")
+# '크롬만 빼고 다 꺼', '유튜브 빼고 다 닫아' — 남길 것만 말함: 그 이름을 닫으면 정반대 (이름 맞추기로 넘기지 않음)
+_EXCEPT_ALL = re.compile(r"(빼고|말고|제외하고|두고|남기고)\s*(?:나머지\s*)?(?:다|전부|모두|싹\s*다)?\s*(?:좀\s*)?" + _SCOPE_VERB)
+_REF_STEM = {"그거", "그것", "이거", "이것", "저거", "저것", "얘", "쟤", "걔", "요거", "이놈", "그놈", "저놈"}
+
+
+def scope_only(text: str) -> tuple[str, bool]:
+    """'그거만 꺼' -> ('그거 꺼', True), '크롬 하나만 닫아' -> ('크롬 닫아', True). 바뀐 게 없으면 (원래 말, False)."""
+    n = normalize(text)
+    if not re.search(_SCOPE_VERB, n):
+        return text, False
+    out = _ONE_ONLY.sub("", n)
+    def _strip(m):
+        stem = m.group(1)
+        if len(stem) < 1 or stem in ("다", "조금", "좀", "잠깐", "만", "이", "그", "저", "얼", "이제"):
+            return m.group(0)
+        return stem
+    out = _ONLY_TOK.sub(_strip, out + " ").strip()
+    out = re.sub(r"\s{2,}", " ", out)
+    return (out, True) if out != n else (text, False)
+
+
 def parse(text: str, learned: list[dict] | None = None) -> Intent:
     text = strip_disfluency(text)
     text = canonical_endings(text)
+    if _EXCEPT_ALL.search(normalize(text)):
+        return Intent("chat", {"text": text})
+    text, _only = scope_only(text)
     mv = _VOL_NUM.match(normalize(text))
     if mv and 0 <= int(mv.group(1)) <= 100:
         return Intent("volume", {"dir": "set", "amount": int(mv.group(1))})

@@ -1303,6 +1303,9 @@ class Assistant:
         """되묻기 대답 가르기. '아니 유희왕 틀어줘'처럼 같은 일을 고쳐 말하면 고친 이름으로 봄."""
         store = learned_store.load()
         kind, rest = confirm_reply.classify(text, lambda t: parse(t, store).kind)
+        if kind == "yes" and self._alt_disagrees(text):
+            log.info("'네'로 들었지만 두 번째 받아쓰기는 아니라고 들음 -> 다시 물음: %r", text)
+            return "unsure", ""
         if kind == "new":
             p = parse(rest, store)
             val = str(p.params.get(key) or "").strip()
@@ -1385,12 +1388,48 @@ class Assistant:
             log.info("이름 맞추기: %r -> %r (%.2f, 확실=%s)", r["heard"], r["name"], r["score"], r["sure"])
         return r
 
+    def _alt_phrase(self, kind: str, key: str, text: str) -> str:
+        """방금 말을 Vosk 가 들은 모양에서 같은 일의 이름 부분 ('윤가 놈 틀어줘' -> '윤가 놈'). 없으면 ''."""
+        alt = self._alt_text(text)
+        if not alt:
+            return ""
+        try:
+            p = parse(alt, learned_store.load())
+        except Exception:  # noqa: BLE001
+            return ""
+        # '윤가 놈 틀어줘'는 규칙으로 앱 열기로 잡혀도 이름 부분은 같음 (찾기·틀기·열기는 한 가족)
+        family = {kind, "youtube", "open_app", "search"} if kind in ("youtube", "open_app", "search") else {kind}
+        if p.kind not in family:
+            return ""
+        return str(p.params.get(key) or p.params.get("query") or p.params.get("name") or "").strip()
+
+    def _alt_disagrees(self, text: str) -> bool:
+        """'네'로 들었는데 두 번째 받아쓰기는 '아니·잠깐·하지 마'로 들음 -> 하지 말고 다시 물을 때."""
+        alt = self._alt_text(text)
+        if not alt:
+            return False
+        try:
+            from text_utils import mixed_answer
+            return is_no(alt) or is_hold(alt) or mixed_answer(alt)
+        except Exception:  # noqa: BLE001
+            return False
+
     def _snap_or_ask(self, kind: str, params: dict, key: str, text: str) -> dict | None:
         """찾기·검색 말 속 이름을 아는 이름에 맞춤. 확실하면 고친 params, 애매하면 되묻고 None."""
         q = params.get(key) or ""
         if params.get("_named") or not q:
             return params
         r = self._snap_name(q)
+        # 두 번째 받아쓰기(PC 안 Vosk)도 같이 봄: 1등이 '윤관홍'이어도 2등이 '윤가 놈'이면 아는 이름으로 살림
+        alt_q = self._alt_phrase(kind, key, text)
+        r2 = self._snap_name(alt_q) if alt_q else None
+        if r2 and (not r or r2["name"] != r["name"]) and (not r or not r["sure"]):
+            log.info("두 번째 받아쓰기로 이름 찾음: %r -> %r", alt_q, r2["name"])
+            r = dict(r2, heard=q, text=q.replace(r2["heard"], r2["name"]) if r2["heard"] in q else r2["name"],
+                     sure=False)       # 1등과 다르니 한 번 묻고, '맞아'면 배움
+        elif r and r2 and r2["name"] == r["name"] and not r["sure"]:
+            log.info("두 받아쓰기가 같은 이름을 가리킴 -> 묻지 않음: %r", r["name"])
+            r = dict(r, sure=True)
         if not r:
             return params
         fixed = dict(params, **{key: r["text"], "_named": True})
@@ -3051,7 +3090,8 @@ class Assistant:
             if time.time() > pd["until"]:
                 self._say("시간이 지나서 보내지 않았어요. 메일 창은 그대로 있어요.")
                 return True
-            if flipped_to_yes(text) and not pd.get("reasked"):
+            if (flipped_to_yes(text) or (is_yes(text) or wants_send(text)) and self._alt_disagrees(text)) \
+                    and not pd.get("reasked"):
                 pd["reasked"] = True             # '아니 보내 줘' — 뒤집은 말: 바로 보내지 않고 한 번 더 물음
                 pd["until"] = max(pd["until"], time.time() + 30)
                 self.pending = pd
@@ -3079,7 +3119,8 @@ class Assistant:
             if time.time() > pd["until"]:
                 self._say("시간이 지나서 보내지 않았어요.")
                 return True
-            if flipped_to_yes(text) and not pd.get("reasked"):
+            if (flipped_to_yes(text) or (is_yes(text) or wants_send(text)) and self._alt_disagrees(text)) \
+                    and not pd.get("reasked"):
                 pd["reasked"] = True
                 pd["until"] = max(pd["until"], time.time() + 30)
                 self.pending = pd
