@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.131",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.131.zip",
+  "notes": "'크롬만 꺼', '그거 하나만 꺼', '유튜브 창 하나만 꺼'처럼 '~만'이 이름에 붙던 것 고침. '크롬만 빼고 다 꺼'는 크롬을 닫지 않음. PC 안 두 번째 받아쓰기도 같이 봐서 이름을 살리고, '네'로 들었는데 두 번째가 '보내지 마'면 다시 물어봄",
+  "sha256": "8fb37473e347e25ba7eb98034a1fc41327958b8ca53f069412f5902850620180",
+  "size": 1214211,
+  "sig": "k4AfCsxd+5Xc9IpO+MP4I4llGr1g5SVuVLP1PNs9Aeo4qQcY+6y/bR9zP6Hq76fg7M7Am4T3Uqv8wVXqjlXBBA=="
+}
