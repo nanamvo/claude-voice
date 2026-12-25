@@ -544,6 +544,19 @@ _CLIP_ACT = re.compile(r"(켜|꺼|끄|열|닫|틀|줄여|키워|올려|내려|�
 _CLIP_NOT = {"음", "어", "아", "그", "저", "이", "다음", "이전", "소리", "창", "앱", "거", "것", "좀", "막"}
 
 
+LIVE_CLIP_NAMES: list[str] = []      # 지금 열린 창의 프로그램·사이트 이름, 등록한 앱 이름 (PC 안에서만, 비서가 채움)
+
+
+def set_live_names(names) -> None:
+    """'디코 꺼'처럼 잘린 이름을 고칠 때 쓸 지금 열린 창·등록한 앱 이름. 한글·영문 낱말 하나짜리만."""
+    out = []
+    for n in names or []:
+        n = normalize(str(n or "")).strip()
+        if 2 <= len(n) <= 12 and " " not in n and n not in out and n not in CLIP_NAMES:
+            out.append(n)
+    LIVE_CLIP_NAMES[:] = out[:40]
+
+
 def repair_clipped(text: str) -> str:
     """'튜브 꺼' -> '유튜브 꺼'. 말 시작이 잘려 첫 음절이 빠진 것만 (한 음절, 문장 맨 앞, 할 일 낱말이 있을 때)."""
     n = normalize(text)
@@ -553,9 +566,13 @@ def repair_clipped(text: str) -> str:
     first = toks[0]
     m = _CLIP_JOSA.search(first)
     core, tail = (first[:m.start()], first[m.start():]) if m and m.start() > 0 else (first, "")
-    if not core or core in _CLIP_NOT or core in CLIP_NAMES:
+    names = CLIP_NAMES + [n for n in LIVE_CLIP_NAMES if n not in CLIP_NAMES]
+    if not core or core in _CLIP_NOT or core in names:
         return text
-    hits = [nm for nm in CLIP_NAMES if nm.endswith(core) and len(nm) - len(core) == 1 and (len(core) >= 2 or len(nm) == 2)]
+    # 열린 창 이름은 고정 목록보다 덜 확실하니 두 음절 이상 남았을 때만
+    hits = [nm for nm in names if nm.endswith(core) and len(nm) - len(core) == 1
+            and (len(core) >= 2 or (len(nm) == 2 and nm in CLIP_NAMES))]
+    hits = list(dict.fromkeys(hits))
     if len(hits) != 1:
         return text
     return " ".join([hits[0] + tail] + toks[1:])

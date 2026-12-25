@@ -37,6 +37,7 @@ import voice_learn
 import win_track
 from audio import Listener, Segment
 from brain import Brain
+import commands
 from commands import Intent, parse, play_ask
 from config import data_dir, load_settings, models_dir, save_settings
 from korean_time import parse_reminder, say_duration, say_repeat, say_time
@@ -987,8 +988,26 @@ class Assistant:
         self._after_reply()
 
     # ------------------------------------------------------------ 말 처리
+    def _refresh_clip_names(self) -> None:
+        """잘린 이름 고치기에 쓸 이름: 지금 열린 창의 프로그램·사이트 이름 + 등록한 앱 (창 제목은 쓰지 않음, PC 밖으로 안 나감)."""
+        now = time.time()
+        if now - getattr(self, "_clip_at", 0.0) < 5.0:
+            return
+        self._clip_at = now
+        names = [str(a.get("name") or "") for a in (self.settings.get("apps") or []) if isinstance(a, dict)]
+        try:
+            import winctl
+            names += winctl.describe_all()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            commands.set_live_names(names)
+        except Exception:  # noqa: BLE001
+            log.exception("잘린 이름 목록 갱신 실패")
+
     def handle_text(self, text: str, follow_up: bool) -> None:
         self._extend()
+        self._refresh_clip_names()
         self.ui.show("thinking", user_text=text)
         if has_end_phrase(text, self.settings.get("end_phrases", [])) and not self.pending:
             self._say("네, 들어갈게요.")
@@ -1202,6 +1221,17 @@ class Assistant:
                                                                self.settings.get("apps", [])) \
                 and not actions.site_url(intent.params.get("name", "")):
             return "open_app_missing"
+        if intent.kind in ("close_app", "switch_window"):
+            # '롬 꺼'처럼 닫거나 올릴 창이 아예 없으면 잘못 들었을 가능성: 바로 다시 말한 걸 배울 수 있게 표시
+            nm = str(intent.params.get("name") or "")
+            try:
+                import refers as _refers
+                if nm and not _refers.ref_only(nm) and not self._is_yt_name(nm) \
+                        and not self._find_close_targets(nm) \
+                        and not actions.find_app(nm, self.settings.get("apps", [])):
+                    return "window_missing"
+            except Exception:  # noqa: BLE001
+                pass
         return intent.kind
 
     def _fix_last(self, text: str, follow_up: bool) -> bool:
@@ -1475,12 +1505,15 @@ class Assistant:
         lh = self._last_heard
         if not lh or not self.settings.get("voice_learn", True) or time.time() - lh["at"] > 20:
             return
-        if lh["kind"] not in ("chat", "reminder_ask", "open_app_missing"):
+        if lh["kind"] not in ("chat", "reminder_ask", "open_app_missing", "window_missing"):
             return
-        if intent.kind in ("chat", "reminder_ask", "empty") or self._heard_kind(intent) == "open_app_missing":
+        if intent.kind in ("chat", "reminder_ask", "empty") or self._heard_kind(intent) in ("open_app_missing",
+                                                                                          "window_missing"):
             return
         s = similarity(normalize(lh["text"]), normalize(text))
-        if not 0.5 <= s < 0.97:
+        same = normalize(lh["text"]).replace(" ", "") == normalize(text).replace(" ", "")
+        # 소리가 아주 비슷해도('그롬'/'크롬') 글자가 다르면 배움 — 글자까지 같으면 배울 게 없음
+        if s < 0.5 or same or (s >= 0.97 and lh["kind"] not in ("window_missing", "open_app_missing")):
             return
         pair = voice_learn.learn(lh["text"], text)
         try:
