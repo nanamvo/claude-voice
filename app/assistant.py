@@ -338,7 +338,33 @@ class Assistant:
             self.stop_everything("잠시 쉬기")
 
     def _muted(self) -> bool:
-        return self.speaker.speaking.is_set() or (time.time() - self.speaker.last_spoke_end) < 0.4
+        """내 말 소리가 마이크로 다시 들어올 수 있는 동안은 보통 문장으로 듣지 않음.
+        헤드셋이거나 메아리 제거 중이면 스피커 소리가 마이크에 안 들어오니: 말 끝 0.4초 꼬리를 두지 않고,
+        '클로드' 부른 뒤 짧게 하는 '네' 동안에도 들음 ('네' 위에 겹쳐 시작한 '유튜브 꺼'의 첫 음절이 잘리지 않게)."""
+        sp = self.speaker
+        clean = self._no_echo()
+        if sp.speaking.is_set():
+            if clean and self._ack_only(getattr(sp, "current", "")):
+                return False
+            return True
+        return (time.time() - sp.last_spoke_end) < (0.0 if clean else 0.4)
+
+    def _ack_only(self, text: str) -> bool:
+        t = normalize(text or "").strip(" .?!~")
+        return bool(t) and t in {normalize(self.settings.get("wake_reply", "네")).strip(" .?!~"), "네", "예", "응"}
+
+    def _no_echo(self) -> bool:
+        """헤드셋·메아리 제거 여부 (마이크 한 조각마다 불리므로 3초 동안 기억)."""
+        now = time.time()
+        at, val = getattr(self, "_no_echo_cache", (0.0, False))
+        if now - at < 3.0:
+            return val
+        try:
+            val = bool(self._headset() or self._aec_on())
+        except Exception:  # noqa: BLE001
+            val = False
+        self._no_echo_cache = (now, val)
+        return val
 
     @property
     def awake(self) -> bool:

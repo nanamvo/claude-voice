@@ -536,8 +536,34 @@ def scope_only(text: str) -> tuple[str, bool]:
     return (out, True) if out != n else (text, False)
 
 
+# 말 첫 음절이 잘려 들린 이름 ('튜브 꺼', '롬 꺼', '카오톡 열어', '륨 줄여') — 문장 맨 앞에서 딱 한 음절만 빠진 경우
+CLIP_NAMES = ["유튜브", "크롬", "카톡", "카카오톡", "볼륨", "디스코드", "스팀", "넷플릭스", "스포티파이", "메모장",
+              "계산기", "엑셀", "탐색기", "멜론", "노션", "엣지", "파워포인트", "포토샵", "일러스트", "치지직", "트위치"]
+_CLIP_JOSA = re.compile(r"(에서|으로|로|에|을|를|은|는|도|좀|앱|창)$")
+_CLIP_ACT = re.compile(r"(켜|꺼|끄|열|닫|틀|줄여|키워|올려|내려|위로|앞으로|종료|띄워|보여)")
+_CLIP_NOT = {"음", "어", "아", "그", "저", "이", "다음", "이전", "소리", "창", "앱", "거", "것", "좀", "막"}
+
+
+def repair_clipped(text: str) -> str:
+    """'튜브 꺼' -> '유튜브 꺼'. 말 시작이 잘려 첫 음절이 빠진 것만 (한 음절, 문장 맨 앞, 할 일 낱말이 있을 때)."""
+    n = normalize(text)
+    toks = n.split()
+    if len(toks) < 2 or not _CLIP_ACT.search(" ".join(toks[1:])):
+        return text
+    first = toks[0]
+    m = _CLIP_JOSA.search(first)
+    core, tail = (first[:m.start()], first[m.start():]) if m and m.start() > 0 else (first, "")
+    if not core or core in _CLIP_NOT or core in CLIP_NAMES:
+        return text
+    hits = [nm for nm in CLIP_NAMES if nm.endswith(core) and len(nm) - len(core) == 1 and (len(core) >= 2 or len(nm) == 2)]
+    if len(hits) != 1:
+        return text
+    return " ".join([hits[0] + tail] + toks[1:])
+
+
 def parse(text: str, learned: list[dict] | None = None) -> Intent:
     text = strip_disfluency(text)
+    text = repair_clipped(text)
     text = canonical_endings(text)
     if _EXCEPT_ALL.search(normalize(text)):
         return Intent("chat", {"text": text})
