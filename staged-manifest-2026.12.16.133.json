@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.133",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.133.zip",
+  "notes": "말 시작 잘림 줄이기: 헤드셋이나 메아리 제거를 쓸 때는 '네' 하는 동안에도 듣고, 말 끝난 직후도 바로 들음. '튜브 꺼', '롬 꺼', '카오톡 열어'처럼 첫 음절이 잘려 들린 이름을 되살림",
+  "sha256": "cd2f215ef8dfb1935313d28fca38643e94f4e3fb85b7882193aa19088f932ab7",
+  "size": 1215177,
+  "sig": "EtNj7Sybk+4tnPPY7ZHpLhbj1DfqLKlcZ9D6WshbPV8tX3o/8EtTq7C+v6x7ebdClXRmLk4f2/1JSKXBNEoACg=="
+}
