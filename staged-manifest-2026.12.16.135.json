@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.135",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.135.zip",
+  "notes": "첫 음절이 잘려 들린 이름('브시디언 열어', '그마 켜')을 지금 열린 창·등록한 앱 이름으로도 되살림. '그롬 꺼'처럼 닫을 창이 없던 말 뒤에 바로 '크롬 꺼'라고 다시 말하면 다음부터 알아듣게 배움",
+  "sha256": "f4cc6e0d65224ea5ed583bdd94e3cb63b8ef55aee7fd574309beeb17012b40fa",
+  "size": 1215959,
+  "sig": "1eY8O0alu02UEn0edMIueOJVBphWNkRm7VJNorcyb9eF7gyux8BpxVEUJPIZpVRvzVXWLZBF8X+pufiy9NfYAA=="
+}
