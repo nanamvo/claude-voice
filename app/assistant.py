@@ -715,7 +715,9 @@ class Assistant:
             self._follow_turns = 0
             self._turn_done_at = time.time()
             self._gate().called()
-            fast = self._fast_intent(w[0]) if self._vosk_sure(seg) else None
+            # 느슨한 귀가 '클로버'·'블로그'를 호출어로 잡았으면 빠른 명령으로 바로 하지 않고 정확한 받아쓰기로 확인
+            fast = self._fast_intent(w[0]) if self._vosk_sure(seg) and not addressed.hard_negative(
+                seg.text, self._wake_words()) else None
             if fast:
                 self._start_timing(seg, "빠른 명령")
                 log.info("호출+빠른 명령: vosk=%r -> %s", seg.text, fast.kind)
@@ -726,7 +728,7 @@ class Assistant:
             text = self._transcribe(seg)
             if self._false_wake(seg, text):
                 return
-            if addressed.wake_mention(text, self._wake_words()):
+            if addressed.wake_mention(text, self._wake_words()) or addressed.hard_negative(text, self._wake_words()):
                 log.info("'클로드' 이야기를 한 것 같아 무시: %r", text)
                 self._timing = None
                 self.awake_until = 0
@@ -775,7 +777,7 @@ class Assistant:
             self._start_timing(seg, "받아쓰기")
             text = self._transcribe(seg)
             w = find_wake(text, self._wake_words(), 0.7)
-            if w and addressed.wake_mention(text, self._wake_words()):
+            if w and (addressed.wake_mention(text, self._wake_words()) or addressed.hard_negative(text, self._wake_words())):
                 w = None
             if w:
                 text = w[0] or text

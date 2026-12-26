@@ -113,6 +113,23 @@ def wake_call(text: str, wake_words) -> str:
     return ""
 
 
+# '클로드'와 소리가 비슷한 다른 낱말 (느슨한 호출어 귀가 잡는 것) — 정확한 받아쓰기에 이렇게 적혔으면 부른 게 아님
+# (LiveKit WakeWord 2 의 hard-negative 생각을 우리 규칙으로, Apache-2.0 — 모델·코드는 안 씀)
+HARD_NEG = ("클라우드", "클로버", "클로이", "블로그", "클래스", "크로스", "클로징", "클로즈", "클로저", "클러치", "글로벌",
+            "골드", "콜드", "클로젯", "클로바", "크롤링", "클럽")
+
+
+def hard_negative(text: str, wake_words) -> bool:
+    """'클로버 먹을래', '블로그 봐', '클래스 몇 시야' — 비슷한 소리의 다른 낱말만 있고 진짜 호출어는 없음."""
+    toks = normalize(text).split()
+    cands = [c for c in _cands(wake_words) if not c.isascii()]
+    neg = [t for t in toks if any(t.startswith(h) for h in HARD_NEG)]
+    if any(_is_wake_tok(t, cands) or any(t.endswith(j) and _is_wake_tok(t[:-len(j)], cands) for j in ("야", "아"))
+           for t in toks if t not in neg):
+        return False
+    return bool(neg)
+
+
 def wake_mention(text: str, wake_words) -> bool:
     """호출어가 부르는 말이 아니라 '이야기'로만 나왔는지 ('클로드가 그러는데', '클로드한테 물어봐',
     '나 요즘 클로드 쓰는데', '클로드 같은 AI')."""
