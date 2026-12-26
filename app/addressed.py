@@ -59,8 +59,65 @@ def _cands(wake_words) -> list[str]:
     return list(dict.fromkeys([w.lower() for w in (wake_words or [])] + WAKE_VARIANTS_EXTRA))
 
 
+# 호출어 앞에 와도 부르는 말인 군말 ('음 클로드', '저기 클로드', '헤이 클로드')
+_CALL_LEAD = {"음", "으음", "어", "아", "야", "헤이", "hey", "저기", "저", "오케이", "ok", "자", "그럼", "근데", "아니", "잠깐",
+              "에이", "엄", "흠", "있잖아", "응", "네"}
+# 호출어 바로 뒤에 오면 이야기 ('클로드 같은 AI', '클로드라는 거')
+_LIKE_NEXT = {"같은", "같이", "라는", "이라는", "처럼", "보다", "만큼", "말고", "얘기", "이야기"}
+
+
+def _is_wake_tok(tok: str, cands) -> bool:
+    return any(similarity(tok, c) >= 0.85 for c in cands)
+
+
+def wake_call(text: str, wake_words) -> str:
+    """호출어가 들어간 말이 '부른 것'인지: 'call' / 'mention'(이야기) / ''(모름).
+    부르는 말: 맨 앞(군말 뒤 포함), '클로드야', 또는 할 일 말 끝에 붙인 '볼륨 줄여 클로드'.
+    이야기: '나 요즘 클로드 쓰는데', '유튜브에서 클로드 영상 봤어', '클로드 같은 AI', '클라우드에 올렸어'.
+    (호출어 위치를 따져 보는 생각은 isair/jarvis 설명에서 얻음, 코드는 우리 것 — 그 저장소는 비상업 라이선스)"""
+    toks = normalize(text).split()
+    cands = [c for c in _cands(wake_words) if not c.isascii()]
+    for i, tok in enumerate(toks):
+        if tok.startswith("클라우드"):
+            return "mention"               # '구글 클라우드', '클라우드에 올렸어' — 비슷하게 들려도 다른 낱말
+        bare = _is_wake_tok(tok, cands)
+        voc = any(tok.endswith(j) and len(tok) > len(j) and any(similarity(tok[:-len(j)], c) >= 0.8 for c in cands)
+                  for j in ("야", "아", "님", "씨"))
+        josa = (not bare and not voc) and any(
+            tok.endswith(j) and len(tok) > len(j) + 1 and any(similarity(tok[:-len(j)], c) >= 0.8 for c in cands)
+            for j in MENTION_JOSA + ("라는", "이라는"))
+        if not (bare or voc or josa):
+            continue
+        if josa:
+            return "mention"
+        if voc:
+            return "call"
+        nxt = toks[i + 1] if i + 1 < len(toks) else ""
+        if nxt in _LIKE_NEXT:
+            return "mention"
+        lead = toks[:i]
+        if all(t in _CALL_LEAD for t in lead):
+            return "call"
+        rest = " ".join(toks[:i] + toks[i + 1:])
+        try:
+            from commands import parse
+            kind = parse(rest).kind
+        except Exception:  # noqa: BLE001
+            kind = "chat"
+        if i == len(toks) - 1:
+            return "call"                  # '볼륨 줄여 클로드', '오늘 기분 어때 클로드' — 말 끝에 붙여 부름
+        told = re.search(r"(봤어|봤는데|봤다|했어|했는데|했다|대|래|더라|거든|잖아|는데|던데|었어|았어|였어)$", toks[-1])
+        if kind not in ("chat", "empty") and not told:
+            return "call"                  # '그 클로드 유튜브 꺼'(앞에 낱말이 잘못 붙음) — 시키는 말이면 부른 것
+        return "mention"                   # '나 요즘 클로드 쓰는데', '너 클로드 알아?'
+    return ""
+
+
 def wake_mention(text: str, wake_words) -> bool:
-    """호출어가 부르는 말이 아니라 '이야기'로만 나왔는지 ('클로드가 그러는데', '클로드한테 물어봐')."""
+    """호출어가 부르는 말이 아니라 '이야기'로만 나왔는지 ('클로드가 그러는데', '클로드한테 물어봐',
+    '나 요즘 클로드 쓰는데', '클로드 같은 AI')."""
+    if wake_call(text, wake_words) == "mention":
+        return True
     toks = normalize(text).split()[:3]
     cands = [c for c in _cands(wake_words) if not c.isascii()]
     mention = False
