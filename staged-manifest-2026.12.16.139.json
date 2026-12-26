@@ -1,0 +1,8 @@
+{
+  "version": "2026.12.16.139",
+  "zip_url": "https://raw.githubusercontent.com/nanamvo/claude-voice/updates/update-2026.12.16.139.zip",
+  "notes": "부르지 않았는데 대답하는 것 더 줄이기: '클로버 먹을래', '블로그 봐', '클래스 몇 시야', '구글 클라우드'처럼 '클로드'와 소리만 비슷한 낱말에는 깨지 않음. 진짜 '클로드'가 들어 있으면 그대로 대답",
+  "sha256": "fb5e823d09cb61d8731710a2e8ade854ae535a515fab0a80c2c2ba40a3efa2aa",
+  "size": 1217463,
+  "sig": "AGJ9Mfl81oATLGTqY4ro8eGibwyJTgMDyG+GvAbJlJqn3D2Tl8t26dkw0SP5bUaJpwxzP2M5+QnJ1L0tx1sgDg=="
+}
